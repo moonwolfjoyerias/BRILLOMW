@@ -15,6 +15,7 @@ import { numeroConfig } from '../config/configuracion';
 import { TarjetaCaja } from './Caja';
 import { Corte, Movimiento } from './Corte';
 import { AvisoCajasSinCerrar } from './CajasSinCerrar';
+import { EnviarTicketWhatsapp } from './EnviarTicketWhatsapp';
 import {
   nombreMetodo,
   llevaReferencia,
@@ -1074,6 +1075,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
         </div>
         <div className="acciones">
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
+          <EnviarTicketWhatsapp venta={venta} />
           <button className="btn primario" onClick={onNueva} autoFocus>Nueva venta</button>
         </div>
       </div>

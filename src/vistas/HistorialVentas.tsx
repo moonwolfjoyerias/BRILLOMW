@@ -19,6 +19,7 @@ import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { fechaTicket } from '../venta/ticketFormato';
 import { devolucionesCancelacion } from '../venta/devolucion';
+import { EnviarTicketWhatsapp } from './EnviarTicketWhatsapp';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
@@ -202,6 +203,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && venta.fechaDia === hoy && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>
             )}
+            {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} />}
             <button className="btn primario" onClick={() => imprimirTicket(ancho)}>Reimprimir ticket</button>
           </div>
         )}

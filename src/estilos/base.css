@@ -1421,3 +1421,8 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .fila-caja-sin-cerrar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border: 1px solid var(--danger); background: var(--danger-soft); border-radius: 12px; padding: 10px 14px; }
 .devolucion-cancelar { border: 1px solid var(--danger); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
 .devolucion-cancelar ul, .aviso-ok ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Botón WhatsApp (ticket) */
+.btn.whatsapp { background: #1f8f4e; border-color: #1f8f4e; color: #fff; }
+.btn.whatsapp:hover { background: #187a41; }
+.whatsapp-ticket { display: grid; gap: 6px; width: 100%; }
