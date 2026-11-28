@@ -31,8 +31,8 @@ export function pdfConImagen(jpeg: Uint8Array, pxAncho: number, pxAlto: number, 
 
 /** PDF del ticket que está en `elemento` (el .ticket que se ve en pantalla). */
 export async function ticketAPdf(elemento: HTMLElement, anchoMm: 58 | 80): Promise<Blob> {
-  const canvas = await html2canvas(elemento, { backgroundColor: '#ffffff', scale: 2, logging: false });
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  const canvas = await html2canvas(elemento, { backgroundColor: '#ffffff', scale: 1.6, logging: false });
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
   const bin = atob(dataUrl.split(',')[1]);
   const jpeg = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) jpeg[i] = bin.charCodeAt(i);
