@@ -58,3 +58,17 @@ describe('corte de caja', () => {
     expect(validarMovimiento('ingreso', 100, 'más cambio')).toBeNull();
   });
 });
+
+describe('salidas de efectivo con límite y anuladas', () => {
+  it('no deja sacar más de lo que hay; las anuladas no cuentan', async () => {
+    const { validarMovimiento, calcularCorte } = await import('./corte');
+    expect(validarMovimiento('retiro', 50000, 'x', 1699)).toMatch(/no puede salir más/);
+    expect(validarMovimiento('retiro', 1699, 'x', 1699)).toBeNull();
+    const r = calcularCorte({ fondoInicial: 1000, movimientos: [
+      { id: 'a', tipo: 'retiro', monto: 500, motivo: 'x', por: { uid: '', nombre: '', rol: '' }, fecha: '', anulado: { por: 'A', en: '', motivo: 'error' } },
+      { id: 'b', tipo: 'retiro', monto: 50, motivo: 'x', por: { uid: '', nombre: '', rol: '' }, fecha: '' }
+    ] }, []);
+    expect(r.retiros).toBe(50);
+    expect(r.efectivoEsperado).toBe(950);
+  });
+});

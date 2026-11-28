@@ -53,6 +53,8 @@ export interface MovimientoEfectivo {
   por: PersonaTurno;
   /** Hora del equipo (ISO). */
   fecha: string;
+  /** Capturado por error: queda en el historial pero no cuenta en el corte. */
+  anulado?: { por: string; en: string; motivo: string };
 }
 
 export interface CierreCaja {

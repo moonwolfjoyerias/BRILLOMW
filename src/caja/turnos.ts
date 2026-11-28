@@ -3,6 +3,7 @@ import {
   Timestamp,
   collection,
   doc,
+  getDocs,
   onSnapshot,
   query,
   runTransaction,
@@ -13,6 +14,7 @@ import {
 import { FirebaseError } from 'firebase/app';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
+import { puede } from '../sesion/permisos';
 import { COLECCION_TURNOS, idTurno, type CierreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from './turno';
 import { calcularCorte, diferenciaCierre, validarMovimiento } from './corte';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
@@ -133,6 +135,14 @@ class ErrorCaja extends Error {}
 const persona = (p: PerfilUsuario) => ({ uid: p.uid, nombre: p.nombre, rol: p.rol });
 
 /** Registra una entrada o salida de efectivo en la caja abierta. */
+/** Quién puede sacar o meter efectivo: quien cobra (Encargado, Administración o Staff con permiso de cobrar). */
+export const puedeMoverEfectivo = (p: Pick<PerfilUsuario, 'rol' | 'permisosBrillo'>) => p.rol === 'admin' || puede(p, 'cobrar');
+
+/**
+ * Entrada o salida de efectivo. Una salida no puede pasar del efectivo que
+ * debería haber en la caja: se cuentan las ventas del turno y, dentro de la
+ * transacción, se revisa que no haya entrado otra venta mientras tanto.
+ */
 export async function registrarMovimiento(
   db: Firestore,
   caja: IdCaja,
@@ -140,14 +150,23 @@ export async function registrarMovimiento(
   mov: { tipo: MovimientoEfectivo['tipo']; monto: number; motivo: string },
   perfil: PerfilUsuario
 ): Promise<string | null> {
+  if (!puedeMoverEfectivo(perfil)) return 'Solo quien cobra (Encargado o Administración) puede sacar o meter efectivo.';
   const err = validarMovimiento(mov.tipo, mov.monto, mov.motivo);
   if (err) return err;
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
+    const ventas = mov.tipo === 'retiro'
+      ? (await getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '==', fecha)))).docs.map(d => d.data() as VentaRegistrada).filter(v => v.caja === caja)
+      : [];
     await runTransaction(db, async tx => {
       const s = await tx.get(ref);
       if (!s.exists() || s.data().estado !== 'abierta') throw new ErrorCaja('Esta caja no está abierta.');
-      const actuales = Array.isArray(s.data().movimientos) ? (s.data().movimientos as MovimientoEfectivo[]) : [];
+      const turno = aTurno(s.id, s.data());
+      if (mov.tipo === 'retiro') {
+        if (turno.numVentas !== ventas.length) throw new ErrorCaja('Se cobró una venta mientras tanto. Vuelve a intentarlo.');
+        const e = validarMovimiento(mov.tipo, mov.monto, mov.motivo, calcularCorte(turno, ventas).efectivoEsperado);
+        if (e) throw new ErrorCaja(e);
+      }
       const nuevo: MovimientoEfectivo = {
         id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tipo: mov.tipo,
@@ -156,12 +175,46 @@ export async function registrarMovimiento(
         por: persona(perfil),
         fecha: new Date().toISOString()
       };
-      tx.update(ref, { movimientos: [...actuales, nuevo] });
+      tx.update(ref, { movimientos: [...turno.movimientos, nuevo] });
     });
     return null;
   } catch (e) {
     return errorCaja(e, 'registrar el movimiento');
   }
+}
+
+/** Anula una entrada/salida capturada por error (Encargado o Administración): sigue en el historial, ya no cuenta. */
+export async function anularMovimiento(db: Firestore, caja: IdCaja, fecha: string, movId: string, motivo: string, perfil: PerfilUsuario): Promise<string | null> {
+  if (perfil.rol !== 'admin' && perfil.rol !== 'encargado') return 'Solo Encargado o Administración anulan movimientos de efectivo.';
+  if (!motivo.trim()) return 'Escribe por qué se anula.';
+  const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(ref);
+      if (!s.exists() || s.data().estado !== 'abierta') throw new ErrorCaja('Esta caja ya se cerró; no se puede anular.');
+      const movs = aTurno(s.id, s.data()).movimientos;
+      if (!movs.some(m => m.id === movId && !m.anulado)) throw new ErrorCaja('Ese movimiento ya no existe o ya estaba anulado.');
+      tx.update(ref, { movimientos: movs.map(m => (m.id === movId ? { ...m, anulado: { por: perfil.nombre, en: new Date().toISOString(), motivo: motivo.trim() } } : m)) });
+    });
+    return null;
+  } catch (e) {
+    return errorCaja(e, 'anular el movimiento');
+  }
+}
+
+/** Cajas de días anteriores que se quedaron abiertas (sin corte). */
+export function useCajasSinCerrar(hoy: string): TurnoCaja[] {
+  const [lista, setLista] = useState<TurnoCaja[]>([]);
+  useEffect(
+    () =>
+      onSnapshot(
+        query(collection(db, COLECCION_TURNOS), where('estado', '==', 'abierta')),
+        s => setLista(s.docs.map(d => aTurno(d.id, d.data())).filter(t => t.fecha < hoy).sort((a, b) => a.fecha.localeCompare(b.fecha))),
+        () => setLista([])
+      ),
+    [hoy]
+  );
+  return lista;
 }
 
 /**

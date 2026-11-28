@@ -292,8 +292,8 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
     <MarcoModal titulo={`Confirmar pago de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
       <p>Total: <strong>{pesos(p.total)}</strong>{Number(p.envio) > 0 ? ` (incluye envío ${pesos(p.envio)})` : ''} · {p.piezas.length} pieza{p.piezas.length === 1 ? '' : 's'}</p>
       <Comprobante id={p.id} />
-      <label className="campo">Referencia de la transferencia
-        <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Para no registrar la misma transferencia dos veces" />
+      <label className="campo">Referencia de la transferencia (obligatoria)
+        <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
       </label>
       <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al confirmar se registra la venta en la <strong>Caja en línea</strong> y cuenta como su compra.</p>
       {error && <p className="error">{error}</p>}
