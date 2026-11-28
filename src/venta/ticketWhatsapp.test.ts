@@ -21,3 +21,17 @@ describe('ticket por WhatsApp', () => {
     expect(t).toMatch(/Ahorraste: \$299\.00/);
   });
 });
+
+import { pdfConImagen } from './ticketPdf';
+describe('PDF del ticket', () => {
+  it('arma un PDF válido de una página con la imagen', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const b = pdfConImagen(jpeg, 300, 900, 80);
+    const t = new TextDecoder('latin1').decode(new Uint8Array(await b.arrayBuffer()));
+    expect(t.startsWith('%PDF-1.4')).toBe(true);
+    expect(t).toMatch(/\/MediaBox \[0 0 226\.77 680\.31\]/);
+    expect(t).toMatch(/\/Filter \/DCTDecode \/Length 4/);
+    const xref = Number(t.match(/startxref\n(\d+)/)![1]);
+    expect(t.slice(xref, xref + 4)).toBe('xref');
+  });
+});

@@ -3,7 +3,7 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from '../datos/firestore';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -154,6 +154,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
   const [ancho] = useState<AnchoTicket>(anchoGuardado);
   const [cancelando, setCancelando] = useState(false);
   const [devolver, setDevolver] = useState<string[] | null>(null);
+  const ticketRef = useRef<HTMLDivElement>(null);
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -170,7 +171,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
         </div>
         {devolver && <div className="aviso-ok" role="status"><strong>Venta cancelada. No olvides:</strong><ul>{devolver.map(t => <li key={t}>{t}</li>)}</ul></div>}
         {venta.estado === 'cancelada' && venta.cancelada && <p className="error">Cancelada por {venta.cancelada.por} ({fechaTicket(venta.cancelada.en)}): {venta.cancelada.motivo}</p>}
-        <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} /></div>
+        <div className="ticket-vista" ref={ticketRef}><Ticket venta={venta} ancho={ancho} /></div>
         {error && <p className="error">{error}</p>}
         {regresar && <RegresarInventarioModal perfil={perfil} folio={venta.folio} onCerrar={() => setRegresar(false)} onListo={() => void recargar()} />}
         {cancelando ? (
@@ -203,7 +204,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && venta.fechaDia === hoy && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>
             )}
-            {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} />}
+            {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />}
             <button className="btn primario" onClick={() => imprimirTicket(ancho)}>Reimprimir ticket</button>
           </div>
         )}
