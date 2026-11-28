@@ -1,3 +1,4 @@
+import { connectStorageEmulator, getStorage } from 'firebase/storage';
 // Conexión al MISMO proyecto de Firebase que la página web (moonwolf-portal):
 // mismas cuentas, mismo catálogo, mismas emprendedoras y líderes.
 // Valores copiados de js/firebase-config.js de la página. La configuración web
@@ -61,6 +62,10 @@ if (import.meta.env.DEV && import.meta.env.VITE_EMULADOR) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', Number(import.meta.env.VITE_EMULADOR));
 }
+
+/** Archivos (PDF de tickets). Con el emulador, también va al emulador de Storage. */
+export const storage = getStorage(app);
+if (import.meta.env.DEV && import.meta.env.VITE_EMULADOR) connectStorageEmulator(storage, '127.0.0.1', 9199);
 
 // Árbol de equipo: vive en el proyecto de "mi-equipo" (gala-mw-2026), que
 // Administración, líderes y emprendedoras ya usan. Valores copiados de

@@ -39,3 +39,16 @@ export function textoTicketWhatsapp(v: VentaRegistrada): string {
   l.push('Conserva este mensaje como comprobante. ¡Te esperamos pronto!');
   return l.join('\n');
 }
+
+/** Mensaje corto con el enlace al PDF del ticket. */
+export function textoEnlaceTicket(v: Pick<VentaRegistrada, 'folio' | 'cliente' | 'totales'>, enlace: string): string {
+  const nombre = v.cliente.tipo === 'publico' ? '' : v.cliente.nombre.trim().split(/\s+/)[0];
+  return [
+    `¡Hola${nombre ? `, ${nombre}` : ''}! Gracias por tu compra en *MW Joyería* ✨`,
+    '',
+    `Aquí está tu ticket *${v.folio}* (total ${new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(v.totales.total)}) en PDF:`,
+    enlace,
+    '',
+    'Consérvalo como comprobante y para tu garantía. ¡Te esperamos pronto!'
+  ].join('\n');
+}

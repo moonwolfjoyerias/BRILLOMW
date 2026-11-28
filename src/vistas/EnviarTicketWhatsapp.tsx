@@ -1,12 +1,18 @@
-// "Enviar por WhatsApp" del ticket: se crea el PDF del ticket y se abre el
-// menú Compartir del equipo (eligen WhatsApp y el contacto). Si el equipo no
-// permite compartir archivos, se descarga el PDF y se abre el chat con el
-// número de la e/l (o el que se escriba) para adjuntarlo ahí.
+// "Enviar por WhatsApp" del ticket: se crea el PDF del ticket, se guarda en
+// Firebase Storage y se abre el chat de la clienta (su número, o el que se
+// escriba) con un mensaje que trae el enlace al PDF: solo hay que dar Enviar.
+// Además "Compartir PDF" / "Descargar PDF" por si se quiere mandar el archivo.
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { getDownloadURL, ref as refArchivo, uploadBytes } from 'firebase/storage';
+import { storage } from '../firebase';
+import { PILOTO } from '../piloto';
 import { usePersonas } from '../pagina/persona';
 import type { VentaRegistrada } from '../venta/registrarVenta';
-import { numeroWhatsappTicket, textoTicketWhatsapp } from '../venta/ticketWhatsapp';
+import { numeroWhatsappTicket, textoEnlaceTicket, textoTicketWhatsapp } from '../venta/ticketWhatsapp';
 import { ticketAPdf } from '../venta/ticketPdf';
+
+/** Ruta del PDF en Storage. */
+export const rutaTicketPdf = (folio: string) => `tickets/${folio}.pdf`;
 
 export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaRegistrada; ticket: RefObject<HTMLElement | null>; ancho: 58 | 80 }) {
   const personas = usePersonas();
@@ -18,15 +24,14 @@ export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaReg
   const [trabajando, setTrabajando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const pdf = useRef<{ clave: string; archivo: Promise<File> } | null>(null);
-  const nombreArchivo = `Ticket ${venta.folio}.pdf`;
+  const enlace = useRef<{ folio: string; url: string } | null>(null);
 
-  // El PDF se prepara en cuanto se ve el ticket: al tocar el botón ya está listo
-  // (compartir debe abrirse justo después del toque).
+  // El PDF se prepara en cuanto se ve el ticket, para que el envío sea rápido.
   const preparar = () => {
     const clave = `${venta.folio}|${ancho}|${venta.estado}`;
     if (pdf.current?.clave !== clave && ticket.current) {
       const el = ticket.current.querySelector<HTMLElement>('.ticket') ?? ticket.current;
-      pdf.current = { clave, archivo: ticketAPdf(el, ancho).then(b => new File([b], nombreArchivo, { type: 'application/pdf' })) };
+      pdf.current = { clave, archivo: ticketAPdf(el, ancho).then(b => new File([b], `Ticket ${venta.folio}.pdf`, { type: 'application/pdf' })) };
     }
     return pdf.current?.archivo ?? null;
   };
@@ -36,58 +41,68 @@ export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaReg
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [venta.folio, ancho, venta.estado]);
 
-  function descargar(archivo: File) {
-    const url = URL.createObjectURL(archivo);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = archivo.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  async function subirPdf(): Promise<string> {
+    if (enlace.current?.folio === venta.folio) return enlace.current.url;
+    const archivo = await preparar();
+    if (!archivo) throw new Error('sin-ticket');
+    const r = refArchivo(storage, rutaTicketPdf(venta.folio));
+    await uploadBytes(r, await archivo, { contentType: 'application/pdf', contentDisposition: `inline; filename="Ticket-${venta.folio}.pdf"` });
+    const url = await getDownloadURL(r);
+    enlace.current = { folio: venta.folio, url };
+    return url;
   }
 
-  function abrirChat(tel: string) {
+  async function enviar(tel: string) {
     const numero = numeroWhatsappTicket(tel);
-    if (!numero) { setError('Escribe un teléfono de 10 dígitos.'); setPidiendo(true); return false; }
-    setError(null);
-    window.open(`https://wa.me/${numero}?text=${encodeURIComponent(textoTicketWhatsapp(venta))}`, '_blank', 'noopener');
-    setPidiendo(false);
-    return true;
-  }
-
-  async function enviar() {
-    setError(null);
-    setAviso(null);
-    setTrabajando(true);
+    if (!numero) { setError('Escribe un teléfono de 10 dígitos.'); setPidiendo(true); return; }
+    setError(null); setAviso(null); setPidiendo(false); setTrabajando(true);
+    // La ventana se abre YA (en el toque); el chat se carga cuando el PDF esté guardado.
+    const ventana = window.open('', '_blank');
+    const ir = (texto: string) => {
+      const url = `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+      if (ventana && !ventana.closed) ventana.location.href = url; else window.open(url, '_blank', 'noopener');
+    };
     try {
-      const archivo = await preparar();
-      if (!archivo) throw new Error('sin-ticket');
-      const listo = await archivo;
-      if (navigator.canShare?.({ files: [listo] })) {
-        try {
-          await navigator.share({ files: [listo], title: `Ticket ${venta.folio}`, text: `Tu ticket de MW Joyería (${venta.folio}).` });
-        } catch (e) {
-          if ((e as Error)?.name !== 'AbortError') throw e;
-        }
+      if (PILOTO) {
+        ir(textoTicketWhatsapp(venta));
+        setAviso('En BRILLO PILOTO no se guarda el PDF: el mensaje va con el ticket escrito.');
         return;
       }
-      // Sin "Compartir" de archivos: se descarga y se abre el chat para adjuntarlo.
-      descargar(listo);
-      setAviso(`Se descargó "${listo.name}". Adjúntalo en el chat de WhatsApp (clip 📎 → Documento).`);
-      if (!numeroWhatsappTicket(conocido)) { setTelefono(''); setPidiendo(true); return; }
-      abrirChat(conocido);
+      ir(textoEnlaceTicket(venta, await subirPdf()));
     } catch {
-      setError('No se pudo crear el PDF del ticket. Inténtalo otra vez.');
+      // Sin Storage (sin conexión o sin permiso): va el ticket escrito.
+      ir(textoTicketWhatsapp(venta));
+      setAviso('No se pudo guardar el PDF; se mandó el ticket escrito. Puedes descargar el PDF y adjuntarlo en el chat.');
     } finally {
       setTrabajando(false);
     }
   }
 
+  async function compartirODescargar() {
+    setError(null);
+    try {
+      const archivo = await preparar();
+      if (!archivo) throw new Error('sin-ticket');
+      const listo = await archivo;
+      if (navigator.canShare?.({ files: [listo] })) {
+        await navigator.share({ files: [listo], title: `Ticket ${venta.folio}` }).catch(e => { if ((e as Error)?.name !== 'AbortError') throw e; });
+        return;
+      }
+      const url = URL.createObjectURL(listo);
+      const a = document.createElement('a');
+      a.href = url; a.download = listo.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      setError('No se pudo crear el PDF del ticket. Inténtalo otra vez.');
+    }
+  }
+
+  const puedeCompartir = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function';
   return (
     <div className="whatsapp-ticket">
       {pidiendo ? (
-        <form onSubmit={e => { e.preventDefault(); abrirChat(telefono); }}>
+        <form onSubmit={e => { e.preventDefault(); void enviar(telefono); }}>
           <label className="campo">
             <span>Teléfono de WhatsApp de la clienta</span>
             <input inputMode="tel" value={telefono} onChange={e => { setTelefono(e.target.value); setError(null); }} placeholder="10 dígitos" autoFocus aria-label="Teléfono de WhatsApp" />
@@ -98,9 +113,13 @@ export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaReg
           </div>
         </form>
       ) : (
-        <button type="button" className="btn whatsapp" disabled={trabajando} onClick={() => void enviar()}>
-          {trabajando ? 'Creando PDF…' : 'Enviar PDF por WhatsApp'}
-        </button>
+        <div className="acciones">
+          <button type="button" className="btn whatsapp" disabled={trabajando}
+            onClick={() => (numeroWhatsappTicket(conocido) ? void enviar(conocido) : (setTelefono(''), setPidiendo(true)))}>
+            {trabajando ? 'Preparando…' : 'Enviar por WhatsApp'}
+          </button>
+          <button type="button" className="btn" onClick={() => void compartirODescargar()}>{puedeCompartir ? 'Compartir PDF' : 'Descargar PDF'}</button>
+        </div>
       )}
       {aviso && <p className="small muted" role="status">{aviso}</p>}
       {error && <p className="error" role="alert">{error}</p>}

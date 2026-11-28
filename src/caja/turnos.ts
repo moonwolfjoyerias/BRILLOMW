@@ -202,6 +202,36 @@ export async function anularMovimiento(db: Firestore, caja: IdCaja, fecha: strin
   }
 }
 
+/**
+ * Quita una caja que se quedó abierta (por ejemplo, de prueba) sin hacer su
+ * corte: queda cerrada y marcada como descartada, con motivo. Solo Administración.
+ */
+export async function descartarCaja(db: Firestore, turno: Pick<TurnoCaja, 'caja' | 'fecha'>, motivo: string, perfil: PerfilUsuario): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración puede quitar una caja abierta.';
+  if (!motivo.trim()) return 'Escribe por qué se quita (por ejemplo: caja de prueba).';
+  const ref = doc(db, COLECCION_TURNOS, idTurno(turno.fecha, turno.caja));
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(ref);
+      if (!s.exists()) throw new ErrorCaja('Esa caja ya no existe.');
+      if (s.data().estado !== 'abierta') throw new ErrorCaja('Esa caja ya está cerrada.');
+      const en = new Date().toISOString();
+      const cierre: CierreCaja = {
+        cerradaPor: persona(perfil),
+        cerradaEnLocal: en,
+        efectivoContado: 0,
+        efectivoEsperado: 0,
+        diferencia: 0,
+        nota: `Caja quitada sin corte: ${motivo.trim()}`
+      };
+      tx.update(ref, { estado: 'cerrada', cierre, descartada: { por: perfil.nombre, en, motivo: motivo.trim() }, cerradaEn: serverTimestamp() });
+    });
+    return null;
+  } catch (e) {
+    return errorCaja(e, 'quitar la caja');
+  }
+}
+
 /** Cajas de días anteriores que se quedaron abiertas (sin corte). */
 export function useCajasSinCerrar(hoy: string): TurnoCaja[] {
   const [lista, setLista] = useState<TurnoCaja[]>([]);
