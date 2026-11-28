@@ -7,6 +7,7 @@
 //   del día; si no, las piezas regresan al catálogo)
 //   Confirmado → normal: En bolsita (caja de pagados) → Entregado
 //                foránea: Empaquetado → Enviado (guía) → Entregado
+import { numeroConfig, valorConfig } from '../config/configuracion';
 import { useEffect, useState } from 'react';
 import {
   collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp,
@@ -59,6 +60,8 @@ export interface PiezaPagada {
   codigo?: string;
   precioEtiqueta: number;
   total: number;
+  /** Revisión en bolsita, pieza por pieza: 'ok' = está en bolsita, 'no' = no la tenemos. */
+  bolsita?: { estado: 'ok' | 'no'; por: string; en: string };
 }
 
 export interface PasoHistorial { estado: string; por: string; rol: string; en: string; nota?: string }
@@ -85,6 +88,8 @@ export interface PedidoPagado {
   venta?: { folio: string; en: string; por: string };
   envioInfo?: { paqueteria: string; guia: string; en: string; por: string };
   historial: PasoHistorial[];
+  /** Piezas que no estaban al prepararlo (salieron del pedido). */
+  piezasQuitadas?: PiezaPagada[];
   dia: string;
   creadoEn: string;
   actualizadoEn: string;
@@ -316,28 +321,69 @@ export async function rechazarPago(db: Firestore, pedido: PedidoPagado, motivo: 
   }
 }
 
+/** Envío de una foránea con el subtotal que quedó (mismas reglas que la página). */
+export function envioPedido(categoria: string, subtotal: number): { envio: number; gratis: boolean; sinConfigurar: boolean } {
+  if (categoria !== 'foranea' || subtotal <= 0) return { envio: 0, gratis: false, sinConfigurar: false };
+  const desde = numeroConfig('pedidos', 'envio_gratis_desde', 4000);
+  if (subtotal >= desde) return { envio: 0, gratis: true, sinConfigurar: false };
+  const costo = valorConfig('pedidos', 'envio_foranea');
+  return typeof costo === 'number' && costo >= 0 ? { envio: costo, gratis: false, sinConfigurar: false } : { envio: 0, gratis: false, sinConfigurar: true };
+}
+
 /**
- * El equipo confirma que TODAS las piezas del pedido ya están en su bolsita:
- * se habilita el pago y a la e/l le aparece el monto y los datos bancarios
- * (mismo paso que "Confirmar todas en bolsita" de la página).
+ * Revisión en bolsita terminada (todas marcadas): las que no estaban salen
+ * del pedido y se recalculan subtotal, envío y total. Sin piezas → cancelado.
+ * null si todavía faltan piezas por revisar. Pura, para probarla.
  */
-export async function confirmarBolsitaPedido(db: Firestore, pedido: PedidoPagado, perfil: PerfilUsuario, ahora = new Date()): Promise<string | null> {
+export function terminarRevision(datos: Pick<PedidoPagado, 'piezas' | 'categoria' | 'piezasQuitadas'>): { estado: 'pago_disponible' | 'cancelado'; piezas: PiezaPagada[]; quitadas: PiezaPagada[]; subtotal: number; envio: ReturnType<typeof envioPedido>; total: number } | null {
+  if (datos.piezas.some(x => !x.bolsita)) return null;
+  const piezas = datos.piezas.filter(x => x.bolsita!.estado === 'ok');
+  const quitadas = datos.piezas.filter(x => x.bolsita!.estado === 'no');
+  const subtotal = r2(piezas.reduce((s, x) => s + (Number(x.total) || 0), 0));
+  const envio = envioPedido(datos.categoria, subtotal);
+  return { estado: piezas.length ? 'pago_disponible' : 'cancelado', piezas, quitadas, subtotal, envio, total: r2(subtotal + envio.envio) };
+}
+
+/**
+ * Confirma en bolsita una pieza ('ok'), la marca como que no la tenemos
+ * ('no'), o con piezaId null confirma todas las que falten. Al quedar todas
+ * revisadas se habilita el pago (o se cancela si no quedó ninguna) y se le avisa.
+ */
+export async function revisarBolsita(db: Firestore, pedido: PedidoPagado, piezaId: string | null, decision: 'ok' | 'no', perfil: PerfilUsuario, ahora = new Date()): Promise<{ error: string | null; terminado: boolean; estado?: string }> {
   const en = ahora.toISOString();
   const ref = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   try {
+    let fin: ReturnType<typeof terminarRevision> = null;
     await runTransaction(db, async tx => {
       const actual = await tx.get(ref);
       if (!actual.exists() || actual.data().estado !== 'esperando_bolsita') throw new ErrorPagado('Este pedido cambió; revisa la lista.');
+      const datos = actual.data() as PedidoPagado;
+      const piezas = datos.piezas.map(x => (!x.bolsita && (piezaId === null || x.id === piezaId) ? { ...x, bolsita: { estado: decision, por: perfil.nombre, en } } : x));
+      fin = terminarRevision({ ...datos, piezas });
+      if (!fin) { tx.update(ref, { piezas, actualizadoEn: en }); return; }
+      const nota = fin.quitadas.length ? `No estaban: ${fin.quitadas.map(x => x.producto).join(', ')}` : 'Todas las piezas fueron confirmadas en bolsita';
       tx.update(ref, {
-        estado: 'pago_disponible', bolsitaConfirmadaEn: en, actualizadoEn: en,
-        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('pago_disponible', perfil, en, 'Todas las piezas fueron confirmadas en bolsita')]
+        estado: fin.estado, piezas: fin.piezas,
+        ...(fin.quitadas.length ? { piezasQuitadas: [...(datos.piezasQuitadas ?? []), ...fin.quitadas] } : {}),
+        subtotal: fin.subtotal, envio: fin.envio.envio, envioGratis: fin.envio.gratis, envioPorConfirmar: fin.envio.sinConfigurar, total: fin.total,
+        bolsitaConfirmadaEn: en, actualizadoEn: en,
+        historial: [...(datos.historial ?? []), paso(fin.estado, perfil, en, nota)]
       });
-      avisoPersona(tx, db, pedido, `¡Todas tus piezas ya están confirmadas en bolsita! Puedes pagar ${pesos(pedido.total)} ahora.`, ahora);
+      const quitadas = fin.quitadas.length ? ` ${fin.quitadas.length === 1 ? 'Esta pieza no estaba disponible y se quitó' : 'Estas piezas no estaban disponibles y se quitaron'} de tu pedido: ${fin.quitadas.map(x => x.producto).join(', ')}.` : '';
+      avisoPersona(tx, db, pedido, fin.estado === 'cancelado'
+        ? `Lo sentimos: ninguna de las piezas de tu pedido estaba disponible, así que se canceló.${quitadas}`
+        : `¡Tus piezas ya están confirmadas en bolsita! Puedes pagar ${pesos(fin.total)} ahora.${quitadas}`, ahora);
     });
-    return null;
+    const f = fin as ReturnType<typeof terminarRevision>;
+    return { error: null, terminado: !!f, estado: f?.estado };
   } catch (e) {
-    return e instanceof ErrorPagado ? e.message : 'No se pudo guardar. Revisa tu conexión.';
+    return { error: e instanceof ErrorPagado ? e.message : 'No se pudo guardar. Revisa tu conexión.', terminado: false };
   }
+}
+
+/** "Confirmar todas en bolsita": las que falten por revisar quedan confirmadas. */
+export async function confirmarBolsitaPedido(db: Firestore, pedido: PedidoPagado, perfil: PerfilUsuario, ahora = new Date()): Promise<string | null> {
+  return (await revisarBolsita(db, pedido, null, 'ok', perfil, ahora)).error;
 }
 
 export async function avanzarPedido(
