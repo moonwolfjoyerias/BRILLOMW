@@ -1044,6 +1044,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
   const [venta, setVenta] = useState(inicial);
   const [ancho, setAncho] = useState<AnchoTicket>(anchoGuardado);
   const [regresar, setRegresar] = useState(false);
+  const ticketRef = useRef<HTMLDivElement>(null);
   const faltan = venta.cambioFisico ? piezasPorRegresar(venta.cambioFisico).length : 0;
   return (
     <div className="modal-fondo">
@@ -1070,12 +1071,12 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
             onListo={() => void leerVenta(db, venta.folio).then(v => v && setVenta(v))}
           />
         )}
-        <div className="ticket-vista">
+        <div className="ticket-vista" ref={ticketRef}>
           <Ticket venta={venta} ancho={ancho} />
         </div>
         <div className="acciones">
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
-          <EnviarTicketWhatsapp venta={venta} />
+          <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />
           <button className="btn primario" onClick={onNueva} autoFocus>Nueva venta</button>
         </div>
       </div>
