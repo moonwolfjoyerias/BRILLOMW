@@ -33,16 +33,8 @@ function CodigoQR({ texto }: { texto: string }) {
   const qr = qrcode(0, 'M');
   qr.addData(texto);
   qr.make();
-  const n = qr.getModuleCount();
-  const borde = 2;
-  const celdas: string[] = [];
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) celdas.push(`M${x + borde} ${y + borde}h1v1h-1z`);
-  return (
-    <svg className="t-qr" viewBox={`0 0 ${n + borde * 2} ${n + borde * 2}`} shapeRendering="crispEdges" role="img" aria-label={`Código QR ${texto}`}>
-      <rect width="100%" height="100%" fill="#fff" />
-      <path d={celdas.join('')} fill="#000" />
-    </svg>
-  );
+  // Imagen (no SVG): se ve igual en pantalla, al imprimir y en el PDF.
+  return <img className="t-qr" src={qr.createDataURL(8, 16)} alt={`Código QR ${texto}`} />;
 }
 
 export type AnchoTicket = 58 | 80;
