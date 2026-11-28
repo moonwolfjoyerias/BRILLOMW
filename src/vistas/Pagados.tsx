@@ -8,8 +8,26 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { Apartados } from './Apartados';
 import { MarcoModal } from './Modal';
+import { moverStock } from '../stock/acciones';
+import { cargarGaleria, useMiniatura } from '../pagina/fotosProducto';
+import { fotoMostrable } from '../pagina/producto';
+
+/** Foto de la pieza (miniatura); al tocarla se ve en grande. */
+function FotoPieza({ productoId, alt, onAmpliar }: { productoId: string | null; alt: string; onAmpliar: (f: { src: string; alt: string }) => void }) {
+  const ref = productoId ? { id: productoId, galeria: [] } : null;
+  const src = fotoMostrable(useMiniatura(ref));
+  if (!src) return <span className="foto-pieza sin-foto" />;
+  return (
+    <button type="button" className="foto-pieza" aria-label={`Ver foto de ${alt}`} onClick={async () => {
+      const grande = ref ? (await cargarGaleria(ref).catch(() => []))[0]?.src : '';
+      onAmpliar({ src: fotoMostrable(grande || '') || src, alt });
+    }}>
+      <img src={src} alt={alt} loading="lazy" />
+    </button>
+  );
+}
 import {
-  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, confirmarPago, esForanea, leerComprobante, pasosDisponibles,
+  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, confirmarPago, esForanea, leerComprobante, pasosDisponibles,
   puedeConfirmarPagos, rechazarPago, rechazoVencido, usePedidosPagados, vencerPedido,
   type EstadoPagado, type PedidoPagado
 } from '../pedidos/pagados';
@@ -67,6 +85,8 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
   const [modal, setModal] = useState<Modal>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
+  const [ampliada, setAmpliada] = useState<{ src: string; alt: string } | null>(null);
+  const [sinPieza, setSinPieza] = useState<PiezaPagada | null>(null);
   const vencidosRevisados = useRef(new Set<string>());
 
   // Rechazados sin otro comprobante al terminar el día: las piezas regresan.
@@ -100,7 +120,17 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
     setOcupado(p.id);
     const err = await confirmarBolsitaPedido(db, p, perfil);
     setOcupado(null);
-    setAviso(err ?? 'Todas las piezas quedaron confirmadas en bolsita. A ella le aparece el monto para pagar.');
+    setAviso(err ?? 'Piezas confirmadas en bolsita. A ella le aparece el monto para pagar.');
+  };
+
+  const revisarPieza = async (p: PedidoPagado, x: PiezaPagada, decision: 'ok' | 'no') => {
+    setOcupado(p.id);
+    const r = await revisarBolsita(db, p, x.id, decision, perfil);
+    setOcupado(null);
+    if (r.error) { setAviso(r.error); return; }
+    setAviso(r.terminado ? (r.estado === 'cancelado' ? 'Ninguna pieza estaba disponible: el pedido se canceló y se le avisó.' : 'Pedido revisado: a ella le aparece el monto para pagar.') : null);
+    // Solo Administración decide qué pasa con la existencia de la pieza que no estaba.
+    if (decision === 'no' && perfil.rol === 'admin' && x.productoId && x.varianteId) setSinPieza(x);
   };
 
   const avanzar = async (p: PedidoPagado, estado: EstadoPagado) => {
@@ -113,6 +143,29 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
 
   return (
     <div className="pagados">
+      {ampliada && (
+        <div className="modal-fondo" onClick={() => setAmpliada(null)}>
+          <div className="foto-ampliada" role="dialog" aria-modal="true" aria-label={ampliada.alt}>
+            <img src={ampliada.src} alt={ampliada.alt} />
+            <button className="btn" onClick={() => setAmpliada(null)}>Cerrar</button>
+          </div>
+        </div>
+      )}
+      {sinPieza && (
+        <MarcoModal titulo="¿Qué hacemos con su existencia?" onCerrar={() => setSinPieza(null)}>
+          <p><strong>{sinPieza.producto}</strong>{sinPieza.codigo ? ` (${sinPieza.codigo})` : ''} no se encontró al preparar el pedido.</p>
+          <p className="muted small">Si de verdad ya no hay, déjala en 0 para que nadie más la aparte. Si sí existe pero no la tenían a la mano, deja la existencia como está.</p>
+          <div className="acciones-modal">
+            <button className="btn" onClick={() => setSinPieza(null)}>Dejar la existencia como está</button>
+            <button className="btn primario" onClick={async () => {
+              const x = sinPieza;
+              setSinPieza(null);
+              const err = await moverStock(db, { productoId: x.productoId!, varianteId: x.varianteId!, tipo: 'ajuste', cambio: { fijar: 0 }, motivo: 'Conteo físico', nota: 'No se encontró al preparar un pedido pagado' }, perfil, equipoActual());
+              setAviso(err && err !== 'La existencia no cambia.' ? err : 'Listo: la existencia quedó en 0.');
+            }}>Dejar en 0</button>
+          </div>
+        </MarcoModal>
+      )}
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       <div className="pagados-resumen">
         {resumen.map(([t, n, f]) => (
@@ -147,19 +200,46 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                 {p.venta && <span className="chip neutro">Ticket {p.venta.folio}</span>}
               </div>
               <ul className="piezas-pagado">
-                {p.piezas.map(x => <li key={x.id}><span>{x.producto}{x.variante && x.variante !== 'Única' ? ` · ${x.variante}` : ''}</span><span>{pesos(x.total)}</span></li>)}
-                {Number(p.envio) > 0 && <li><span>Envío</span><span>{pesos(p.envio)}</span></li>}
-                {p.envioPorConfirmar && <li><span>Envío</span><span>Sin costo configurado</span></li>}
-                <li className="total-pagado"><span>Total</span><strong>{pesos(p.total)}</strong></li>
+                {p.piezas.map(x => (
+                  <li key={x.id} className="pieza-pagada">
+                    <FotoPieza productoId={x.productoId} alt={x.producto} onAmpliar={setAmpliada} />
+                    <span className="pieza-pagada-texto">
+                      <strong>{x.producto}{x.variante && x.variante !== 'Única' ? ` · ${x.variante}` : ''}</strong>
+                      {(x.codigo || x.colorOro) && <span className="small muted">{[x.codigo, x.colorOro].filter(Boolean).join(' · ')}</span>}
+                      {p.estado === 'esperando_bolsita' && (x.bolsita
+                        ? <span className={x.bolsita.estado === 'ok' ? 'chip ok' : 'chip agotado'}>{x.bolsita.estado === 'ok' ? 'En bolsita' : 'No la tenemos'}</span>
+                        : <span className="botones-pieza">
+                            <button className="btn mini primario" disabled={ocupado === p.id} onClick={() => void revisarPieza(p, x, 'ok')}>En bolsita</button>
+                            <button className="btn mini peligro" disabled={ocupado === p.id} onClick={() => void revisarPieza(p, x, 'no')}>No la tenemos</button>
+                          </span>)}
+                    </span>
+                    <span className="pieza-pagada-precio" title="Precio etiqueta">{pesos(x.precioEtiqueta || x.total)}<span className="small muted">etiqueta</span></span>
+                  </li>
+                ))}
+                {(p.piezasQuitadas ?? []).map(x => (
+                  <li key={`q-${x.id}`} className="pieza-pagada quitada">
+                    <FotoPieza productoId={x.productoId} alt={x.producto} onAmpliar={setAmpliada} />
+                    <span className="pieza-pagada-texto"><s>{x.producto}</s><span className="small muted">No estaba disponible · se quitó del pedido</span></span>
+                    <span />
+                  </li>
+                ))}
+                {(() => {
+                  const etiqueta = p.piezas.reduce((s, x) => s + (Number(x.precioEtiqueta) || Number(x.total) || 0), 0);
+                  const desc = Math.round((etiqueta - Number(p.subtotal ?? 0)) * 100) / 100;
+                  return desc > 0 ? <><li className="subtotal-pagado"><span>Precio etiqueta</span><span>{pesos(etiqueta)}</span></li><li className="subtotal-pagado"><span>Su descuento</span><span>−{pesos(desc)}</span></li></> : null;
+                })()}
+                {Number(p.envio) > 0 && <li className="subtotal-pagado"><span>Envío</span><span>{pesos(p.envio)}</span></li>}
+                {p.envioPorConfirmar && <li className="subtotal-pagado"><span>Envío</span><span>Sin costo configurado</span></li>}
+                <li className="total-pagado"><span>Total a pagar</span><strong>{pesos(p.total)}</strong></li>
               </ul>
               {p.comprobante?.referencia && <p className="small muted">Referencia: <strong>{p.comprobante.referencia}</strong></p>}
               {p.estado === 'rechazado' && <p className="small muted">Rechazado: {p.rechazo?.motivo}. Puede mandar otro comprobante hoy; si no, las piezas regresan al catálogo.</p>}
               {p.envioInfo && <p className="small">Guía {p.envioInfo.paqueteria} <strong>{p.envioInfo.guia}</strong></p>}
-              {p.estado === 'esperando_bolsita' && <p className="small muted">Guarda todas las piezas en su bolsita y confírmalas: entonces a ella le aparece el monto para pagar.</p>}
+              {p.estado === 'esperando_bolsita' && <p className="small muted">Confirma cada pieza en su bolsita, o márcala "No la tenemos" (sale del pedido y se ajusta el total). Al revisar todas, a ella le aparece el monto para pagar.</p>}
               {p.estado === 'pago_disponible' && <p className="small muted">Ya puede pagar: falta que suba su comprobante.</p>}
               <div className="acciones-pagado">
                 {p.estado === 'esperando_bolsita' && (
-                  <button className="btn primario" disabled={ocupado === p.id} onClick={() => void confirmarBolsita(p)}>Confirmar todas en bolsita</button>
+                  p.piezas.filter(x => !x.bolsita).length > 1 && <button className="btn" disabled={ocupado === p.id} onClick={() => void confirmarBolsita(p)}>Confirmar las {p.piezas.filter(x => !x.bolsita).length} que faltan</button>
                 )}
                 {p.estado === 'por_confirmar' && (
                   <>

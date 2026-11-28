@@ -1380,3 +1380,17 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .paginas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0; }
 .paginas-botones { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .paginas-num { display: inline-flex; gap: 4px; align-items: center; }
+
+/* Pagados: piezas con foto, precio etiqueta y revisión una por una */
+.piezas-pagado .pieza-pagada { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.foto-pieza { width: 56px; height: 56px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--mw-border); cursor: zoom-in; display: block; }
+.foto-pieza img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.foto-pieza.sin-foto { cursor: default; }
+.pieza-pagada-texto { display: flex; flex-direction: column; gap: 3px; min-width: 0; align-items: flex-start; }
+.botones-pieza { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.pieza-pagada-precio { text-align: right; font-weight: 700; white-space: nowrap; display: flex; flex-direction: column; }
+.pieza-pagada.quitada { opacity: 0.6; }
+.subtotal-pagado { color: var(--mw-muted, inherit); opacity: 0.85; }
+.foto-ampliada { background: var(--surface); border-radius: 14px; padding: 12px; display: grid; gap: 10px; justify-items: center; max-width: min(92vw, 720px); }
+.foto-ampliada img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 10px; }
+@media (max-width: 520px) { .piezas-pagado .pieza-pagada { grid-template-columns: 48px minmax(0, 1fr); } .pieza-pagada-precio { grid-column: 2; text-align: left; } .foto-pieza { width: 48px; height: 48px; } }
