@@ -32,3 +32,11 @@ describe('formato del ticket', () => {
     expect(renglonCantidad({ cantidad: 2, precioEtiqueta: 80, descuentoAplicado: 0, esServicio: true })).toBe('2 SERV x $80.00');
   });
 });
+
+import { renglonPieza as rp } from './ticketFormato';
+describe('renglonPieza sin abreviaturas repetidas', () => {
+  it('nombre de Aronium que ya trae tipo y color', () => {
+    expect(rp({ categoria: 'Arracadas', colorOro: '', nombre: 'AA AM DOBLE TORSAL', variante: '' })).toBe('AA AM DOBLE TORSAL');
+    expect(rp({ categoria: 'Arracadas', colorOro: 'Dorado', nombre: 'Corazón', variante: '7' })).toMatch(/^AA \S+ CORAZÓN 7$/);
+  });
+});

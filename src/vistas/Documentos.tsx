@@ -15,6 +15,7 @@ import { nombreMetodo } from '../venta/carrito';
 import { tiposPago } from '../pagos/tipos';
 import { fechaTicket } from '../venta/ticketFormato';
 import { DetalleVenta } from './HistorialVentas';
+import { Reportes } from './Reportes';
 import {
   diasEntre,
   DIAS_MAXIMOS,
@@ -34,7 +35,8 @@ type Resultado =
   | { tipo: 'ventas'; datos: VentaRegistrada[] }
   | { tipo: 'cambios'; datos: CambioFisico[] }
   | { tipo: 'garantias'; datos: Garantia[] }
-  | { tipo: 'cortes'; datos: TurnoCaja[] };
+  | { tipo: 'cortes'; datos: TurnoCaja[] }
+  | { tipo: 'reportes'; ventas: VentaRegistrada[]; turnos: TurnoCaja[] };
 
 export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
   const hoy = fechaLocal();
@@ -66,6 +68,12 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
       } else if (tipo === 'garantias') {
         const s = await getDocs(query(collection(db, COL_GARANTIAS), limit(MAX_LECTURAS)));
         setRes({ tipo, datos: s.docs.map(d => d.data() as Garantia) });
+      } else if (tipo === 'reportes') {
+        const [sv, st] = await Promise.all([
+          getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '>=', desde), where('fechaDia', '<=', hasta), limit(MAX_LECTURAS))),
+          getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)))
+        ]);
+        setRes({ tipo, ventas: sv.docs.map(d => d.data() as VentaRegistrada), turnos: st.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
       } else {
         const s = await getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)));
         setRes({ tipo, datos: s.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
@@ -100,7 +108,8 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
         <button className="btn primario" type="submit" disabled={buscando}>{buscando ? 'Buscando…' : 'Buscar'}</button>
       </form>
       {error && <p className="error">{error}</p>}
-      {res && (
+      {res?.tipo === 'reportes' && <Reportes ventas={res.ventas} turnos={res.turnos} desde={desde} hasta={hasta} />}
+      {res && res.tipo !== 'reportes' && (
         <div className="filtros-documentos">
           <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />
           {tipo === 'ventas' && (

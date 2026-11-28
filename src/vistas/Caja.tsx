@@ -3,6 +3,8 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { ETIQUETA_ROL } from '../sesion/perfil';
 import { leerMonto, type IdCaja, type TurnoCaja } from '../caja/turno';
 import { abrirCaja } from '../caja/turnos';
+import { hayConteo, limpiarConteo, textoConteo, totalConteo, type Conteo } from '../caja/denominaciones';
+import { Denominaciones } from './Denominaciones';
 import { db } from '../firebase';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -24,6 +26,7 @@ export function TarjetaCaja({
   perfil: PerfilUsuario;
 }) {
   const [fondo, setFondo] = useState('');
+  const [conteo, setConteo] = useState<Conteo>({});
   const [confirmando, setConfirmando] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -48,7 +51,7 @@ export function TarjetaCaja({
           <dt>Hora</dt>
           <dd>{turno.abiertaEn ? hora(turno.abiertaEn) : 'Confirmando…'}</dd>
           <dt>Fondo inicial</dt>
-          <dd>{MXN.format(turno.fondoInicial)}</dd>
+          <dd>{MXN.format(turno.fondoInicial)}{hayConteo(turno.denominacionesApertura) && <span className="muted small bloque">{textoConteo(turno.denominacionesApertura!)}</span>}</dd>
         </dl>
       </article>
     );
@@ -61,6 +64,10 @@ export function TarjetaCaja({
       setError('Escribe el fondo como cantidad, por ejemplo 500 o 1,250.50.');
       return;
     }
+    if (hayConteo(conteo) && totalConteo(conteo) !== monto) {
+      setError(`Los billetes y monedas suman ${MXN.format(totalConteo(conteo))}, pero el fondo dice ${MXN.format(monto)}. Revisa el conteo.`);
+      return;
+    }
     setError(null);
     setConfirmando(monto);
   }
@@ -68,7 +75,7 @@ export function TarjetaCaja({
   async function confirmar() {
     if (confirmando === null) return;
     setEnviando(true);
-    const err = await abrirCaja(db, caja, hoy, confirmando, perfil);
+    const err = await abrirCaja(db, caja, hoy, confirmando, perfil, limpiarConteo(conteo));
     setEnviando(false);
     if (err) {
       setError(err);
@@ -96,8 +103,9 @@ export function TarjetaCaja({
             />
           </label>
           <p id={`ayuda-${caja}`} className="muted small ayuda">
-            El efectivo con el que empieza la caja. Déjalo vacío si empieza en $0.
+            El efectivo con el que empieza la caja. Déjalo vacío si empieza en $0. Anota cuántos billetes y monedas hay de cada uno: el fondo se llena solo.
           </p>
+          <Denominaciones conteo={conteo} onCambio={c => { setConteo(c); setFondo(hayConteo(c) ? String(totalConteo(c)) : ''); }} />
           {error && (
             <p className="error" role="alert">
               {error}

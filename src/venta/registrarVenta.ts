@@ -12,6 +12,7 @@ import {
   calcularTotales,
   formatoRecibo,
   precioUnitario,
+  precioSinManual,
   type ClienteVenta,
   type DescuentoManual,
   type LineaCarrito,
@@ -105,7 +106,8 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
       material: l.material,
       cantidad: l.cantidad,
       precioEtiqueta: l.precioEtiqueta,
-      descuentoAplicado: pu === l.precioEtiqueta ? 0 : l.descuentoMayoreo,
+      // El % de mayoreo solo si de verdad se aplicó (un descuento manual a público no es mayoreo).
+      descuentoAplicado: precioSinManual(l, cliente) === l.precioEtiqueta ? 0 : l.descuentoMayoreo,
       precioUnitario: pu,
       // Lo que realmente se paga del renglón (con promociones): es lo que cuenta para comisiones.
       importe: Math.round((pu * l.cantidad - promo) * 100) / 100,
