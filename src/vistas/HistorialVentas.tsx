@@ -18,6 +18,7 @@ import { piezasPorRegresar } from '../venta/cambios';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { fechaTicket } from '../venta/ticketFormato';
+import { devolucionesCancelacion } from '../venta/devolucion';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
@@ -151,6 +152,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
 }) {
   const [ancho] = useState<AnchoTicket>(anchoGuardado);
   const [cancelando, setCancelando] = useState(false);
+  const [devolver, setDevolver] = useState<string[] | null>(null);
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +167,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
           <h2>Venta {venta.folio}</h2>
           <button className="btn" onClick={onCerrar}>Cerrar</button>
         </div>
+        {devolver && <div className="aviso-ok" role="status"><strong>Venta cancelada. No olvides:</strong><ul>{devolver.map(t => <li key={t}>{t}</li>)}</ul></div>}
         {venta.estado === 'cancelada' && venta.cancelada && <p className="error">Cancelada por {venta.cancelada.por} ({fechaTicket(venta.cancelada.en)}): {venta.cancelada.motivo}</p>}
         <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} /></div>
         {error && <p className="error">{error}</p>}
@@ -177,8 +180,13 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             setEnviando(false);
             if (err) return setError(err);
             setCancelando(false);
+            setDevolver(devolucionesCancelacion(venta));
             await recargar();
           }}>
+            <div className="devolucion-cancelar">
+              <strong>Al cancelar, hay que devolver:</strong>
+              <ul>{devolucionesCancelacion(venta).map(t => <li key={t}>{t}</li>)}</ul>
+            </div>
             <span>¿Por qué se cancela? Las piezas regresan al inventario, sale del corte y deja de contar para el Plan MW.</span>
             <textarea rows={2} value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus />
             <div className="acciones">

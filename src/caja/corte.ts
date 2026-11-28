@@ -114,7 +114,7 @@ export function calcularCorte(
 }
 
 function sumaMovimientos(movs: MovimientoEfectivo[], tipo: MovimientoEfectivo['tipo']) {
-  return movs.filter(m => m.tipo === tipo).reduce((s, m) => s + m.monto, 0);
+  return movs.filter(m => m.tipo === tipo && !m.anulado).reduce((s, m) => s + m.monto, 0);
 }
 
 function redondear(c: ResumenCorte): ResumenCorte {
@@ -155,9 +155,13 @@ export function textoDiferencia(dif: number, dinero: (n: number) => string): str
   return dif > 0 ? `Sobrante de ${dinero(dif)}` : `Faltante de ${dinero(-dif)}`;
 }
 
-export function validarMovimiento(tipo: string, monto: number | null, motivo: string): string | null {
+export function validarMovimiento(tipo: string, monto: number | null, motivo: string, efectivoEnCaja?: number): string | null {
   if (tipo !== 'retiro' && tipo !== 'ingreso') return 'Elige si es una salida o una entrada de efectivo.';
   if (monto === null || monto <= 0) return 'Escribe el monto, por ejemplo 500.';
+  // No puede salir más efectivo del que debería haber en la caja.
+  if (tipo === 'retiro' && efectivoEnCaja !== undefined && Math.round(monto * 100) > Math.round(efectivoEnCaja * 100)) {
+    return `En la caja debería haber ${efectivoEnCaja.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })} en efectivo; no puede salir más que eso. Revisa el monto.`;
+  }
   if (!motivo.trim()) return 'Escribe el motivo (por ejemplo: pago a proveedor, depósito al banco, más cambio).';
   return null;
 }

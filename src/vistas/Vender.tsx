@@ -14,6 +14,7 @@ import { calcularCorte } from '../caja/corte';
 import { numeroConfig } from '../config/configuracion';
 import { TarjetaCaja } from './Caja';
 import { Corte, Movimiento } from './Corte';
+import { AvisoCajasSinCerrar } from './CajasSinCerrar';
 import {
   nombreMetodo,
   llevaReferencia,
@@ -230,6 +231,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
 
   const vistaCobro = (
     <>
+      <AvisoCajasSinCerrar hoy={hoy} perfil={perfil} />
       {pestanas}
         <div className="vender-columnas">
           <BuscadorProductos perfil={perfil} productos={productos} cargando={catalogo.estado === 'cargando'} enCarrito={carrito} onAgregar={agregar} onTarjeta={tarjetaEscaneada} />
@@ -406,6 +408,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         </label>
       </div>
 
+      {!cajaAbierta && <AvisoCajasSinCerrar hoy={hoy} perfil={perfil} />}
       {modo === 'corte' ? (
         <Corte perfil={perfil} />
       ) : turnos.estado === 'listo' && !cajaAbierta ? (

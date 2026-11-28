@@ -245,6 +245,12 @@ export async function registrarVenta(
       if (!turno.exists() || turno.data().estado !== 'abierta') {
         throw new ErrorVenta('Esta caja no está abierta. Si ya se hizo el corte de hoy, ya no se puede cobrar en ella.');
       }
+      // Lo pagado (efectivo neto, tarjeta, transferencia, saldo, cambio físico…) debe sumar el total exacto.
+      const sumaPagos = Math.round(pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0) * 100);
+      if (sumaPagos !== Math.round(totales.total * 100) && !(totales.total <= 0 && sumaPagos === 0)) {
+        throw new ErrorVenta(`Los pagos (${(sumaPagos / 100).toFixed(2)}) no cuadran con el total (${totales.total.toFixed(2)}). Cierra el cobro y vuelve a abrirlo.`);
+      }
+      if (pagos.some(p => !(Number(p.monto) > 0))) throw new ErrorVenta('Hay un pago en cero o negativo. Cierra el cobro y vuelve a abrirlo.');
       if (usadas.length) throw new ErrorVenta(`Esa referencia ya se registró antes: ${usadas.join(', ')}. Revisa el comprobante.`);
       const r = descontarExistencias(actuales, lineas);
       if (!r.ok) throw new ErrorVenta(r.error);

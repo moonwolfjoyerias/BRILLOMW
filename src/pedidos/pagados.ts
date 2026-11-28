@@ -244,6 +244,8 @@ export async function confirmarPago(
 ): Promise<{ ok: true; folio: string } | { ok: false; error: string }> {
   if (!puedeConfirmarPagos(perfil)) return { ok: false, error: 'Solo Encargado y Administración confirman pagos (registran la venta).' };
   const refNorm = referencia.replace(/\s+/g, '').toUpperCase();
+  // Sin referencia no se puede saber si esa transferencia ya se registró antes.
+  if (refNorm.length < 4) return { ok: false, error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };
   const fechaDia = hoyTienda(ahora);
   const lineas = lineasVentaPedido(pedido);
   const totales = totalesVentaPedido(lineas);

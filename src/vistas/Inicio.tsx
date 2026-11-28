@@ -1,3 +1,4 @@
+import { AvisoCajasSinCerrar } from './CajasSinCerrar';
 // Inicio: el resumen de cada portal de la página (Staff, Encargado y
 // Admin), con los mismos números, más lo propio de BRILLO (cajas y
 // ventas del día). Cada tarjeta lleva a su pestaña.
@@ -44,6 +45,7 @@ export function Inicio({ perfil, onIr }: { perfil: PerfilUsuario; onIr: Ir }) {
   const saludo = hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches';
   return (
     <section className="inicio">
+      {perfil.rol !== 'staff' && <AvisoCajasSinCerrar hoy={fechaLocal()} perfil={perfil} />}
       <div className="encabezado-seccion">
         <h1>{saludo}, {perfil.nombre.split(' ')[0]}</h1>
         <p className="muted">{new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</p>

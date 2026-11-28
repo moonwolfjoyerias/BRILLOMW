@@ -8,8 +8,8 @@ import { useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja, type TurnoCaja } from '../caja/turno';
-import { cerrarCaja, registrarMovimiento, useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
+import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from '../caja/turno';
+import { anularMovimiento, cerrarCaja, puedeMoverEfectivo, registrarMovimiento, useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
 import { metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, type ResumenCorte } from '../caja/corte';
 import { TicketCorte } from '../caja/TicketCorte';
 import { nombreMetodo } from '../venta/carrito';
@@ -30,6 +30,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
   const ventas = useVentasDelDia(hoy);
   const [cerrando, setCerrando] = useState<IdCaja | null>(null);
   const [movimiento, setMovimiento] = useState<IdCaja | null>(null);
+  const [anular, setAnular] = useState<{ caja: IdCaja; mov: MovimientoEfectivo } | null>(null);
   const [imprimir, setImprimir] = useState<Impresion | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
 
@@ -73,9 +74,12 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
                 {f.turno.movimientos.length > 0 && (
                   <ul className="historial movimientos">
                     {f.turno.movimientos.map(m => (
-                      <li key={m.id}>
+                      <li key={m.id} className={m.anulado ? 'anulado' : undefined}>
                         <strong>{m.tipo === 'retiro' ? 'Salida' : 'Entrada'} de {$(m.monto)}</strong> · {m.motivo}
-                        <span className="muted small bloque">{m.por.nombre} · {hora(m.fecha)}</span>
+                        <span className="muted small bloque">{m.por.nombre} · {hora(m.fecha)}{m.anulado ? ` · ANULADO por ${m.anulado.por}: ${m.anulado.motivo}` : ''}</span>
+                        {!m.anulado && f.turno!.estado === 'abierta' && (perfil.rol === 'admin' || perfil.rol === 'encargado') && (
+                          <button className="btn mini" onClick={() => setAnular({ caja: f.caja, mov: m })}>Anular</button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -96,7 +100,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
                   </button>
                   {f.turno.estado === 'abierta' && (
                     <>
-                      <button className="btn" onClick={() => setMovimiento(f.caja)}>Entrada / salida de efectivo</button>
+                      {puedeMoverEfectivo(perfil) && <button className="btn" onClick={() => setMovimiento(f.caja)}>Entrada / salida de efectivo</button>}
                       <button className="btn primario" onClick={() => setCerrando(f.caja)}>Cerrar caja</button>
                     </>
                   )}
@@ -155,6 +159,9 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
           onCerrar={() => setCerrando(null)}
         />
       )}
+      {anular && (
+        <AnularMovimiento caja={anular.caja} fecha={hoy} mov={anular.mov} perfil={perfil} onCerrar={() => setAnular(null)} onListo={m => { setAnular(null); listo(m); }} />
+      )}
       {movimiento && (
         <Movimiento caja={movimiento} fecha={hoy} perfil={perfil} onListo={m => { setMovimiento(null); listo(m); }} onCerrar={() => setMovimiento(null)} />
       )}
@@ -204,7 +211,7 @@ function Resumen({ r }: { r: ResumenCorte }) {
   );
 }
 
-function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
+export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
   caja: IdCaja;
   fecha: string;
   turno: TurnoCaja;
@@ -364,6 +371,32 @@ function ImprimirCorte({ datos, fecha, turnos, onCerrar }: { datos: Impresion; f
         <button className="btn primario" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }} autoFocus>Imprimir</button>
       </div>
       {createPortal(<div className="ticket-impresion" aria-hidden="true">{ticket}</div>, document.body)}
+    </MarcoModal>
+  );
+}
+
+function AnularMovimiento({ caja, fecha, mov, perfil, onCerrar, onListo }: { caja: IdCaja; fecha: string; mov: MovimientoEfectivo; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void }) {
+  const [motivo, setMotivo] = useState('');
+  const { enviando, error, enviar } = useEnvio();
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    void enviar(async () => {
+      const err = await anularMovimiento(db, caja, fecha, mov.id, motivo, perfil);
+      if (err) return err;
+      onListo(`${mov.tipo === 'retiro' ? 'Salida' : 'Entrada'} de ${$(mov.monto)} anulada: ya no cuenta en el corte.`);
+      return null;
+    });
+  }
+  return (
+    <MarcoModal titulo="Anular movimiento de efectivo" onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
+      <p><strong>{mov.tipo === 'retiro' ? 'Salida' : 'Entrada'} de {$(mov.monto)}</strong> · {mov.motivo} <span className="muted small">({mov.por.nombre})</span></p>
+      <p className="muted small">Úsalo si se capturó por error. Queda en el historial como anulado y deja de contar en el efectivo esperado.</p>
+      <label className="campo"><span>¿Por qué se anula?</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Se capturó $500 en vez de $50" autoFocus /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
+        <button type="submit" className="btn peligro" disabled={enviando}>{enviando ? 'Anulando…' : 'Anular'}</button>
+      </div>
     </MarcoModal>
   );
 }
