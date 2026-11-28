@@ -1,5 +1,5 @@
 import { TIENDA } from './tienda';
-import { code128B } from './code128';
+import qrcode from 'qrcode-generator';
 import { fechaTicket, renglonCantidad, renglonPieza } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
@@ -28,19 +28,19 @@ export function Fila({ izq, der, fuerte }: { izq: string; der: string; fuerte?: 
   );
 }
 
-function CodigoBarras({ texto }: { texto: string }) {
-  const anchos = code128B(texto);
-  const quieta = 10; // margen en blanco a cada lado que exige el estándar
-  const total = anchos.reduce((a, b) => a + b, 0) + quieta * 2;
-  let x = quieta;
-  const barras = anchos.map((w, i) => {
-    const r = i % 2 === 0 ? <rect key={i} x={x} y={0} width={w} height={40} /> : null;
-    x += w;
-    return r;
-  });
+/** QR con el folio (los lectores 2D y la cámara de BRILLO lo leen; el código de barras fallaba en algunas impresoras). */
+function CodigoQR({ texto }: { texto: string }) {
+  const qr = qrcode(0, 'M');
+  qr.addData(texto);
+  qr.make();
+  const n = qr.getModuleCount();
+  const borde = 2;
+  const celdas: string[] = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) celdas.push(`M${x + borde} ${y + borde}h1v1h-1z`);
   return (
-    <svg className="t-barras" viewBox={`0 0 ${total} 40`} preserveAspectRatio="none" role="img" aria-label={`Código de barras ${texto}`}>
-      {barras}
+    <svg className="t-qr" viewBox={`0 0 ${n + borde * 2} ${n + borde * 2}`} shapeRendering="crispEdges" role="img" aria-label={`Código QR ${texto}`}>
+      <rect width="100%" height="100%" fill="#fff" />
+      <path d={celdas.join('')} fill="#000" />
     </svg>
   );
 }
@@ -163,7 +163,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
       )}
       <div className="t-espacio" />
       <div className="t-centro">
-        <CodigoBarras texto={v.folio} />
+        <CodigoQR texto={v.folio} />
         <div>{v.folio}</div>
       </div>
       <div className="t-espacio" />

@@ -92,7 +92,10 @@ export interface DatosPieza {
 
 /** Primer renglón de la pieza: TIPO COLOR NOMBRE MEDIDA, en mayúsculas. */
 export function renglonPieza(d: DatosPieza): string {
-  return [abreviatura(d.categoria), abreviaturaColor(d.colorOro), d.nombre, d.variante]
+  // Los nombres que vienen de Aronium ya traen "AA AM …": no se repiten las abreviaturas.
+  const inicio = d.nombre.trim().toUpperCase().split(/\s+/).slice(0, 3);
+  const prefijo = (a: string) => (a && inicio.includes(a.toUpperCase()) ? '' : a);
+  return [prefijo(abreviatura(d.categoria)), prefijo(abreviaturaColor(d.colorOro)), d.nombre, d.variante]
     .map(s => s.trim())
     .filter(Boolean)
     .join(' ')

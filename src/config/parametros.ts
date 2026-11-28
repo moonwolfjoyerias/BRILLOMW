@@ -35,6 +35,8 @@ const PEDIDOS: Parametro[] = [
   { tipo: 'apartado', parametro: 'ventana_normal_dias', seccion: 'Pedidos', etiqueta: 'Ventana normal (días)', tipoValor: 'dias', porOmision: 3, grupo: 'Apartados', ayuda: 'Días que dura una ventana de apartado nueva.' },
   { tipo: 'apartado', parametro: 'ventana_foranea_dias', seccion: 'Pedidos', etiqueta: 'Ventana foránea (días)', tipoValor: 'dias', porOmision: 5, grupo: 'Apartados', ayuda: 'Solo aplica a ventanas nuevas; las abiertas conservan su fecha.' },
   { tipo: 'pedidos', parametro: 'envio_foranea', seccion: 'Pedidos', etiqueta: 'Costo de envío foránea', tipoValor: 'moneda', porOmision: null, grupo: 'Envíos', ayuda: 'Se suma a los pedidos pagados de foráneas. Sin configurar, la página no deja pagar foráneas.' },
+  { tipo: 'caja', parametro: 'retiro_aviso_desde', seccion: 'Pedidos', etiqueta: 'Pedir retiro de efectivo desde', tipoValor: 'moneda', porOmision: 2000, grupo: 'Caja', ayuda: 'Si después de cobrar en una caja debería haber más efectivo que esto, BRILLO pide registrar un retiro antes de seguir.' },
+  { tipo: 'caja', parametro: 'retiro_dejar', seccion: 'Pedidos', etiqueta: 'Efectivo que se deja en caja', tipoValor: 'moneda', porOmision: 1255, grupo: 'Caja', ayuda: 'Al pedir el retiro, BRILLO propone sacar todo lo que pase de esta cantidad.' },
   { tipo: 'pedidos', parametro: 'envio_gratis_desde', seccion: 'Pedidos', etiqueta: 'Envío gratis desde', tipoValor: 'moneda', porOmision: 4000, grupo: 'Envíos', ayuda: 'Pedidos de foráneas desde este monto no pagan envío.' }
 ];
 

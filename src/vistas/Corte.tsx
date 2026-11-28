@@ -2,6 +2,8 @@
 // corte parcial en vivo; al cerrarla se cuenta el efectivo y queda el corte
 // final (esperado contra contado). También aquí se registran las entradas y
 // salidas de efectivo durante el día.
+import { hayConteo, limpiarConteo, textoConteo, totalConteo, type Conteo } from '../caja/denominaciones';
+import { Denominaciones } from './Denominaciones';
 import { useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '../firebase';
@@ -80,6 +82,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
                 )}
                 {f.turno.cierre && (
                   <dl className="totales cierre">
+                    {hayConteo(f.turno.cierre.denominaciones) && <><dt>Billetes y monedas</dt><dd className="small">{textoConteo(f.turno.cierre.denominaciones!)}</dd></>}
                     <dt>Efectivo contado</dt>
                     <dd>{$(f.turno.cierre.efectivoContado)}</dd>
                     <dt className="total">Resultado</dt>
@@ -211,6 +214,7 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
   onCerrar: () => void;
 }) {
   const [contado, setContado] = useState('');
+  const [conteo, setConteo] = useState<Conteo>({});
   const [nota, setNota] = useState('');
   const [revisar, setRevisar] = useState<number | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
@@ -221,6 +225,7 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
   function continuar(e: FormEvent) {
     e.preventDefault();
     if (contado.trim() === '' || monto === null) return setError('Escribe el efectivo que contaste, por ejemplo 1,250.50.');
+    if (hayConteo(conteo) && totalConteo(conteo) !== monto) return setError(`Los billetes y monedas suman ${$(totalConteo(conteo))}, pero escribiste ${$(monto)}. Revisa el conteo.`);
     if (dif !== 0 && !nota.trim()) return setError('No cuadra: escribe una nota que explique la diferencia.');
     setError(null);
     setRevisar(monto);
@@ -228,7 +233,7 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
 
   function cerrar() {
     void enviar(async () => {
-      const err = await cerrarCaja(db, caja, fecha, ventas, revisar!, nota, perfil);
+      const err = await cerrarCaja(db, caja, fecha, ventas, revisar!, nota, perfil, limpiarConteo(conteo));
       if (err) {
         setRevisar(null);
         return err;
@@ -242,7 +247,8 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
           efectivoContado: revisar!,
           efectivoEsperado: resumen.efectivoEsperado,
           diferencia: dif ?? 0,
-          nota: nota.trim()
+          nota: nota.trim(),
+          ...(hayConteo(conteo) ? { denominaciones: limpiarConteo(conteo) } : {})
         }
       });
       return null;
@@ -258,6 +264,7 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
             <span>Efectivo contado en caja</span>
             <input inputMode="decimal" value={contado} onChange={e => setContado(e.target.value)} placeholder="0.00" autoFocus />
           </label>
+          <Denominaciones conteo={conteo} onCambio={c => { setConteo(c); setContado(hayConteo(c) ? String(totalConteo(c)) : ''); }} />
           {dif !== null && (
             <p className={dif === 0 ? 'resumen-cobro' : 'resumen-cobro falta'}>{textoDiferencia(dif, $)}</p>
           )}
@@ -287,10 +294,19 @@ function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
   );
 }
 
-function Movimiento({ caja, fecha, perfil, onListo, onCerrar }: { caja: IdCaja; fecha: string; perfil: PerfilUsuario; onListo: (m: string) => void; onCerrar: () => void }) {
+export function Movimiento({ caja, fecha, perfil, onListo, onCerrar, soloRetiro = false, montoInicial = '', motivoInicial = '', obligatorio, aviso }: {
+  caja: IdCaja; fecha: string; perfil: PerfilUsuario; onListo: (m: string) => void; onCerrar: () => void;
+  /** Botón "Retiro de efectivo" de la caja: solo salidas. */
+  soloRetiro?: boolean;
+  montoInicial?: string;
+  motivoInicial?: string;
+  /** Aviso de mucho efectivo: no se puede cerrar sin registrar el retiro. */
+  obligatorio?: boolean;
+  aviso?: string;
+}) {
   const [tipo, setTipo] = useState<'retiro' | 'ingreso'>('retiro');
-  const [monto, setMonto] = useState('');
-  const [motivo, setMotivo] = useState('');
+  const [monto, setMonto] = useState(montoInicial);
+  const [motivo, setMotivo] = useState(motivoInicial);
   const { enviando, error, enviar } = useEnvio();
   function guardar(e: FormEvent) {
     e.preventDefault();
@@ -303,16 +319,19 @@ function Movimiento({ caja, fecha, perfil, onListo, onCerrar }: { caja: IdCaja; 
     });
   }
   return (
-    <MarcoModal titulo={`Efectivo · ${nombreCaja(caja)}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
-      <label className="campo">
-        <span>Movimiento</span>
-        <select value={tipo} onChange={e => setTipo(e.target.value as 'retiro' | 'ingreso')}>
-          <option value="retiro">Salida de efectivo (retiro, pago, depósito al banco)</option>
-          <option value="ingreso">Entrada de efectivo (más cambio)</option>
-        </select>
-      </label>
+    <MarcoModal titulo={obligatorio ? 'Retira efectivo de la caja' : soloRetiro ? `Retiro de efectivo · ${nombreCaja(caja)}` : `Efectivo · ${nombreCaja(caja)}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar} sinCerrar={obligatorio}>
+      {aviso && <p className="aviso-sin-stock">{aviso}</p>}
+      {!soloRetiro && (
+        <label className="campo">
+          <span>Movimiento</span>
+          <select value={tipo} onChange={e => setTipo(e.target.value as 'retiro' | 'ingreso')}>
+            <option value="retiro">Salida de efectivo (retiro, pago, depósito al banco)</option>
+            <option value="ingreso">Entrada de efectivo (más cambio)</option>
+          </select>
+        </label>
+      )}
       <label className="campo"><span>Monto</span><input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" autoFocus /></label>
-      <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Pago a proveedor de bolsas" /></label>
+      <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={soloRetiro ? 'Ej. Garrafón de agua (se lo di a Juan)' : 'Ej. Pago a proveedor de bolsas'} /></label>
       <p className="muted small">Queda registrado a nombre de {perfil.nombre} y entra en el corte de esta caja.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="acciones">

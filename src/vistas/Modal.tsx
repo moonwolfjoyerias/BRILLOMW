@@ -2,8 +2,10 @@
 // y el estado de "guardando… / error" de cada envío.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
-export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, clase }: {
+export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, clase, sinCerrar = false }: {
   titulo: string;
+  /** Obligatorio: sin botón Cerrar ni Esc. */
+  sinCerrar?: boolean;
   /** Clase extra del recuadro (p. ej. "modal-amplio"). */
   clase?: string;
   onCerrar: () => void;
@@ -12,14 +14,14 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
   onEnviar?: (e: FormEvent) => void;
 }) {
   useEffect(() => {
-    const alTeclear = (e: KeyboardEvent) => e.key === 'Escape' && !enviando && onCerrar();
+    const alTeclear = (e: KeyboardEvent) => e.key === 'Escape' && !enviando && !sinCerrar && onCerrar();
     window.addEventListener('keydown', alTeclear);
     return () => window.removeEventListener('keydown', alTeclear);
-  }, [onCerrar, enviando]);
+  }, [onCerrar, enviando, sinCerrar]);
   const cabeza = (
     <div className="modal-cabeza">
       <h2>{titulo}</h2>
-      <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button>
+      {!sinCerrar && <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button>}
     </div>
   );
   return (

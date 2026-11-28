@@ -13,6 +13,8 @@ import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { fechaTicket } from '../venta/ticketFormato';
+import { Miniatura } from './Miniatura';
+import { Paginas, usePaginas } from './Paginas';
 
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const ETIQUETA_ESTADO = { agotado: 'Agotado', poco: 'Poco stock', ok: 'Con existencia' } as const;
@@ -44,6 +46,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
       .filter(f => !t || normal(`${f.producto.nombre} ${f.producto.codigo} ${f.variante} ${f.producto.categoria}`).includes(t))
       .sort((a, b) => a.stock - b.stock || a.producto.nombre.localeCompare(b.producto.nombre, 'es'));
   }, [filas, q, vista]);
+  const pag = usePaginas(visibles, `${q}|${vista}`);
   const totalPiezas = filas.reduce((s, f) => s + f.stock, 0);
 
   if (catalogo.estado === 'cargando') return <p className="muted">Cargando existencias…</p>;
@@ -79,11 +82,12 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
         <div className="tabla-scroll">
           <table className="tabla tabla-stock">
             <thead>
-              <tr><th>Código</th><th>Producto</th><th>Variante</th><th className="num">Existencia</th><th>Estado</th><th aria-label="Acciones" /></tr>
+              <tr><th aria-label="Foto" /><th>Código</th><th>Producto</th><th>Variante</th><th className="num">Existencia</th><th>Estado</th><th aria-label="Acciones" /></tr>
             </thead>
             <tbody>
-              {visibles.slice(0, 300).map(f => (
+              {pag.visibles.map(f => (
                 <tr key={`${f.producto.id}|${f.varianteId}`}>
+                  <td><Miniatura producto={f.producto} className="miniatura" ampliable sinCargar={f.stock <= 0} /></td>
                   <td className="mono">{f.producto.codigo}</td>
                   <td>
                     <strong>{f.producto.nombre}</strong>
@@ -101,7 +105,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
               ))}
             </tbody>
           </table>
-          {visibles.length > 300 && <p className="muted small">Se muestran 300 de {visibles.length}. Usa el buscador para encontrar una pieza.</p>}
+          <Paginas p={pag} />
         </div>
       )}
       {modal?.tipo === 'entrada' && (

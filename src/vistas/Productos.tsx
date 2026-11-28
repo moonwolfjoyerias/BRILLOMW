@@ -148,7 +148,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
                 const est = total <= 0 ? 'agotado' : p.variantes.some(v => estadoStock(v.stock, minimoDe(p, minimo)) !== 'ok') ? 'poco' : 'ok';
                 return (
                   <tr key={p.id}>
-                    <td><Miniatura producto={p} className="miniatura" /></td>
+                    <td><Miniatura producto={p} className="miniatura" ampliable sinCargar={stockTotal(p) <= 0 && !p.servicio} /></td>
                     <td className="mono">{p.codigo}{vista === 'inventario' && faltantesCatalogo(p).length > 0 && <span className="chip pendiente bloque">Falta: {faltantesCatalogo(p).join(', ')}</span>}</td>
                     <td>
                       <strong>{p.nombre}</strong>

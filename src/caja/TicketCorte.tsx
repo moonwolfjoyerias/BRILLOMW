@@ -5,6 +5,7 @@ import { fechaTicket } from '../venta/ticketFormato';
 import { nombreMetodo } from '../venta/carrito';
 import { metodosDelCorte, textoDiferencia, type ResumenCorte } from './corte';
 import type { CierreCaja, MovimientoEfectivo } from './turno';
+import { hayConteo, textoConteo } from './denominaciones';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -89,6 +90,7 @@ export function TicketCorte({
       {cierre && (
         <>
           <Fila izq="Contado:" der={$(cierre.efectivoContado)} fuerte />
+          {hayConteo(cierre.denominaciones) && <div className="t-sangria">{textoConteo(cierre.denominaciones!)}</div>}
           <div className="t-fuerte">{textoDiferencia(cierre.diferencia, $).toUpperCase()}</div>
           {cierre.nota && <div>Nota: {cierre.nota}</div>}
         </>

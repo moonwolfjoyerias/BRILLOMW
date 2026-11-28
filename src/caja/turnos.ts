@@ -25,6 +25,7 @@ function aTurno(id: string, d: Record<string, unknown>): TurnoCaja {
     caja: d.caja as IdCaja,
     estado: d.estado === 'cerrada' ? 'cerrada' : 'abierta',
     fondoInicial: Number(d.fondoInicial) || 0,
+    ...(d.denominacionesApertura && typeof d.denominacionesApertura === 'object' ? { denominacionesApertura: d.denominacionesApertura as Record<string, number> } : {}),
     abiertaPor: (d.abiertaPor as TurnoCaja['abiertaPor']) ?? { uid: '', nombre: '', rol: '' },
     abiertaEn,
     numVentas: Number(d.numVentas) || 0,
@@ -67,7 +68,8 @@ export async function abrirCaja(
   caja: IdCaja,
   fecha: string,
   fondoInicial: number,
-  perfil: PerfilUsuario
+  perfil: PerfilUsuario,
+  denominaciones: Record<string, number> = {}
 ): Promise<string | null> {
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
@@ -79,6 +81,7 @@ export async function abrirCaja(
         caja,
         estado: 'abierta',
         fondoInicial,
+        ...(Object.keys(denominaciones).length ? { denominacionesApertura: denominaciones } : {}),
         abiertaPor: { uid: perfil.uid, nombre: perfil.nombre, rol: perfil.rol },
         abiertaEn: serverTimestamp(),
         numVentas: 0,
@@ -173,7 +176,8 @@ export async function cerrarCaja(
   ventasRevisadas: VentaRegistrada[],
   efectivoContado: number,
   nota: string,
-  perfil: PerfilUsuario
+  perfil: PerfilUsuario,
+  denominaciones: Record<string, number> = {}
 ): Promise<string | null> {
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
@@ -193,7 +197,8 @@ export async function cerrarCaja(
         efectivoContado: Math.round(efectivoContado * 100) / 100,
         efectivoEsperado: resumen.efectivoEsperado,
         diferencia: diferenciaCierre(efectivoContado, resumen.efectivoEsperado),
-        nota: nota.trim()
+        nota: nota.trim(),
+        ...(Object.keys(denominaciones).length ? { denominaciones } : {})
       };
       tx.update(ref, { estado: 'cerrada', cierre, resumenCierre: resumen, cerradaEn: serverTimestamp() });
     });

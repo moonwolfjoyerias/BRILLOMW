@@ -1394,3 +1394,23 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .foto-ampliada { background: var(--surface); border-radius: 14px; padding: 12px; display: grid; gap: 10px; justify-items: center; max-width: min(92vw, 720px); }
 .foto-ampliada img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 10px; }
 @media (max-width: 520px) { .piezas-pagado .pieza-pagada { grid-template-columns: 48px minmax(0, 1fr); } .pieza-pagada-precio { grid-column: 2; text-align: left; } .foto-pieza { width: 48px; height: 48px; } }
+
+/* Ticket: QR del folio */
+.t-qr { width: 26mm; height: 26mm; display: block; margin: 2px auto; }
+.t58 .t-qr { width: 24mm; height: 24mm; }
+.miniatura-boton { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; }
+.foto-ampliada strong { text-align: center; }
+
+/* Caja: conteo por denominación */
+.denominaciones { border: 1px solid var(--mw-border); border-radius: 12px; padding: 10px 12px; margin: 8px 0; display: grid; gap: 8px; }
+.denominaciones legend { padding: 0 6px; font-weight: 600; }
+.denominaciones-grupo { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; align-items: end; }
+.denominaciones-grupo > .muted { grid-column: 1 / -1; }
+.denominacion { display: grid; gap: 2px; font-size: 0.85rem; }
+.denominacion input { width: 100%; text-align: right; }
+.denominaciones-total { margin: 0; text-align: right; }
+
+/* Documentos: reportes */
+.reportes .reporte { margin: 18px 0; }
+.reportes .reporte h3 { margin: 0 0 8px; }
+.reportes .tarjetas-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }

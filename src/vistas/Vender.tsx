@@ -9,9 +9,11 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, stockTotal, type Producto } from '../pagina/producto';
 import { buscarPersonas, nombreCompleto, personaDeTarjeta, usePersonas, usuarioDeTarjeta } from '../pagina/persona';
 import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja } from '../caja/turno';
-import { useTurnosDelDia } from '../caja/turnos';
+import { useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
+import { calcularCorte } from '../caja/corte';
+import { numeroConfig } from '../config/configuracion';
 import { TarjetaCaja } from './Caja';
-import { Corte } from './Corte';
+import { Corte, Movimiento } from './Corte';
 import {
   nombreMetodo,
   llevaReferencia,
@@ -74,6 +76,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const hoy = fechaLocal();
   const [caja, setCaja] = useState<IdCaja>(cajaGuardada);
   const turnos = useTurnosDelDia(hoy);
+  const ventasDia = useVentasDelDia(hoy);
   const catalogo = useCatalogo();
   // Varias compras abiertas a la vez (pestañas); todo lo de abajo es de la activa.
   const ventas = useVentasAbiertas(caja);
@@ -90,7 +93,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const [cobrando, setCobrando] = useState(false);
   const [ticket, setTicket] = useState<VentaRegistrada | null>(null);
   // Venta de la que salió el ticket: al terminar se cierra esa pestaña.
-  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar'>(null);
+  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro'>(null);
   /** Descuento manual abierto: a una pieza (su clave) o a todo el ticket. */
   const [descuentoDe, setDescuentoDe] = useState<string | 'todas' | null>(null);
   const daDescuentos = perfil.rol === 'admin' || perfil.rol === 'encargado';
@@ -110,6 +113,14 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
 
   const turno = turnos.estado === 'listo' ? turnos.turnos.find(t => t.caja === caja) : undefined;
   const cajaAbierta = turno?.estado === 'abierta';
+  // Efectivo que debería haber en esta caja; si pasa del límite, se pide un retiro (obligatorio).
+  const efectivoEsperado = useMemo(
+    () => (turno && cajaAbierta && ventasDia.estado === 'listo' ? calcularCorte(turno, ventasDia.ventas.filter(v => v.caja === caja)).efectivoEsperado : 0),
+    [turno, cajaAbierta, ventasDia, caja]
+  );
+  const avisoRetiroDesde = numeroConfig('caja', 'retiro_aviso_desde', 2000);
+  const dejarEnCaja = numeroConfig('caja', 'retiro_dejar', 1255);
+  const pideRetiro = cajaAbierta && efectivoEsperado > avisoRetiroDesde;
   // Con la caja abierta, cobrar ocupa toda la pantalla (sin menú ni barra de BRILLO).
   const [completa, setCompleta] = useState(true);
   useEffect(() => {
@@ -230,6 +241,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               </button>
               <button className="btn" onClick={() => setExtra('abiertos')}>Cambios abiertos{cambiosAbiertos?.length ? ` (${cambiosAbiertos.length})` : ''}</button>
               <button className="btn" onClick={() => setExtra('garantia')}>Garantía</button>
+              <button className="btn" onClick={() => setExtra('retiro')}>Retiro de efectivo</button>
               <button className="btn" onClick={() => setExtra('regresar')}>Regresar al inventario{porRegresar?.length ? ` (${porRegresar.length})` : ''}</button>
               {cliente.personaId && (
                 <button className="btn" onClick={() => setExtra('saldo')}>Saldo a favor{saldo > 0 ? ` (${dinero(saldo)})` : ''}</button>
@@ -444,6 +456,24 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         />
       )}
       {extra === 'regresar' && <RegresarInventarioModal perfil={perfil} onCerrar={() => setExtra(null)} />}
+      {extra === 'retiro' && !pideRetiro && (
+        <Movimiento caja={caja} fecha={hoy} perfil={perfil} soloRetiro onCerrar={() => setExtra(null)} onListo={m => { setExtra(null); setAviso(m); }} />
+      )}
+      {pideRetiro && !ticket && (
+        <Movimiento
+          key={`retiro-${Math.round(efectivoEsperado)}`}
+          caja={caja}
+          fecha={hoy}
+          perfil={perfil}
+          soloRetiro
+          obligatorio
+          montoInicial={String(Math.round((efectivoEsperado - dejarEnCaja) * 100) / 100)}
+          motivoInicial="Retiro de efectivo (exceso en caja)"
+          aviso={`En ${nombreCaja(caja)} debería haber ${dinero(efectivoEsperado)} en efectivo. Retira lo que pase de ${dinero(dejarEnCaja)} y regístralo para seguir cobrando.`}
+          onCerrar={() => {}}
+          onListo={m => setAviso(m)}
+        />
+      )}
       {extra === 'abiertos' && (
         <CambiosAbiertosModal
           cambios={cambiosAbiertos ?? []}

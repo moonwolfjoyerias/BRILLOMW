@@ -31,6 +31,8 @@ export interface TurnoCaja {
   estado: 'abierta' | 'cerrada';
   /** Efectivo con el que abre la caja. */
   fondoInicial: number;
+  /** Billetes y monedas con los que se abrió (si se contaron). */
+  denominacionesApertura?: Record<string, number>;
   abiertaPor: PersonaTurno;
   /** Hora de apertura según el servidor (ISO); null mientras se confirma. */
   abiertaEn: string | null;
@@ -62,6 +64,8 @@ export interface CierreCaja {
   /** contado − esperado: positivo = sobrante, negativo = faltante. */
   diferencia: number;
   nota: string;
+  /** Billetes y monedas contados al cerrar. */
+  denominaciones?: Record<string, number>;
 }
 
 /** 'YYYY-MM-DD' en la hora local del equipo (la tienda), no en UTC. */
