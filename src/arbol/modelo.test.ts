@@ -181,3 +181,12 @@ describe('calificadas por periodo', () => {
     expect(i2.evaluaciones.find(e => e.rango.key === 'plata')!.okCalificadas).toBe(false);
   });
 });
+
+describe('activas del mes', () => {
+  const mk = '2026-12';
+  const m = (id: string, leaderId: string | null, p1: number, p2: number) => ({ id, fullName: id, leaderId, pointsHistory: { [mk]: { p1, p2 } } }) as unknown as Miembro;
+  it('cuenta quien junta ≥500 sumando P1 + P2', () => {
+    const info = rangoDelMes([m('l', null, 0, 0), m('a', 'l', 300, 250), m('b', 'l', 0, 600), m('c', 'l', 200, 200), m('d', 'l', 700, 0)], 'l', mk);
+    expect([info.activas, info.activasP1, info.activasP2]).toEqual([3, 2, 2]);
+  });
+});

@@ -4,6 +4,7 @@
 // (si es Líder) Equipo y rango; editar, cambiar de líder, reactivar,
 // convertir Emprendedora ↔ Líder (reasignando su equipo), confirmar o
 // rechazar cambios de rama, armar el equipo y limpiar el historial de compras.
+import { BorrarCuenta } from './BorrarCuenta';
 import { HistorialComprasPersona } from './HistorialComprasPersona';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { collection, getDocs } from '../datos/firestore';
@@ -281,7 +282,8 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
   onCerrar: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('info');
-  const [modal, setModal] = useState<null | 'editar' | 'convertir' | 'reasignar'>(null);
+  const [modal, setModal] = useState<null | 'editar' | 'convertir' | 'reasignar' | 'borrar'>(null);
+  const [avisoBorrar, setAvisoBorrar] = useState<string | null>(null);
   const { enviando, error, aplicar } = useCambio(perfil);
   const esLider = p.tipo === 'lider';
   const nombre = nombreCompletoPersona(p);
@@ -346,6 +348,13 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
               )}
             </>
           )}
+          {avisoBorrar && <p className="nota-apartado small" role="status">{avisoBorrar}</p>}
+          {perfil.rol === 'admin' && p.estado !== 'baja' && (
+            <div className="zona-peligro">
+              <div><strong>Borrar cuenta</strong><p className="muted small">Ya no podrá entrar a la página; sus ventas y comisiones pasadas se conservan. Si tiene otra cuenta, se le pasan sus datos.</p></div>
+              <button className="btn peligro" onClick={() => setModal('borrar')}>Borrar cuenta</button>
+            </div>
+          )}
           {p.estado === 'inactiva' && (
             <div className="nota-apartado">
               <strong>Cuenta inactiva</strong>
@@ -404,6 +413,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
       {tab === 'planmw' && <PlanMWPersona personaId={p.id} usuario={p.usuario} nombre={nombreCompletoPersona(p)} esLider={p.tipo === 'lider'} />}
       {tab === 'equipo' && esLider && <Equipo p={p} personas={personas} perfil={perfil} />}
 
+      {modal === 'borrar' && <BorrarCuenta p={p} personas={personas} perfil={perfil} onCerrar={() => setModal(null)} onListo={m => { setModal(null); setAvisoBorrar(m); }} />}
       {modal === 'editar' && <EditarInfo p={p} personas={personas} ventanas={ventanas} perfil={perfil} onCerrar={() => setModal(null)} />}
       {modal === 'convertir' && (
         <Reasignar

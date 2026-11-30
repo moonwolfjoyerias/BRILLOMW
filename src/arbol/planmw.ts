@@ -41,7 +41,7 @@ export function requisitosPara(info: InfoRango, r: Rango): Requisito[] {
   const e = info.evaluaciones.find(x => x.rango.key === r.key)!;
   return [
     { nombre: 'Producción válida del equipo', lleva: info.validaMes, meta: r.produccion, ok: e.okProduccion, dinero: true },
-    { nombre: 'Activas (al mes)', lleva: info.activas, meta: r.activas, ok: e.okActivas, dinero: false, detalle: `P1: ${info.activasP1} · P2: ${info.activasP2}` },
+    { nombre: 'Activas (al mes)', lleva: info.activas, meta: r.activas, ok: e.okActivas, dinero: false, detalle: `≥500 sumando el mes · compraron en P1: ${info.activasP1} · en P2: ${info.activasP2}` },
     { nombre: 'Calificadas (cada periodo)', lleva: info.calificadas, meta: r.calificadas, ok: e.okCalificadas, dinero: false, detalle: `P1: ${info.calificadasP1} · P2: ${info.calificadasP2}` },
     { nombre: e.soloUnPeriodo ? 'Compra de la líder (una quincena)' : 'Compra de la líder (cada quincena)', lleva: e.valorCompra, meta: r.compraLider, ok: e.okCompra, dinero: true }
   ];
