@@ -1573,3 +1573,16 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .destino-elegido { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--mw-lilac-soft); border-radius: 10px; }
 .destino-elegido p { flex-basis: 100%; margin: 0; }
 .lider-omision { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--mw-border); border-radius: var(--radius); background: var(--surface); }
+
+/* Editar ticket (Historial de ventas, solo Administración) */
+.editar-seccion { border: 1px solid var(--borde, #e5e0ea); border-radius: 12px; padding: 10px 14px 12px; margin: 0 0 12px; display: grid; gap: 8px; }
+.editar-seccion legend { font-weight: 600; padding: 0 6px; }
+.lista-editar { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lista-editar li { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lista-editar .num { min-width: 1.6em; text-align: center; }
+.fila-pago-editar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.fila-pago-editar select { flex: 1 1 160px; }
+.fila-pago-editar input { flex: 1 1 110px; min-width: 0; }
+.total-editar { margin: 4px 0 0; }
+.ediciones-ticket { margin: 0 0 10px; font-size: .9rem; }
+.ediciones-ticket ul { margin: 6px 0 0; padding-left: 18px; }
