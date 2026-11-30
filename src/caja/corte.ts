@@ -42,6 +42,8 @@ export interface ResumenCorte {
   /** Pagos con tarjeta y transferencia, para cuadrar con la terminal y el banco. */
   referencias: ReferenciaCorte[];
   cambioEntregado: number;
+  /** Lo que pagaron de más y se guardó como saldo a favor (entró dinero, no es venta). */
+  excedenteASaldo: number;
   primerFolio: string | null;
   ultimoFolio: string | null;
   fondoInicial: number;
@@ -69,6 +71,7 @@ function vacio(): ResumenCorte {
     porMetodo: Object.fromEntries(METODOS.map(m => [m, { monto: 0, pagos: 0 }])) as ResumenCorte['porMetodo'],
     referencias: [],
     cambioEntregado: 0,
+    excedenteASaldo: 0,
     primerFolio: null,
     ultimoFolio: null,
     fondoInicial: 0,
@@ -81,7 +84,7 @@ function vacio(): ResumenCorte {
 /** Corte de UNA caja: sus ventas del día más su fondo y movimientos. */
 export function calcularCorte(
   turno: Pick<TurnoCaja, 'fondoInicial' | 'movimientos'>,
-  ventas: Pick<VentaRegistrada, 'folio' | 'totales' | 'pagos' | 'cambio' | 'cliente' | 'estado'>[]
+  ventas: (Pick<VentaRegistrada, 'folio' | 'totales' | 'pagos' | 'cambio' | 'cliente' | 'estado'> & { excedenteASaldo?: number })[]
 ): ResumenCorte {
   const c = vacio();
   const validas = ventas.filter(v => v.estado === 'completada').sort((a, b) => a.folio.localeCompare(b.folio));
@@ -98,6 +101,7 @@ export function calcularCorte(
     if (v.cliente.tipo === 'publico') c.totalPublico += v.totales.total;
     else c.totalMayoreo += v.totales.total;
     c.cambioEntregado += v.cambio;
+    c.excedenteASaldo += Number(v.excedenteASaldo) || 0;
     for (const p of v.pagos) {
       const m = (c.porMetodo[p.metodo] ??= { monto: 0, pagos: 0 });
       m.monto += p.monto;
@@ -119,7 +123,7 @@ function sumaMovimientos(movs: MovimientoEfectivo[], tipo: MovimientoEfectivo['t
 
 function redondear(c: ResumenCorte): ResumenCorte {
   const n = (k: keyof ResumenCorte) => ((c[k] as number) = r2(c[k] as number));
-  (['total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'fondoInicial', 'ingresos', 'retiros'] as const).forEach(n);
+  (['total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const).forEach(n);
   Object.keys(c.porMetodo).forEach(m => (c.porMetodo[m].monto = r2(c.porMetodo[m].monto)));
   c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto + c.ingresos - c.retiros);
   return c;
@@ -129,7 +133,7 @@ function redondear(c: ResumenCorte): ResumenCorte {
 export function sumarCortes(cortes: ResumenCorte[]): ResumenCorte {
   const g = vacio();
   for (const c of cortes) {
-    for (const k of ['ventas', 'piezas', 'total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'fondoInicial', 'ingresos', 'retiros'] as const) {
+    for (const k of ['ventas', 'piezas', 'total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const) {
       g[k] += Number(c[k]) || 0;
     }
     new Set([...METODOS, ...Object.keys(c.porMetodo)]).forEach(m => {

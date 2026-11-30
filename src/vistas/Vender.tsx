@@ -433,10 +433,11 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           total={totales.total}
           aFavor={aFavor}
           saldo={cliente.tipo !== 'publico' ? saldo : 0}
+          puedeGuardarSaldo={cliente.tipo !== 'publico' && !!cliente.personaId}
           onVerificacion={() => setParaImprimir(<TicketVerificacion cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} ancho={anchoGuardado()} />)}
           onCancelar={() => setCobrando(false)}
-          onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios) => {
-            const r = await registrarVenta(db, { caja, fechaDia: hoy, cliente, carrito, pagos, recibido, cambio: cambioEfectivo, perfil, equipo: equipoActual(), cambioId: cambio?.id ?? null, comentarios, promociones: promos.total > 0 ? { resultado: promos, cupones } : undefined });
+          onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios, excedente) => {
+            const r = await registrarVenta(db, { caja, fechaDia: hoy, cliente, carrito, pagos, recibido, cambio: cambioEfectivo, excedente, perfil, equipo: equipoActual(), cambioId: cambio?.id ?? null, comentarios, promociones: promos.total > 0 ? { resultado: promos, cupones } : undefined });
             if (!r.ok) return r.error;
             setCobrando(false);
             // La venta ya quedó guardada: su pestaña se cierra en ese momento,
@@ -906,6 +907,7 @@ function Cobro({
   total: totalVenta,
   aFavor,
   saldo,
+  puedeGuardarSaldo,
   onVerificacion,
   onCancelar,
   onConfirmar
@@ -915,11 +917,14 @@ function Cobro({
   aFavor: number;
   /** Saldo a favor guardado de la e/l (0 si es público general). */
   saldo: number;
+  /** e/l con cuenta: lo que pague de más se puede guardar como saldo a favor. */
+  puedeGuardarSaldo: boolean;
   onVerificacion: () => void;
   onCancelar: () => void;
-  onConfirmar: (pagos: PagoRegistrado[], recibido: number, cambio: number, comentarios: string) => Promise<string | null>;
+  onConfirmar: (pagos: PagoRegistrado[], recibido: number, cambio: number, comentarios: string, excedente: number) => Promise<string | null>;
 }) {
   const [comentarios, setComentarios] = useState('');
+  const [excedenteASaldo, setExcedenteASaldo] = useState(false);
   const [usarSaldo, setUsarSaldo] = useState(saldo > 0);
   // El saldo puede llegar después de abrir el cobro: mientras el cajero no
   // toque la casilla, sigue al saldo (antes se quedaba sin marcar).
@@ -950,13 +955,14 @@ function Cobro({
   async function confirmar(e: FormEvent) {
     e.preventDefault();
     if (!montosValidos) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
-    const r = validarPagos(total, capturados);
+    const guardar = excedenteASaldo && puedeGuardarSaldo && diferencia > 0;
+    const r = validarPagos(total, capturados, guardar);
     if (!r.ok) return setError(r.error);
     setError(null);
     setEnviando(true);
     const creditosPagados = pagosDeCreditos(creditos);
     const recibido = Math.round((r.recibido + creditos.usarCambio + creditos.usarSaldo) * 100) / 100;
-    const err = await onConfirmar([...creditosPagados, ...r.pagos], recibido, r.cambio, comentarios);
+    const err = await onConfirmar([...creditosPagados, ...r.pagos], recibido, r.cambio, comentarios, r.excedente);
     setEnviando(false);
     if (err) setError(err);
   }
@@ -1021,8 +1027,14 @@ function Cobro({
           </button>
         )}
         <p className={diferencia < 0 ? 'resumen-cobro falta' : 'resumen-cobro'}>
-          {!montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? `Cambio: ${dinero(diferencia)}` : 'Pago exacto'}
+          {!montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto'}
         </p>
+        {montosValidos && diferencia > 0 && puedeGuardarSaldo && (
+          <label className="check">
+            <input type="checkbox" checked={excedenteASaldo} onChange={e => setExcedenteASaldo(e.target.checked)} />
+            {' '}Guardar lo que sobra ({dinero(diferencia)}) como saldo a favor (no se da cambio)
+          </label>
+        )}
         <label className="campo">
           <span>Comentarios (salen en el ticket)</span>
           <textarea rows={2} maxLength={300} value={comentarios} onChange={e => setComentarios(e.target.value)} placeholder="Opcional" />

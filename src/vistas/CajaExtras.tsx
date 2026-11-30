@@ -29,6 +29,19 @@ export const porCodigo = (productos: Producto[], codigo: string) => {
   return c ? productos.filter(p => p.codigo && normal(p.codigo) === c) : [];
 };
 
+/** Productos cuyo nombre (o código) tiene todas las palabras escritas. Máximo `limite`. */
+export const porNombre = (productos: Producto[], texto: string, limite = 12) => {
+  const palabras = normal(texto).split(/\s+/).filter(Boolean);
+  if (!palabras.length || normal(texto).length < 3) return [];
+  const out: Producto[] = [];
+  for (const p of productos) {
+    const h = normal(`${p.nombre} ${p.codigo ?? ''}`);
+    if (palabras.every(w => h.includes(w))) out.push(p);
+    if (out.length >= limite) break;
+  }
+  return out;
+};
+
 /** Campo "código de la pieza": escanear o escribir, y elegir variante si tiene varias. */
 export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, autoFocus }: {
   etiqueta: string;
@@ -45,11 +58,20 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, a
     e.preventDefault();
     buscar(codigo);
   };
+  const [porTexto, setPorTexto] = useState(false);
   const buscar = (texto: string) => {
     const encontrados = porCodigo(productos, texto);
-    if (!encontrados.length) return setError('No hay ningún producto con ese código.');
+    if (!encontrados.length) {
+      // Sin código exacto: se busca por nombre.
+      const nombres = porNombre(productos, texto);
+      if (!nombres.length) return setError('No hay ningún producto con ese código ni con ese nombre.');
+      setError(null);
+      setPorTexto(true);
+      return setRepetidos(nombres);
+    }
     if (encontrados.length > 1) {
       setError(null);
+      setPorTexto(false);
       return setRepetidos(encontrados);
     }
     usar(encontrados[0]);
@@ -69,15 +91,15 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, a
       <label className="campo">
         <span>{etiqueta}</span>
         <span className="en-linea">
-          <input value={codigo} onChange={e => setCodigo(e.target.value)} placeholder="Escanea o escribe el código" autoFocus={autoFocus} />
+          <input value={codigo} onChange={e => setCodigo(e.target.value)} placeholder="Escanea, escribe el código o busca por nombre" autoFocus={autoFocus} />
           <BotonCamara titulo={etiqueta} onCodigo={t => { const c = limpiarCodigo(t); setCodigo(c); buscar(c); }} />
           <button className="btn" type="submit">Agregar</button>
         </span>
       </label>
       {repetidos.length > 0 && (
         <div className="variantes-eleccion">
-          <span className="muted small">Ese código lo tienen varios productos: ¿cuál es?</span>
-          {repetidos.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => usar(p)}>{p.nombre}</button>)}
+          <span className="muted small">{porTexto ? `Coinciden ${repetidos.length === 12 ? 'más de 12 (escribe más palabras)' : repetidos.length}: ¿cuál es?` : 'Ese código lo tienen varios productos: ¿cuál es?'}</span>
+          {repetidos.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => usar(p)}>{p.nombre}{porTexto && p.codigo ? ` · ${p.codigo}` : ''}</button>)}
         </div>
       )}
       {elegir && (
@@ -189,6 +211,11 @@ export function CambiosAbiertosModal({ cambios, perfil, onRetomar, onCerrar }: {
   onCerrar: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [busca, setBusca] = useState('');
+  const palabras = normal(busca).split(/\s+/).filter(Boolean);
+  const visibles = palabras.length
+    ? cambios.filter(c => { const h = normal(`${c.cliente.nombre} ${c.cliente.membresia ?? ''}`); return palabras.every(w => h.includes(w)); })
+    : cambios;
   return (
     <div className="modal-fondo" onClick={onCerrar}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Cambios físicos abiertos" onClick={e => e.stopPropagation()}>
@@ -196,9 +223,12 @@ export function CambiosAbiertosModal({ cambios, perfil, onRetomar, onCerrar }: {
           <h2>Cambios físicos abiertos</h2>
           <button className="btn" onClick={onCerrar}>Cerrar</button>
         </div>
+        {cambios.length > 0 && (
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por nombre o membresía (MW0001)" aria-label="Buscar cambio por nombre" autoFocus />
+        )}
         {error && <p className="error">{error}</p>}
         <ul className="lineas">
-          {cambios.map(c => (
+          {visibles.map(c => (
             <li key={c.id} className="linea">
               <div className="linea-desc">
                 <strong>{c.cliente.nombre}{c.cliente.membresia ? ` · ${c.cliente.membresia}` : ''}</strong>
@@ -215,6 +245,7 @@ export function CambiosAbiertosModal({ cambios, perfil, onRetomar, onCerrar }: {
             </li>
           ))}
           {!cambios.length && <li className="muted vacio">No hay cambios físicos abiertos.</li>}
+          {cambios.length > 0 && !visibles.length && <li className="muted vacio">Ningún cambio abierto con ese nombre.</li>}
         </ul>
       </div>
     </div>

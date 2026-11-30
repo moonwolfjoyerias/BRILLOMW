@@ -15,7 +15,7 @@ export const ACCIONES: { id: Accion; nombre: string; /** Roles que pueden tenerl
   { id: 'editarProductos', nombre: 'Agregar y editar productos', roles: ['encargado', 'staff'], porOmision: ['encargado', 'staff'] },
   { id: 'moverStock', nombre: 'Entradas de mercancía y ajustes de stock', roles: ['encargado', 'staff'], porOmision: ['encargado'] },
   { id: 'editarClientes', nombre: 'Editar datos de clientes', roles: ['encargado', 'staff'], porOmision: ['encargado'] },
-  { id: 'abonarSaldo', nombre: 'Agregar saldo a favor', roles: ['encargado'], porOmision: ['encargado'] },
+  { id: 'abonarSaldo', nombre: 'Agregar saldo a favor', roles: ['encargado', 'staff'], porOmision: ['encargado', 'staff'] },
   { id: 'editarPromociones', nombre: 'Crear y cambiar promociones', roles: ['encargado', 'staff'], porOmision: ['encargado'] }
 ];
 

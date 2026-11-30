@@ -47,7 +47,7 @@ describe('totales', () => {
 describe('pagos', () => {
   it('efectivo con cambio: registra solo lo que entra a la caja', () => {
     expect(validarPagos(300, [{ metodo: 'efectivo', monto: 500, referencia: '' }])).toEqual({
-      ok: true, recibido: 500, cambio: 200, pagos: [{ metodo: 'efectivo', monto: 300, referencia: null }]
+      ok: true, recibido: 500, cambio: 200, excedente: 0, pagos: [{ metodo: 'efectivo', monto: 300, referencia: null }]
     });
   });
   it('pago mixto', () => {
@@ -56,7 +56,7 @@ describe('pagos', () => {
       { metodo: 'efectivo', monto: 200, referencia: '' }
     ]);
     expect(r).toEqual({
-      ok: true, recibido: 400, cambio: 100,
+      ok: true, recibido: 400, cambio: 100, excedente: 0,
       pagos: [{ metodo: 'efectivo', monto: 100, referencia: null }, { metodo: 'tarjeta', monto: 200, referencia: 'AB123' }]
     });
   });
@@ -69,11 +69,24 @@ describe('pagos', () => {
       { metodo: 'gala', monto: 100, referencia: 'ignorada' },
       { metodo: 'efectivo', monto: 250, referencia: '' }
     ])).toEqual({
-      ok: true, recibido: 350, cambio: 50,
+      ok: true, recibido: 350, cambio: 50, excedente: 0,
       pagos: [{ metodo: 'efectivo', monto: 200, referencia: null }, { metodo: 'gala', monto: 100, referencia: null }]
     });
     expect(validarPagos(300, [{ metodo: 'regalo', monto: 400, referencia: '' }]).ok).toBe(false);
     expect(validarPagos(300, [{ metodo: 'souvenir', monto: 300, referencia: '' }]).ok).toBe(true);
+  });
+  it('lo que pagan de más se puede guardar como saldo a favor (sin cambio, pagos completos)', () => {
+    expect(validarPagos(800, [{ metodo: 'transferencia', monto: 1000, referencia: 'x9' }], true)).toEqual({
+      ok: true, recibido: 1000, cambio: 0, excedente: 200, pagos: [{ metodo: 'transferencia', monto: 1000, referencia: 'X9' }]
+    });
+    expect(validarPagos(300, [{ metodo: 'tarjeta', monto: 200, referencia: 'T1' }, { metodo: 'efectivo', monto: 150, referencia: '' }], true)).toEqual({
+      ok: true, recibido: 350, cambio: 0, excedente: 50,
+      pagos: [{ metodo: 'tarjeta', monto: 200, referencia: 'T1' }, { metodo: 'efectivo', monto: 150, referencia: null }]
+    });
+    // Regalo/Gala/Souvenir no son dinero: no generan saldo.
+    expect(validarPagos(300, [{ metodo: 'regalo', monto: 400, referencia: '' }], true).ok).toBe(false);
+    // Sin pagar de más, es igual que siempre.
+    expect(validarPagos(300, [{ metodo: 'efectivo', monto: 300, referencia: '' }], true)).toMatchObject({ ok: true, cambio: 0, excedente: 0 });
   });
   it('no acepta referencias repetidas ni pagos incompletos', () => {
     expect(validarPagos(300, [

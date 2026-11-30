@@ -282,7 +282,7 @@ export interface PagoRegistrado {
 }
 
 export type ResultadoPagos =
-  | { ok: true; pagos: PagoRegistrado[]; cambio: number; recibido: number }
+  | { ok: true; pagos: PagoRegistrado[]; cambio: number; recibido: number; excedente: number }
   | { ok: false; error: string };
 
 export const normalizarReferencia = (r: string) => r.trim().toUpperCase().replace(/\s+/g, '');
@@ -291,10 +291,10 @@ export const normalizarReferencia = (r: string) => r.trim().toUpperCase().replac
  * Valida los pagos contra el total. Solo el efectivo puede exceder (da
  * cambio); tarjeta y transferencia van exactas y con referencia.
  */
-export function validarPagos(total: number, capturados: PagoCaptura[]): ResultadoPagos {
+export function validarPagos(total: number, capturados: PagoCaptura[], excedenteASaldo = false): ResultadoPagos {
   const pagos = capturados.filter(p => p.monto > 0);
   // Todo quedó cubierto con cambio físico o saldo a favor: no hay nada que cobrar.
-  if (total <= 0 && !pagos.length) return { ok: true, recibido: 0, cambio: 0, pagos: [] };
+  if (total <= 0 && !pagos.length) return { ok: true, recibido: 0, cambio: 0, excedente: 0, pagos: [] };
   if (!pagos.length) return { ok: false, error: 'Agrega al menos un pago.' };
   for (const p of pagos) {
     if (llevaReferencia(p.metodo) && !normalizarReferencia(p.referencia)) {
@@ -306,8 +306,15 @@ export function validarPagos(total: number, capturados: PagoCaptura[]): Resultad
 
   const recibido = r2(pagos.reduce((s, p) => s + p.monto, 0));
   const noEfectivo = r2(pagos.filter(p => p.metodo !== 'efectivo').reduce((s, p) => s + p.monto, 0));
-  if (noEfectivo > total) return { ok: false, error: 'Los pagos que no son en efectivo no pueden pasar del total (solo el efectivo da cambio).' };
   if (recibido < total) return { ok: false, error: `Faltan ${(total - recibido).toFixed(2)} por cobrar.` };
+  // Lo que sobra se guarda como saldo a favor de la e/l: no hay cambio y
+  // cada pago se registra completo (el dinero sí entró).
+  const sinDinero = r2(pagos.filter(p => ['gala', 'regalo', 'souvenir'].includes(p.metodo)).reduce((s, p) => s + p.monto, 0));
+  if (excedenteASaldo && recibido > total && sinDinero <= total) {
+    const registradosCompletos: PagoRegistrado[] = pagos.map(p => ({ metodo: p.metodo, monto: r2(p.monto), referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia) : null }));
+    return { ok: true, recibido, cambio: 0, excedente: r2(recibido - total), pagos: registradosCompletos };
+  }
+  if (noEfectivo > total) return { ok: false, error: 'Los pagos que no son en efectivo no pueden pasar del total (solo el efectivo da cambio). Si es emprendedora o líder, guarda lo que sobra como saldo a favor.' };
   const cambio = r2(recibido - total);
 
   // El efectivo se registra por lo que REALMENTE entra a la caja (lo
@@ -319,7 +326,7 @@ export function validarPagos(total: number, capturados: PagoCaptura[]): Resultad
     .map(p => ({ metodo: p.metodo, monto: r2(p.monto), referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia) : null }));
   if (efectivoNeto > 0) registrados.unshift({ metodo: 'efectivo', monto: efectivoNeto, referencia: null });
 
-  return { ok: true, recibido, cambio, pagos: registrados };
+  return { ok: true, recibido, cambio, excedente: 0, pagos: registrados };
 }
 
 /** Operación 200 = salida (venta), como en Aronium. */

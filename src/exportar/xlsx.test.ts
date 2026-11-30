@@ -12,7 +12,7 @@ describe('Excel de productos', () => {
       p({ codigo: 'A1', nombre: 'Anillo <oro> & "Luna"', precioEtiqueta: 199, descuento: 40, variantes: [{ id: 'a', color: '', talla: '6', stock: 2, fotoId: null }, { id: 'b', color: '', talla: '7', stock: 3, fotoId: null }] })
     ], 'Catálogo');
     expect(h.filas).toEqual([
-      ['A1', 'Anillo <oro> & "Luna"', 5, { dinero: 199 }, { dinero: 119 }],
+      ['A1', 'Anillo <oro> & "Luna"', 5, { dinero: 199 }, { dinero: 119.4 }],
       ['B1', 'Zarcillos', 0, { dinero: 100 }, { dinero: 100 }]
     ]);
     const z = xlsx(h);

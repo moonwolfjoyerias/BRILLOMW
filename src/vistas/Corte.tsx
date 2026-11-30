@@ -191,6 +191,12 @@ function Resumen({ r }: { r: ResumenCorte }) {
       <dd className="muted small">{$(r.iva)}</dd>
       <dt className="total">Total vendido</dt>
       <dd className="total">{$(r.total)}</dd>
+      {r.excedenteASaldo > 0 && (
+        <>
+          <dt>Pagado de más → saldo a favor</dt>
+          <dd>+{$(r.excedenteASaldo)}</dd>
+        </>
+      )}
       {metodosDelCorte(r).map(m => (
         <div key={m} className="contenido-par">
           <dt>{nombreMetodo(m)} ({r.porMetodo[m].pagos})</dt>
