@@ -1566,3 +1566,9 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 }
 .selector-tipo-cliente .seg { white-space: nowrap; font-size: .86rem; }
 .selector-tipo-cliente .seg:nth-child(2) { flex-grow: 1.3; }
+.zona-peligro { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; padding: 12px 14px; border: 1px solid var(--peligro-borde); border-radius: var(--radius); }
+.zona-peligro p { margin: 2px 0 0; }
+.pregunta-borrar { border: 0; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.pregunta-borrar legend { font-weight: 600; margin-bottom: 4px; }
+.destino-elegido { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--mw-lilac-soft); border-radius: 10px; }
+.destino-elegido p { flex-basis: 100%; margin: 0; }
