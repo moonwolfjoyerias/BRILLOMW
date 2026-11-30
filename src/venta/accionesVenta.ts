@@ -1,5 +1,6 @@
 // Lo que se hace sobre ventas ya cobradas y sobre los cambios físicos
 // abiertos. Cada acción es UNA transacción con su registro en Actividad.
+import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento } from '../stock/acciones';
 import { FirebaseError } from 'firebase/app';
@@ -170,8 +171,9 @@ export const puedeCancelarVentas = (rol: PerfilUsuario['rol']) => rol === 'admin
  * referencias de pago, saldo a favor, cambio físico (vuelve a quedar
  * abierto) y garantías. La venta no se borra: queda como cancelada.
  */
-export function cancelarVenta(db: Firestore, folio: string, motivo: string, hoy: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async tx => {
+export async function cancelarVenta(db: Firestore, folio: string, motivo: string, hoy: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  let compraDe: { personaId: string; fecha: string } | null = null;
+  const err = await ejecutar(db, async tx => {
     if (!puedeCancelarVentas(perfil.rol)) throw new ErrorAccion('Solo Administración cancela ventas.');
     if (!motivo.trim()) throw new ErrorAccion('Escribe el motivo de la cancelación.');
     const ref = doc(db, COLECCION_VENTAS, folio);
@@ -204,6 +206,7 @@ export function cancelarVenta(db: Firestore, folio: string, motivo: string, hoy:
     }
     const partesResumen = completos.size ? await partesResumenTx(tx, db) : null;
     const personaId = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
+    compraDe = personaId ? { personaId, fecha: v.fechaLocal } : null;
     const saldoRef = personaId ? doc(db, COL_SALDOS, personaId) : null;
     const saldoSnap = saldoRef && v.saldoAFavor ? await tx.get(saldoRef) : null;
     const folios = [...new Set(v.lineas.filter(l => l.garantia).map(l => l.garantia!.folio))];
@@ -291,4 +294,7 @@ export function cancelarVenta(db: Firestore, folio: string, motivo: string, hoy:
     const reg = nuevoRegistroActividad(perfil, 'caja', 'cancelar_venta', conOrigen(`Venta ${folio} de ${v.cliente.nombre} ($${v.totales.total.toFixed(2)}) cancelada — ${motivo.trim()}`, equipo), equipo);
     tx.set(doc(db, 'auditoria', reg.id), reg);
   });
+  const c = compraDe as { personaId: string; fecha: string } | null;
+  if (!err && c) avisarCompra(c.personaId, c.fecha);
+  return err;
 }

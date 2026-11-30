@@ -24,6 +24,7 @@ import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket } from '../venta/hi
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento } from '../stock/acciones';
 import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from '../venta/cambios';
+import { avisarCompra } from '../compras/avisoCompra';
 import type { Pieza, Ventana } from '../apartados/modelo';
 
 export const COL_PEDIDOS_PAGADOS = 'pedidosPagados';
@@ -314,6 +315,7 @@ export async function confirmarPago(
       tx.set(doc(db, 'auditoria', reg.id), reg);
       return folio;
     });
+    avisarCompra(pedido.personaId, ahora.toISOString());
     return { ok: true, folio, excedente };
   } catch (e) {
     if (e instanceof ErrorPagado) return { ok: false, error: e.message };

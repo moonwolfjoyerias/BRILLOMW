@@ -2,6 +2,7 @@
 // caja abierta + existencias reales + referencias no usadas → descuenta
 // existencias en `productos` (la colección de la página), asigna folio y
 // guarda la venta. Si algo falla, no se guarda nada.
+import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
 import { doc, runTransaction, serverTimestamp, type Firestore } from '../datos/firestore';
@@ -379,6 +380,7 @@ export async function registrarVenta(
       }
       return v;
     });
+    if (personaId) avisarCompra(personaId, venta.fechaLocal);
     return { ok: true, venta };
   } catch (e) {
     if (e instanceof ErrorVenta) return { ok: false, error: e.message };

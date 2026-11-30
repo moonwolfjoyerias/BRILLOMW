@@ -31,9 +31,11 @@ export interface ResumenTicket {
   cambioFisico: number;
   /** Folios de certificado de garantía de este ticket. */
   garantias: string[];
+  /** 'en_linea' = pedido de la página; si falta, es de la caja. */
+  origen?: string;
 }
 
-export function resumenTicket(v: Pick<VentaRegistrada, 'folio' | 'fechaDia' | 'fechaLocal' | 'totales' | 'estado' | 'lineas' | 'cambioFisico'>): ResumenTicket {
+export function resumenTicket(v: Pick<VentaRegistrada, 'folio' | 'fechaDia' | 'fechaLocal' | 'totales' | 'estado' | 'lineas' | 'cambioFisico'> & { origen?: string }): ResumenTicket {
   return {
     folio: v.folio,
     fechaDia: v.fechaDia,
@@ -42,7 +44,8 @@ export function resumenTicket(v: Pick<VentaRegistrada, 'folio' | 'fechaDia' | 'f
     estado: v.estado,
     piezas: v.lineas.map(l => ({ productoId: l.productoId, codigo: l.codigo, nombre: l.nombre, variante: l.variante, cantidad: l.cantidad, importe: l.importe })),
     cambioFisico: v.cambioFisico?.valor ?? 0,
-    garantias: v.lineas.filter(l => l.garantia).map(l => l.garantia!.folio)
+    garantias: v.lineas.filter(l => l.garantia).map(l => l.garantia!.folio),
+    ...(v.origen === 'en_linea' ? { origen: 'en_linea' } : {})
   };
 }
 

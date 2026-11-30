@@ -5,6 +5,7 @@ import { claveFotoInterna, useFotoPerfil } from '../personas/fotos';
 import { Campana } from './Campana';
 import { Configuracion } from './Configuracion';
 import { useConfiguracion } from '../config/configuracion';
+import { usePuntosBrillo } from '../compras/usePuntosBrillo';
 import { useEffect, useState } from 'react';
 import { cerrarSesion } from '../sesion/sesion';
 import { ETIQUETA_ROL, type PerfilUsuario } from '../sesion/perfil';
@@ -159,6 +160,8 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useTiposPago(db);
   // Configuración de Admin (depósito y días de apartado, rangos, constancia…).
   useConfiguracion(db);
+  // Compras de BRILLO → puntos del árbol y constancia (desde la quincena del 1 de diciembre).
+  usePuntosBrillo(perfil);
   // En pantallas angostas el menú se abre y cierra con el botón ☰.
   const [menuAbierto, setMenuAbierto] = useState(false);
   // En computadora el menú se puede ocultar con ☰ (se recuerda en este equipo).

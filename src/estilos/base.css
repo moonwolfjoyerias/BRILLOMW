@@ -1428,3 +1428,13 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .whatsapp-ticket { display: grid; gap: 6px; width: 100%; }
 
 .t-qr { image-rendering: pixelated; image-rendering: crisp-edges; }
+
+/* Ficha de la e/l → Compras: historial con buscador */
+.historial-compras-persona { margin-top: 16px; }
+.filtros-historial { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 6px 0 12px; }
+.filtros-historial .campo { flex: 1 1 160px; min-width: 0; }
+.filtros-historial .campo:first-child { flex: 2 1 240px; }
+.historial-compras-persona .historial > li.cancelada { opacity: .6; }
+.piezas-historial { margin: 4px 0 6px; padding-left: 18px; }
+.puntos-brillo { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.puntos-brillo p { margin: 0; }
