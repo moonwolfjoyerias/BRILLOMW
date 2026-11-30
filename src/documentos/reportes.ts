@@ -47,6 +47,28 @@ export interface Reporte {
   descuentos: { tickets: number; monto: number; porMotivo: { motivo: string; piezas: number }[] };
   masVendidas: { nombre: string; codigo: string; piezas: number; importe: number }[];
   movimientos: { fecha: string; caja: string; tipo: 'retiro' | 'ingreso'; monto: number; motivo: string; por: string }[];
+  /** Quiénes compraron con "Mayoreo sin alta" (para invitarlas a darse de alta). */
+  sinAlta: FilaSinAlta[];
+}
+
+export interface FilaSinAlta { nombre: string; telefono: string; compras: number; piezas: number; total: number; ultima: string; folios: string[] }
+
+/** Ventas "Mayoreo sin alta" agrupadas por persona (mismo teléfono = misma persona). */
+export function relacionSinAlta(ventas: VentaRegistrada[]): FilaSinAlta[] {
+  const m = new Map<string, FilaSinAlta>();
+  for (const v of ventas) {
+    if (v.estado !== 'completada' || !v.cliente.sinAlta) continue;
+    const tel = (v.cliente.sinAlta.telefono || '').replace(/\D/g, '');
+    const k = tel || v.cliente.nombre.trim().toLowerCase();
+    const f = m.get(k) ?? { nombre: v.cliente.nombre, telefono: v.cliente.sinAlta.telefono || '', compras: 0, piezas: 0, total: 0, ultima: '', folios: [] };
+    f.compras++;
+    f.piezas += v.totales.piezas;
+    f.total = r2(f.total + v.totales.total);
+    f.folios.push(v.folio);
+    if (v.fechaDia >= f.ultima) { f.ultima = v.fechaDia; f.nombre = v.cliente.nombre; }
+    m.set(k, f);
+  }
+  return [...m.values()].sort((a, b) => b.ultima.localeCompare(a.ultima) || b.total - a.total);
 }
 
 export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = []): Reporte {
@@ -90,6 +112,7 @@ export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = 
     descuentos: { tickets: ticketsDesc, monto: r2(montoDesc), porMotivo: [...motivos].map(([motivo, n]) => ({ motivo, piezas: n })).sort((a, b) => b.piezas - a.piezas) },
     masVendidas: [...piezas.values()].sort((a, b) => b.piezas - a.piezas || b.importe - a.importe).slice(0, 20),
     movimientos: turnos.flatMap(t => (t.movimientos ?? []).map(m => ({ fecha: t.fecha, caja: t.caja, tipo: m.tipo, monto: m.monto, motivo: m.motivo, por: m.por?.nombre ?? '' })))
-      .sort((a, b) => a.fecha.localeCompare(b.fecha))
+      .sort((a, b) => a.fecha.localeCompare(b.fecha)),
+    sinAlta: relacionSinAlta(ventas)
   };
 }

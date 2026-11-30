@@ -22,4 +22,21 @@ describe('reportes de documentos', () => {
     expect(r.porUsuario.find(g => g.nombre === 'Ana')!.porMetodo.tarjeta).toEqual({ tickets: 2, monto: 150 });
     expect(r.masVendidas[0]).toMatchObject({ nombre: 'Anillo', piezas: 3 });
   });
+
+  it('relación de "Mayoreo sin alta": agrupa por teléfono', () => {
+    const sa = (folio: string, nombre: string, telefono: string, fechaDia: string, total: number, estado = 'completada') =>
+      v(folio, 'emprendedora', 'Ana', [['efectivo', total]], { fechaDia, estado, cliente: { tipo: 'emprendedora', personaId: null, nombre, membresia: null, sinAlta: { telefono } } } as Partial<VentaRegistrada>);
+    const r = calcularReporte([
+      sa('1', 'Rosa', '444 123 4567', '2026-11-02', 300),
+      sa('2', 'Rosa M.', '4441234567', '2026-11-20', 200),
+      sa('3', 'Lupe', '4449998877', '2026-11-10', 150),
+      sa('4', 'Lupe', '4449998877', '2026-11-11', 999, 'cancelada'),
+      v('5', 'emprendedora', 'Ana', [['efectivo', 80]])
+    ]);
+    expect(r.sinAlta).toEqual([
+      { nombre: 'Rosa M.', telefono: '444 123 4567', compras: 2, piezas: 2, total: 500, ultima: '2026-11-20', folios: ['1', '2'] },
+      { nombre: 'Lupe', telefono: '4449998877', compras: 1, piezas: 1, total: 150, ultima: '2026-11-10', folios: ['3'] }
+    ]);
+    expect(r.porCliente.find(g => g.nombre === 'Emprendedora sin alta')).toMatchObject({ tickets: 3, total: 650 });
+  });
 });

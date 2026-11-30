@@ -54,6 +54,7 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
     grupoHoja('Por usuario', r.porUsuario),
     grupoHoja('Por caja', r.porCaja, nombreCaja),
     { nombre: 'Más vendidas', columnas: [{ titulo: 'Pieza', ancho: 34 }, { titulo: 'Código', ancho: 18 }, { titulo: 'Piezas', ancho: 10 }, { titulo: 'Importe', ancho: 14 }], filas: r.masVendidas.map(p => [p.nombre, p.codigo, p.piezas, { dinero: p.importe }]) },
+    { nombre: 'Mayoreo sin alta', columnas: [{ titulo: 'Nombre', ancho: 28 }, { titulo: 'Teléfono', ancho: 14 }, { titulo: 'Compras', ancho: 10 }, { titulo: 'Piezas', ancho: 10 }, { titulo: 'Total', ancho: 14 }, { titulo: 'Última compra', ancho: 14 }, { titulo: 'Tickets', ancho: 40 }], filas: r.sinAlta.map(f => [f.nombre, f.telefono, f.compras, f.piezas, { dinero: f.total }, f.ultima, f.folios.join(', ')]) },
     { nombre: 'Efectivo', columnas: [{ titulo: 'Fecha', ancho: 12 }, { titulo: 'Caja', ancho: 12 }, { titulo: 'Movimiento', ancho: 12 }, { titulo: 'Monto', ancho: 12 }, { titulo: 'Motivo', ancho: 34 }, { titulo: 'Quién', ancho: 20 }], filas: r.movimientos.map(m => [m.fecha, nombreCaja(m.caja), m.tipo === 'retiro' ? 'Salida' : 'Entrada', { dinero: m.monto }, m.motivo, m.por]) }
   ], `reportes-${desde}-a-${hasta}`);
 
@@ -93,6 +94,24 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
         {r.masVendidas.length ? (
           <ol>{r.masVendidas.map(p => <li key={p.nombre + p.codigo}>{p.nombre} <span className="muted small">{p.codigo}</span> · {n(p.piezas)} pz · {$(p.importe)}</li>)}</ol>
         ) : <p className="muted">Sin ventas en el rango.</p>}
+      </section>
+
+      <section className="reporte" id="reporte-sin-alta">
+        <h3>Mayoreo sin alta</h3>
+        <p className="muted small">Quiénes compraron a precio de mayoreo sin estar dadas de alta (para invitarlas a registrarse).</p>
+        {r.sinAlta.length ? (
+          <div className="tabla-scroll">
+            <table className="tabla">
+              <thead><tr><th>Nombre</th><th>Teléfono</th><th className="num">Compras</th><th className="num">Piezas</th><th className="num">Total</th><th>Última compra</th><th>Tickets</th></tr></thead>
+              <tbody>{r.sinAlta.map(f => (
+                <tr key={f.telefono + f.nombre}>
+                  <td><strong>{f.nombre}</strong></td><td>{f.telefono || '—'}</td><td className="num">{n(f.compras)}</td><td className="num">{n(f.piezas)}</td>
+                  <td className="num">{$(f.total)}</td><td>{f.ultima}</td><td className="small">{f.folios.join(', ')}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="muted">Nadie compró con "Mayoreo sin alta" en este rango.</p>}
       </section>
 
       <section className="reporte">
