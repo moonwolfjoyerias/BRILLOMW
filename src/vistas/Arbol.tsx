@@ -98,6 +98,11 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
 
   const guardar: Guardar = (cambiar, tipo, accion, descripcion) => cambiarArbol(dbEquipo, db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion });
 
+  // Auditoría de rango: pantalla completa (con "Regresar"), no ventana.
+  if (ventana?.tipo === 'auditoria') {
+    return <section className="arbol plan-mw"><AuditoriaRango miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} /></section>;
+  }
+
   return (
     <section className="arbol plan-mw">
       {encabezado}
@@ -122,7 +127,6 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
       {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
 
-      {ventana?.tipo === 'auditoria' && <AuditoriaRango miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'comisiones' && <ComisionesLider miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'pago' && <PagoComprobante miembros={miembros} liderId={ventana.id} mk={mk} perfil={perfil} onCerrar={() => setVentana(null)} />}

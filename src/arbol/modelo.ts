@@ -69,6 +69,60 @@ export const MIN_ACTIVA = 500;
 export const MIN_CALIFICADA = 1500;
 export const IVA = 0.16;
 
+// ---------- Reglas editables (Configuración de Admin) ----------
+// Admin las cambia en Configuración → Plan MW / Comisiones, con fecha de
+// inicio: cada mes se calcula con las reglas vigentes ese mes. Sin nada
+// configurado (y en las pruebas) se usan los valores de arriba.
+
+export interface ReglasPlan {
+  /** Puntos mínimos en cada periodo para contar como activa (la misma persona en P1 y en P2). */
+  activaP1: number;
+  activaP2: number;
+  /** Puntos mínimos en cada periodo para contar como calificada de ese periodo. */
+  calificadaP1: number;
+  calificadaP2: number;
+  /** Línea más fuerte: su equipo cuenta a este porcentaje (0–1). */
+  topeLinea: number;
+  /** De mayor a menor: Corona, Diamante, Oro, Plata. */
+  rangos: Rango[];
+  tasas: Record<number, Record<RangoKey, number>>;
+}
+
+type LectorNumero = (tipo: string, parametro: string, porOmision: number, fecha?: string) => number;
+let lector: LectorNumero = (_t, _p, d) => d;
+/** La configuración (config/configuracion.ts) se conecta aquí al cargar BRILLO. */
+export function usarConfiguracionPlan(f: LectorNumero) {
+  lector = f;
+}
+
+const CLAVE_RANGO_CFG: Record<RangoKey, string> = { sinRango: 'sin_rango', plata: 'plata', oro: 'oro', diamante: 'diamante', corona: 'corona' };
+
+/** Reglas vigentes en el mes `mk` (AAAA-MM). */
+export function reglasPlan(mk?: string): ReglasPlan {
+  const fecha = mk ? `${mk}-01` : undefined;
+  const n = (tipo: string, parametro: string, d: number) => lector(tipo, parametro, d, fecha);
+  const tasas = {} as Record<number, Record<RangoKey, number>>;
+  for (const nivel of [1, 2, 3, 4, 5]) {
+    tasas[nivel] = {} as Record<RangoKey, number>;
+    for (const k of Object.keys(CLAVE_RANGO_CFG) as RangoKey[]) tasas[nivel][k] = n('comision', `nivel${nivel}_${CLAVE_RANGO_CFG[k]}`, TABLA_TASAS[nivel][k]);
+  }
+  return {
+    activaP1: n('plan', 'activa_min_p1', MIN_ACTIVA),
+    activaP2: n('plan', 'activa_min_p2', MIN_ACTIVA),
+    calificadaP1: n('plan', 'calificada_min_p1', MIN_CALIFICADA),
+    calificadaP2: n('plan', 'calificada_min_p2', MIN_CALIFICADA),
+    topeLinea: n('plan', 'tope_linea_fuerte', TOPE_LINEA * 100) / 100,
+    rangos: RANGOS.map(r => ({
+      ...r,
+      activas: n('rango', `${r.key}_personas`, r.activas),
+      produccion: n('rango', `${r.key}_produccion`, r.produccion),
+      compraLider: n('rango', `${r.key}_compra`, r.compraLider),
+      calificadas: n('rango', `${r.key}_calificado`, r.calificadas)
+    })),
+    tasas
+  };
+}
+
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 // ---------- Meses y periodos ----------
@@ -257,6 +311,7 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
   const lider = miembros.find(m => m.id === liderId);
   const hijos = mapaHijos(miembros);
   const vistos = new Set([liderId]);
+  const reglas = reglasPlan(mk);
   let activas = 0, activasP1 = 0, activasP2 = 0, calificadasP1 = 0, calificadasP2 = 0;
 
   const lines = (hijos.get(liderId) ?? []).map(directa => {
@@ -271,11 +326,11 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
       const pt = puntosPeriodo(m, mk);
       p1 += pt.p1;
       p2 += pt.p2;
-      if (pt.p1 >= MIN_ACTIVA && pt.p2 >= MIN_ACTIVA) activas++;
-      if (pt.p1 >= MIN_ACTIVA) activasP1++;
-      if (pt.p2 >= MIN_ACTIVA) activasP2++;
-      if (pt.p1 >= MIN_CALIFICADA) calificadasP1++;
-      if (pt.p2 >= MIN_CALIFICADA) calificadasP2++;
+      if (pt.p1 >= reglas.activaP1 && pt.p2 >= reglas.activaP2) activas++;
+      if (pt.p1 >= reglas.activaP1) activasP1++;
+      if (pt.p2 >= reglas.activaP2) activasP2++;
+      if (pt.p1 >= reglas.calificadaP1) calificadasP1++;
+      if (pt.p2 >= reglas.calificadaP2) calificadasP2++;
       (hijos.get(m.id) ?? []).forEach(c => pila.push(c));
     }
     const p1SinLider = p1 - propia.p1;
@@ -287,10 +342,10 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
   const propia = puntosPeriodo(lider, mk);
   const produccionP1 = lines.reduce((s, l) => s + l.p1, 0);
   const produccionP2 = lines.reduce((s, l) => s + l.p2, 0);
-  const validaP1 = lines.reduce((s, l, i) => (i !== 0 ? s + l.p1 : s + (l.p1 - l.p1SinLider) + l.p1SinLider * TOPE_LINEA), 0);
-  const validaMes = lines.reduce((s, l, i) => (i !== 0 ? s + l.total : s + (l.total - l.totalSinLider) + l.totalSinLider * TOPE_LINEA), 0);
+  const validaP1 = lines.reduce((s, l, i) => (i !== 0 ? s + l.p1 : s + (l.p1 - l.p1SinLider) + l.p1SinLider * reglas.topeLinea), 0);
+  const validaMes = lines.reduce((s, l, i) => (i !== 0 ? s + l.total : s + (l.total - l.totalSinLider) + l.totalSinLider * reglas.topeLinea), 0);
 
-  const evaluaciones = RANGOS.map((r): EvaluacionRango => {
+  const evaluaciones = reglas.rangos.map((r): EvaluacionRango => {
     const consolidaEn = validaP1 >= r.produccion ? 1 : validaMes >= r.produccion ? 2 : null;
     const soloUnPeriodo = r.key === 'diamante' || r.key === 'corona';
     const valorCompra = soloUnPeriodo ? Math.max(propia.p1, propia.p2) : Math.min(propia.p1, propia.p2);
@@ -347,11 +402,12 @@ export function rangoHistorico(miembros: Miembro[], liderId: string, hasta: stri
   return mejor;
 }
 
-export const tasasTexto = (k: RangoKey) => {
-  const t = [1, 2, 3, 4, 5].map(l => TABLA_TASAS[l][k]).filter(r => r > 0);
+export const tasasTexto = (k: RangoKey, mk?: string) => {
+  const tasas = reglasPlan(mk).tasas;
+  const t = [1, 2, 3, 4, 5].map(l => tasas[l][k]).filter(r => r > 0);
   return t.length ? t.map(r => `${r}%`).join(' – ') : 'Ninguno';
 };
-export const nivelesQueCobra = (k: RangoKey) => [1, 2, 3, 4, 5].filter(l => TABLA_TASAS[l][k] > 0).length;
+export const nivelesQueCobra = (k: RangoKey, mk?: string) => { const tasas = reglasPlan(mk).tasas; return [1, 2, 3, 4, 5].filter(l => tasas[l][k] > 0).length; };
 
 // ---------- Comisiones ----------
 
@@ -378,11 +434,12 @@ export function equipoParaComisiones(miembros: Miembro[], liderId: string, mk: s
     .map(m => ({ id: m.id, nombre: m.fullName, linea: prof.get(m.id)!, ...puntosPeriodo(m, mk) }));
 }
 
-export function comisionesPeriodo(equipo: IntegranteEquipo[], campo: 'p1' | 'p2', rango: Rango, compraLider: number): ComisionPeriodo {
+export function comisionesPeriodo(equipo: IntegranteEquipo[], campo: 'p1' | 'p2', rango: Rango, compraLider: number, mk?: string): ComisionPeriodo {
+  const TASAS = reglasPlan(mk).tasas;
   const minRequerido = minCompraPeriodo(rango.key);
   const gated = compraLider < minRequerido;
   const detalle = equipo.map(t => {
-    const rate = gated ? 0 : t.linea && t.linea <= 5 ? TABLA_TASAS[t.linea][rango.key] || 0 : 0;
+    const rate = gated ? 0 : t.linea && t.linea <= 5 ? TASAS[t.linea][rango.key] || 0 : 0;
     const comisionBruta = (t[campo] * rate) / 100;
     const comision = comisionBruta / (1 + IVA);
     return { ...t, rate, comisionBruta, iva: comisionBruta - comision, comision };
@@ -433,8 +490,8 @@ export function comisionesDelMes(miembros: Miembro[], liderId: string, mk: strin
   if (man) rangoInfo = { ...rangoInfo, rango: RANGO_POR_KEY[man] };
   const propia = puntosPeriodo(lider, mk);
   const equipo = equipoParaComisiones(miembros, liderId, mk);
-  const periodo1 = comisionesPeriodo(equipo, 'p1', rangoInfo.rango, propia.p1);
-  const periodo2 = comisionesPeriodo(equipo, 'p2', rangoInfo.rango, propia.p2);
+  const periodo1 = comisionesPeriodo(equipo, 'p1', rangoInfo.rango, propia.p1, mk);
+  const periodo2 = comisionesPeriodo(equipo, 'p2', rangoInfo.rango, propia.p2, mk);
   return { lider, mesBase, rangoInfo, equipo, periodo1, periodo2, esManual: !!man, total: periodo1.totalComision + periodo2.totalComision };
 }
 
@@ -807,4 +864,33 @@ export function vincularPersona(miembros: Miembro[], personaId: string, miembroI
 /** Busca a la persona del portal: primero por membresía (MW####), si no por nombre. */
 export function miembroDePersona(miembros: Miembro[], usuario: string | undefined, nombre: string | undefined, personaId?: string): Miembro | null {
   return buscarPersonaEnArbol(miembros, { id: personaId, usuario, nombre })?.miembro ?? null;
+}
+
+// ---------- Personas de una línea (auditoría) ----------
+
+export type EstadoPersonaLinea = 'calificada' | 'calificada_un_periodo' | 'activa' | 'sin_actividad';
+export interface PersonaLinea { id: string; nombre: string; codigo: string; nivel: number; p1: number; p2: number; activa: boolean; calificadaP1: boolean; calificadaP2: boolean; estado: EstadoPersonaLinea }
+
+/** Todas las personas de la línea que encabeza `directaId` (ella incluida), con su estado del mes. */
+export function personasDeLinea(miembros: Miembro[], directaId: string, mk: string): PersonaLinea[] {
+  const R = reglasPlan(mk);
+  const hijos = mapaHijos(miembros);
+  const raiz = miembros.find(m => m.id === directaId);
+  if (!raiz) return [];
+  const out: PersonaLinea[] = [];
+  const vistos = new Set<string>();
+  const pila: { m: Miembro; nivel: number }[] = [{ m: raiz, nivel: 1 }];
+  while (pila.length) {
+    const { m, nivel } = pila.shift()!;
+    if (vistos.has(m.id)) continue;
+    vistos.add(m.id);
+    const pt = puntosPeriodo(m, mk);
+    const activa = pt.p1 >= R.activaP1 && pt.p2 >= R.activaP2;
+    const calificadaP1 = pt.p1 >= R.calificadaP1;
+    const calificadaP2 = pt.p2 >= R.calificadaP2;
+    const estado: EstadoPersonaLinea = calificadaP1 && calificadaP2 ? 'calificada' : calificadaP1 || calificadaP2 ? 'calificada_un_periodo' : activa ? 'activa' : 'sin_actividad';
+    out.push({ id: m.id, nombre: m.fullName, codigo: String(m.clientCode ?? ''), nivel, p1: pt.p1, p2: pt.p2, activa, calificadaP1, calificadaP2, estado });
+    (hijos.get(m.id) ?? []).forEach(c => pila.push({ m: c, nivel: nivel + 1 }));
+  }
+  return out;
 }
