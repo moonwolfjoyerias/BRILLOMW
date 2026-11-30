@@ -1,6 +1,7 @@
 // Lee y guarda `comprasBrillo`. Confirmar o rechazar es de Encargado y
 // Administración (Staff solo ve la lista). Cada acción va en UNA
 // transacción con su registro en Actividad.
+import { avisarCompra } from '../compras/avisoCompra';
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
 import { useEffect, useState } from 'react';
@@ -45,8 +46,8 @@ const dinero = (n: number) => `$${n.toFixed(2)}`;
 export const MAXIMO_POR_LOTE = 200;
 
 /** Confirma piezas pendientes (o rechazadas): desde ya cuentan como compra. */
-export function confirmarCompras(db: Firestore, piezas: PiezaARevisar[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async tx => {
+export async function confirmarCompras(db: Firestore, piezas: PiezaARevisar[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const err = await ejecutar(db, async tx => {
     if (!piezas.length) throw new ErrorCompra('Elige al menos una compra.');
     if (piezas.length > MAXIMO_POR_LOTE) throw new ErrorCompra(`Confirma de ${MAXIMO_POR_LOTE} en ${MAXIMO_POR_LOTE} como máximo.`);
     const ahora = new Date();
@@ -65,6 +66,8 @@ export function confirmarCompras(db: Firestore, piezas: PiezaARevisar[], perfil:
     const r = nuevoRegistroActividad(perfil, 'apartados', 'confirmar_compra', conOrigen(texto, equipo), equipo, ahora);
     tx.set(doc(db, 'auditoria', r.id), r);
   });
+  if (!err) avisarPiezas(piezas);
+  return err;
 }
 
 /** No la confirma: no cuenta (queda en la lista de rechazadas, se puede confirmar después). */
@@ -85,8 +88,8 @@ export function rechazarCompra(db: Firestore, p: PiezaARevisar, motivo: string, 
 }
 
 /** Regresa una compra confirmada o rechazada a pendiente (deja de contar). */
-export function regresarAPendiente(db: Firestore, p: PiezaARevisar, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async tx => {
+export async function regresarAPendiente(db: Firestore, p: PiezaARevisar, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const err = await ejecutar(db, async tx => {
     const ahora = new Date();
     const ref = doc(db, COL_COMPRAS, idCompraPieza(p.ventana.id, p.pieza.id));
     const actual = await tx.get(ref);
@@ -95,4 +98,14 @@ export function regresarAPendiente(db: Firestore, p: PiezaARevisar, perfil: Perf
     const r = nuevoRegistroActividad(perfil, 'apartados', 'compra_a_pendiente', conOrigen(`Compra regresada a pendiente de confirmar: ${p.pieza.producto} de ${p.ventana.usuarioNombre} (${dinero(Number(p.pieza.total) || 0)})`, equipo), equipo, ahora);
     tx.set(doc(db, 'auditoria', r.id), r);
   });
+  if (!err) avisarPiezas([p]);
+  return err;
+}
+
+/** La compra cuenta en su fecha de liquidación o el día que se confirma: se revisan los dos meses. */
+function avisarPiezas(piezas: PiezaARevisar[]) {
+  for (const p of piezas) {
+    avisarCompra(p.ventana.usuarioId, p.fechaLiquidacion);
+    avisarCompra(p.ventana.usuarioId);
+  }
 }

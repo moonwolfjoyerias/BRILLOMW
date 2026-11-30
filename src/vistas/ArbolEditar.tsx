@@ -1,4 +1,5 @@
 // Editar el árbol (Administración): lo mismo que el panel de edición de mi-equipo.
+import { cuentaConBrillo } from '../compras/puntos';
 import { useMemo, useState, type FormEvent } from 'react';
 import { leerObjetosXlsx } from '../exportar/leerXlsx';
 import { excelArbol, excelPlantilla } from '../arbol/excel';
@@ -264,6 +265,7 @@ function CargarPuntos({ miembros, guardar }: { miembros: Miembro[]; guardar: Gua
             {meses.map(m => <option key={m} value={m}>{etiquetaMes(m)}{m === meses[0] ? ' (mes en curso)' : ''}</option>)}
           </select>
         </label>
+        {cuentaConBrillo(mk) && <p className="aviso-apartado small">Los puntos de este mes salen solos de las compras de BRILLO: lo que cargues aquí se reemplaza con el siguiente recálculo.</p>}
         <div className="campo"><span>Periodo</span>
           <div className="en-linea">
             {([1, 2] as const).map(p => <label key={p} className="check"><input type="radio" name="periodo-puntos" checked={periodo === p} onChange={() => { setPeriodo(p); setFilas(null); }} /> Periodo {p}</label>)}

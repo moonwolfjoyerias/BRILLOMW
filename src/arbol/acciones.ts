@@ -21,7 +21,7 @@ export type EstadoArbol =
   | { estado: 'error'; mensaje: string }
   | { estado: 'listo'; miembros: Miembro[]; meta: MetaArbol };
 
-function leerMeta(v: unknown): MetaArbol {
+export function leerMeta(v: unknown): MetaArbol {
   try {
     const o = typeof v === 'string' ? JSON.parse(v) : null;
     return { lastTreeUpdate: o?.lastTreeUpdate ?? null, lastPointsUpdate: o?.lastPointsUpdate ?? null };

@@ -9,6 +9,8 @@ import { db, dbEquipo } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol, useArbol } from '../arbol/acciones';
+import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
+import { sincronizarPuntos } from '../compras/sincronizar';
 import { excelComisiones, excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones, excelRifa } from '../arbol/excel';
 import {
   comisionesDelMes,
@@ -110,6 +112,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
             <span>Árbol actualizado: {fechaHora(arbol.meta.lastTreeUpdate)}</span>
             <span>Puntos actualizados: {fechaHora(arbol.meta.lastPointsUpdate)}</span>
           </div>
+          <PuntosDesdeBrillo mk={mk} rol={perfil.rol} />
         </div>
       )}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} />}
@@ -380,6 +383,27 @@ function Reportes({ miembros, mk }: { miembros: Miembro[]; mk: string }) {
         <p className="small">Total de boletos: <b>{rifa.totalBoletos}</b></p>
         <div className="acciones"><button className="btn" disabled={!rifa.filas.length} onClick={() => setError(excelRifa(miembros, mk))}>Descargar Excel</button></div>
       </details>
+    </div>
+  );
+}
+
+/** Desde la quincena del 1 de diciembre de 2026 los puntos salen solos de las compras de BRILLO. */
+function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
+  const [enviando, setEnviando] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  if (!cuentaConBrillo(mk)) return <p className="muted small">Puntos de este mes: cargados en mi-equipo (Excel). Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p>;
+  return (
+    <div className="puntos-brillo">
+      <p className="small"><strong>Puntos de este mes: automáticos desde las compras de BRILLO</strong> (caja, pedidos en línea y apartados liquidados; lo pagado sin souvenirs). Ya no se cargan con Excel.</p>
+      {(rol === 'admin' || rol === 'encargado') && (
+        <button className="btn mini" disabled={enviando} onClick={async () => {
+          setEnviando(true);
+          const r = await sincronizarPuntos(db, dbEquipo, mk);
+          setEnviando(false);
+          setAviso(r.mensaje);
+        }}>{enviando ? 'Recalculando…' : 'Recalcular puntos'}</button>
+      )}
+      {aviso && <p className="muted small">{aviso}</p>}
     </div>
   );
 }

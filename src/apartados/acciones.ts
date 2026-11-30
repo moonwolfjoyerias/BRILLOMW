@@ -3,6 +3,7 @@
 // versión actual de la ventana en el servidor, aplica la regla de
 // ./modelo y guarda junto la ventana, el crédito, las existencias, la
 // Actividad y los avisos. Si algo cambió o falla, no se guarda nada.
+import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
 import {
@@ -184,6 +185,8 @@ export async function ejecutarAccion(
       }
       return nueva;
     });
+    const v = ventana as Ventana;
+    if (v.apartados.some(x => x.estado === 'liquidada')) avisarCompra(v.usuarioId);
     return { ok: true, ventana };
   } catch (e) {
     if (e instanceof ErrorAccion) return { ok: false, error: e.message };

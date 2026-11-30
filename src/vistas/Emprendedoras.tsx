@@ -4,6 +4,7 @@
 // (si es Líder) Equipo y rango; editar, cambiar de líder, reactivar,
 // convertir Emprendedora ↔ Líder (reasignando su equipo), confirmar o
 // rechazar cambios de rama, armar el equipo y limpiar el historial de compras.
+import { HistorialComprasPersona } from './HistorialComprasPersona';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { collection, getDocs } from '../datos/firestore';
 import { COL_SALDOS } from '../venta/cambios';
@@ -53,7 +54,7 @@ import {
   type PersonaAdmin
 } from '../personas/modelo';
 
-const $ = (n: number) => `$${Number(n || 0).toLocaleString('es-MX')} MXN`;
+const $ = (n: number) => `$${Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MXN`;
 const fecha = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const ESTADOS_VENTANA: Record<string, string> = {
   pendiente_deposito: 'Pendiente de depósito',
@@ -628,12 +629,6 @@ function CambiarLider({ p, personas, perfil, onCerrar }: { p: PersonaAdmin; pers
   );
 }
 
-const CHIP_COMPRA: Record<string, [string, string]> = {
-  confirmada: ['chip ok', 'Confirmada'],
-  rechazada: ['chip agotado', 'No confirmada'],
-  pendiente: ['chip pendiente', 'Por confirmar']
-};
-
 function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]; perfil: PerfilUsuario }) {
   const compras = comprasDe(ventanas, p.id);
   const libro = useComprasBrillo(db);
@@ -642,7 +637,6 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
   const estado = (c: (typeof compras)[number]) => lb?.pieza(c.ventanaId, c.piezaId)?.estado ?? 'pendiente';
   // Lo cobrado en la caja de BRILLO ya cuenta solo.
   const caja = lb ? [...lb.ventasDe(p.id)].sort((a, b) => b.fechaCuenta.localeCompare(a.fechaCuenta)) : [];
-  if (!compras.length && !caja.length) return <p className="muted">Sin compras registradas todavía. Aquí aparecen las piezas que {p.nombre} liquide en Apartados y lo que compre en la caja.</p>;
   const ids = [...new Set(compras.map(c => c.ventanaId))];
   const total = compras.reduce((s, c) => s + c.total, 0);
   const cuentan = compras.filter(c => estado(c) === 'confirmada').reduce((s, c) => s + c.total, 0) + caja.reduce((s, v) => s + v.normal + v.souvenir, 0);
@@ -650,28 +644,17 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
   return (
     <>
       <div className="resumen-apartados">
-        <div className="dato"><span>Compras liquidadas</span><strong>{compras.length}</strong><span className="small">{$(total)}</span></div>
-        <div className="dato"><span>Ya cuentan para Plan MW</span><strong>{lb ? $(cuentan) : '…'}</strong><span className="small">confirmadas + caja</span></div>
-        <div className="dato"><span>Por confirmar</span><strong>{lb ? porConfirmar : '…'}</strong><span className="small">se confirman en Compras por confirmar</span></div>
+        <div className="dato"><span>Compras en tienda y en línea</span><strong>{lb ? caja.length : '…'}</strong><span className="small">{lb ? $(caja.reduce((s, v) => s + v.normal + v.souvenir, 0)) : ''}</span></div>
+        <div className="dato"><span>Apartados liquidados</span><strong>{compras.length}</strong><span className="small">{$(total)}</span></div>
+        <div className="dato"><span>Ya cuentan para Plan MW</span><strong>{lb ? $(cuentan) : '…'}</strong><span className="small">por confirmar: {lb ? porConfirmar : '…'}</span></div>
       </div>
       {libro === 'error' && <p className="error">No se pudo leer qué compras están confirmadas.</p>}
-      <ul className="historial">
-        {compras.map(c => {
-          const [chip, txt] = CHIP_COMPRA[lb ? estado(c) : 'pendiente'];
-          return (
-            <li key={`${c.ventanaId}__${c.piezaId}`}>
-              <strong>{c.producto} · {$(c.total)}</strong> {lb && <span className={chip}>{txt}</span>}
-              <span className="muted small bloque">{c.detalle} · Ventana {c.ventanaId} · liquidada el {fecha(c.fecha)}</span>
-            </li>
-          );
-        })}
-        {caja.map(v => (
-          <li key={v.folio}>
-            <strong>Compra en tienda · {$(v.normal + v.souvenir)}</strong> <span className="chip ok">Cuenta</span>
-            <span className="muted small bloque">Folio {v.folio}{v.souvenir ? ` · Souvenir ${$(v.souvenir)}` : ''} · {fecha(v.fechaCuenta)}</span>
-          </li>
-        ))}
-      </ul>
+      <HistorialComprasPersona
+        personaId={p.id}
+        nombre={p.nombre}
+        perfil={perfil}
+        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c) : 'pendiente', ventanaId: c.ventanaId }))}
+      />
       {error && <p className="error">{error}</p>}
       {compras.length > 0 && <div className="acciones">
         <button className="btn peligro" disabled={enviando} onClick={() => aplicar(
