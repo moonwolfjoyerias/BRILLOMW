@@ -1470,3 +1470,4 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .pt-activa { color: var(--estado-activa); font-weight: 600; }
 .leyenda-estados { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; }
 .leyenda-estados .chip-estado { margin-left: 0; }
+.documento-mi-equipo { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }

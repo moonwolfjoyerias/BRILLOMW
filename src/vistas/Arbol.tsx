@@ -4,6 +4,8 @@
 // que se cambie aquí lo ven al instante en mi-equipo y viceversa):
 //   Árbol completo · Comisiones (del árbol + pago y comprobante) ·
 //   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular
+import { documentoVentasMiEquipo } from '../arbol/ventasMiEquipo';
+import { descargarXlsx } from '../exportar/xlsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, dbEquipo } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -395,7 +397,7 @@ function Reportes({ miembros, mk }: { miembros: Miembro[]; mk: string }) {
 function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  if (!cuentaConBrillo(mk)) return <p className="muted small">Puntos de este mes: cargados en mi-equipo (Excel). Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p>;
+  if (!cuentaConBrillo(mk)) return <div className="puntos-brillo"><p className="muted small">Puntos de este mes: cargados en mi-equipo (Excel). Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p>{rol === 'admin' && <DocumentoMiEquipo mk={mk} />}</div>;
   return (
     <div className="puntos-brillo">
       <p className="small"><strong>Puntos de este mes: automáticos desde las compras de BRILLO</strong> (caja, pedidos en línea y apartados liquidados; lo pagado sin souvenirs). Ya no se cargan con Excel.</p>
@@ -408,6 +410,35 @@ function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
         }}>{enviando ? 'Recalculando…' : 'Recalcular puntos'}</button>
       )}
       {aviso && <p className="muted small">{aviso}</p>}
+      {rol === 'admin' && <DocumentoMiEquipo mk={mk} />}
     </div>
+  );
+}
+
+/** Documento "Ventas" de una quincena para subir a mi-equipo (mismo formato que Aronium). */
+function DocumentoMiEquipo({ mk }: { mk: string }) {
+  const hoyDia = new Date().getDate();
+  const [periodo, setPeriodo] = useState<1 | 2>(hoyDia <= 15 ? 1 : 2);
+  const [enviando, setEnviando] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  return (
+    <span className="documento-mi-equipo">
+      <select value={periodo} onChange={e => setPeriodo(Number(e.target.value) as 1 | 2)} aria-label="Quincena del documento">
+        <option value={1}>P1 (1–15)</option>
+        <option value={2}>P2 (16–fin)</option>
+      </select>
+      <button className="btn mini" disabled={enviando} onClick={async () => {
+        setEnviando(true);
+        try {
+          const r = await documentoVentasMiEquipo(db, mk, periodo);
+          descargarXlsx(r.hoja, r.nombreArchivo);
+          setAviso(`Listo: ${r.nombreArchivo}.xlsx (${r.filas} filas). Súbelo a mi-equipo.`);
+        } catch {
+          setAviso('No se pudo armar el documento. Revisa la conexión.');
+        }
+        setEnviando(false);
+      }}>{enviando ? 'Armando…' : 'Documento para mi-equipo'}</button>
+      {aviso && <span className="muted small">{aviso}</span>}
+    </span>
   );
 }
