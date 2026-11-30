@@ -54,11 +54,16 @@ const COMISIONES: Parametro[] = [
 ];
 
 const PLAN_MW: Parametro[] = [
+  { tipo: 'plan', parametro: 'activa_min_p1', seccion: 'Plan MW', etiqueta: 'Activa — puntos mínimos en el Periodo 1', tipoValor: 'puntos', porOmision: 500, grupo: 'Activas y calificadas', ayuda: 'Cuenta como activa del mes quien llega a esto en P1 y también en P2.' },
+  { tipo: 'plan', parametro: 'activa_min_p2', seccion: 'Plan MW', etiqueta: 'Activa — puntos mínimos en el Periodo 2', tipoValor: 'puntos', porOmision: 500, grupo: 'Activas y calificadas' },
+  { tipo: 'plan', parametro: 'calificada_min_p1', seccion: 'Plan MW', etiqueta: 'Calificada — puntos mínimos en el Periodo 1', tipoValor: 'puntos', porOmision: 1500, grupo: 'Activas y calificadas', ayuda: 'Las calificadas se cuentan en cada periodo por su lado (pueden ser personas distintas).' },
+  { tipo: 'plan', parametro: 'calificada_min_p2', seccion: 'Plan MW', etiqueta: 'Calificada — puntos mínimos en el Periodo 2', tipoValor: 'puntos', porOmision: 1500, grupo: 'Activas y calificadas' },
+  { tipo: 'plan', parametro: 'tope_linea_fuerte', seccion: 'Plan MW', etiqueta: 'Línea más fuerte — % de su equipo que cuenta', tipoValor: 'porcentaje', porOmision: 50, grupo: 'Activas y calificadas', ayuda: 'La compra de quien encabeza la línea más fuerte cuenta completa; la de su equipo, a este porcentaje.' },
   ...RANGOS.flatMap(r => [
-    { tipo: 'rango', parametro: `${r.key}_personas`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — personas activas`, tipoValor: 'numero' as const, porOmision: r.personas, grupo: `Rango ${r.label}` },
+    { tipo: 'rango', parametro: `${r.key}_personas`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — activas (al mes)`, tipoValor: 'numero' as const, porOmision: r.personas, grupo: `Rango ${r.label}` },
     { tipo: 'rango', parametro: `${r.key}_produccion`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — producción grupal`, tipoValor: 'puntos' as const, porOmision: r.produccion, grupo: `Rango ${r.label}` },
     { tipo: 'rango', parametro: `${r.key}_compra`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — compra personal`, tipoValor: 'moneda' as const, porOmision: r.compra, grupo: `Rango ${r.label}` },
-    { tipo: 'rango', parametro: `${r.key}_calificado`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — personas del equipo calificadas`, tipoValor: 'numero' as const, porOmision: r.calificado, grupo: `Rango ${r.label}` }
+    { tipo: 'rango', parametro: `${r.key}_calificado`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — calificadas (en cada periodo)`, tipoValor: 'numero' as const, porOmision: r.calificado, grupo: `Rango ${r.label}` }
   ]),
   ...Object.entries(BONOS_RANGO).map(([rango, monto]) => ({
     tipo: 'bono', parametro: rango, seccion: 'Plan MW', etiqueta: `Bono por rango — ${rango}`, tipoValor: 'moneda' as const, porOmision: monto, grupo: 'Bono por llegar a un rango'

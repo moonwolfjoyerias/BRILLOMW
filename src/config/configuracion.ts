@@ -4,6 +4,7 @@
 // (useConfiguracion en Principal) y la deja aquí para que los modelos la
 // lean sin pasarla de mano en mano. Sin configuración guardada se usan los
 // valores de siempre (los mismos que siembra la página).
+import { usarConfiguracionPlan } from '../arbol/modelo';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { collection, onSnapshot, type Firestore } from '../datos/firestore';
 import { HITOS_CONSTANCIA, RANGOS_MW } from '../personas/modelo';
@@ -28,6 +29,9 @@ export function numeroConfig(tipo: string, parametro: string, porOmision: number
   const v = valorConfig(tipo, parametro, fecha);
   return typeof v === 'number' && Number.isFinite(v) ? v : porOmision;
 }
+
+// El árbol (rangos, activas/calificadas, tope de línea y % de comisión) lee sus reglas de aquí.
+usarConfiguracionPlan(numeroConfig);
 
 export function versionesConfig(): VersionConfig[] {
   return versiones;
