@@ -230,8 +230,14 @@ export interface EvaluacionRango {
 }
 export interface InfoRango {
   lines: LineaRango[];
+  /** Activas del mes: ≥500 pts en P1 y en P2. */
   activas: number;
+  /** Informativo: cuántas llevan ≥500 en cada periodo. */
+  activasP1: number;
+  activasP2: number;
+  /** Calificadas que cuentan: el menor de los dos periodos (se piden en CADA periodo). */
   calificadas: number;
+  /** ≥1500 pts en ese periodo (pueden ser personas distintas en P1 y P2). */
   calificadasP1: number;
   calificadasP2: number;
   compraP1: number;
@@ -251,7 +257,7 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
   const lider = miembros.find(m => m.id === liderId);
   const hijos = mapaHijos(miembros);
   const vistos = new Set([liderId]);
-  let activas = 0, calificadas = 0, calificadasP1 = 0, calificadasP2 = 0;
+  let activas = 0, activasP1 = 0, activasP2 = 0, calificadasP1 = 0, calificadasP2 = 0;
 
   const lines = (hijos.get(liderId) ?? []).map(directa => {
     let p1 = 0, p2 = 0, personas = 0;
@@ -266,9 +272,10 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
       p1 += pt.p1;
       p2 += pt.p2;
       if (pt.p1 >= MIN_ACTIVA && pt.p2 >= MIN_ACTIVA) activas++;
+      if (pt.p1 >= MIN_ACTIVA) activasP1++;
+      if (pt.p2 >= MIN_ACTIVA) activasP2++;
       if (pt.p1 >= MIN_CALIFICADA) calificadasP1++;
       if (pt.p2 >= MIN_CALIFICADA) calificadasP2++;
-      if (pt.p1 >= MIN_CALIFICADA && pt.p2 >= MIN_CALIFICADA) calificadas++;
       (hijos.get(m.id) ?? []).forEach(c => pila.push(c));
     }
     const p1SinLider = p1 - propia.p1;
@@ -276,6 +283,7 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
     return { id: directa.id, nombre: directa.fullName, personas, p1, p2, total: p1 + p2, p1SinLider, p2SinLider, totalSinLider: p1SinLider + p2SinLider };
   }).sort((a, b) => b.total - a.total);
 
+  const calificadas = Math.min(calificadasP1, calificadasP2);
   const propia = puntosPeriodo(lider, mk);
   const produccionP1 = lines.reduce((s, l) => s + l.p1, 0);
   const produccionP2 = lines.reduce((s, l) => s + l.p2, 0);
@@ -288,7 +296,8 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
     const valorCompra = soloUnPeriodo ? Math.max(propia.p1, propia.p2) : Math.min(propia.p1, propia.p2);
     const okProduccion = consolidaEn !== null;
     const okActivas = activas >= r.activas;
-    const okCalificadas = calificadas >= r.calificadas;
+    // Calificadas: el mínimo del rango en CADA periodo (P1 y P2 por su lado).
+    const okCalificadas = calificadasP1 >= r.calificadas && calificadasP2 >= r.calificadas;
     const okCompra = valorCompra >= r.compraLider;
     return { rango: r, validaP1, validaMes, consolidaEn, soloUnPeriodo, valorCompra, okProduccion, okActivas, okCalificadas, okCompra, califica: okProduccion && okActivas && okCalificadas && okCompra };
   });
@@ -297,6 +306,8 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
   return {
     lines,
     activas,
+    activasP1,
+    activasP2,
     calificadas,
     calificadasP1,
     calificadasP2,

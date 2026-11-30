@@ -1,5 +1,6 @@
 // Ventanas de detalle del árbol: auditoría de rango, resumen por línea y
 // comisiones de una líder. Mismos textos y números que mi-equipo.
+import { rangoSiguiente } from '../arbol/planmw';
 import { MarcoModal } from './Modal';
 import { excelComisiones, excelEquipo } from '../arbol/excel';
 import {
@@ -27,6 +28,12 @@ const Dato = ({ t, children }: { t: string; children: React.ReactNode }) => (
   <div className="arbol-dato"><span className="muted small">{t}</span><strong>{children}</strong></div>
 );
 
+/** "tiene / necesita": contra el siguiente rango (Corona se compara consigo misma). */
+function metaSiguiente(info: ReturnType<typeof rangoDelMes>, campo: 'activas' | 'calificadas') {
+  const r = rangoSiguiente(info.rango.key) ?? info.rango;
+  return <>{r[campo]} <span className="muted small">para {r.label}</span></>;
+}
+
 export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miembro[]; id: string; mk: string; onCerrar: () => void }) {
   const lider = miembros.find(m => m.id === id);
   if (!lider) return null;
@@ -42,9 +49,8 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
         <Dato t="Producción P1">{pts(info.produccionP1)} pts</Dato>
         <Dato t="Producción P2">{pts(info.produccionP2)} pts</Dato>
         <Dato t="Producción mensual">{pts(info.produccion)} pts</Dato>
-        <Dato t={`Activas (≥${MIN_ACTIVA} pts en P1 y P2)`}>{info.activas}</Dato>
-        <Dato t={`Calificadas (≥${MIN_CALIFICADA} pts en P1 y P2)`}>{info.calificadas}</Dato>
-        <Dato t="Calificadas por periodo (informativo)">P1: {info.calificadasP1} · P2: {info.calificadasP2}</Dato>
+        <Dato t={`Activas del mes (≥${MIN_ACTIVA} pts en P1 y en P2)`}>{info.activas} / {metaSiguiente(info, 'activas')}<span className="muted small bloque">P1: {info.activasP1} · P2: {info.activasP2}</span></Dato>
+        <Dato t={`Calificadas (≥${MIN_CALIFICADA} pts, en cada periodo)`}>{info.calificadas} / {metaSiguiente(info, 'calificadas')}<span className="muted small bloque">P1: {info.calificadasP1} · P2: {info.calificadasP2}</span></Dato>
         <Dato t="Compra personal P1">{mxn(info.compraP1)}</Dato>
         <Dato t="Compra personal P2">{mxn(info.compraP2)}</Dato>
         <Dato t="Línea más fuerte (solo su equipo)">{info.lineaMasFuerte ? `${pts(info.lineaMasFuerte.totalSinLider)} pts · ${info.lineaMasFuerte.nombre}` : '—'}</Dato>
@@ -64,8 +70,8 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
               <tr key={e.rango.key} className={e.rango.key === info.rango.key ? 'fila-ganadora' : ''}>
                 <td><strong>{e.rango.label}</strong></td>
                 <td><Ok si={e.okProduccion} /> {pts(e.validaMes)} / {pts(e.rango.produccion)}{e.consolidaEn && <div className="muted small">consolida en P{e.consolidaEn}</div>}</td>
-                <td><Ok si={e.okActivas} /> {info.activas} / {e.rango.activas}</td>
-                <td><Ok si={e.okCalificadas} /> {info.calificadas} / {e.rango.calificadas}</td>
+                <td><Ok si={e.okActivas} /> {info.activas} / {e.rango.activas}<div className="muted small">P1: {info.activasP1} · P2: {info.activasP2}</div></td>
+                <td><Ok si={e.okCalificadas} /> {info.calificadas} / {e.rango.calificadas}<div className="muted small">P1: {info.calificadasP1} · P2: {info.calificadasP2} (se piden {e.rango.calificadas} en cada uno)</div></td>
                 <td><Ok si={e.okCompra} /> {mxn(e.valorCompra)} / {mxn(e.rango.compraLider)}<div className="muted small">{e.soloUnPeriodo ? 'el mayor de P1 o P2' : 'el menor de P1 y P2 (ambos periodos)'}</div></td>
                 <td>{e.rango.key === info.rango.key ? <strong className="ra-ok">Recalifica</strong> : e.califica ? <span className="muted small">También cumple</span> : <span className="ra-no">No</span>}</td>
               </tr>
