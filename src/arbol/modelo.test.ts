@@ -157,3 +157,27 @@ describe('Árbol: vínculo con la página (membresía distinta del usuario)', ()
     expect(sugerirMiembro(l, 'Maria Fernanda Lopez', new Set(['a']))).toBeNull();
   });
 });
+
+describe('calificadas por periodo', () => {
+  const mk = '2026-12';
+  const m = (id: string, leaderId: string | null, p1: number, p2: number) => ({ id, fullName: id, leaderId, pointsHistory: { [mk]: { p1, p2 } } }) as unknown as Miembro;
+  it('cuenta P1 y P2 por su lado: con 3 en cada periodo califica Plata', () => {
+    const arbol = [
+      m('lider', null, 1600, 1600),
+      m('Fulanita', 'lider', 2000, 3000),
+      m('Sutanita', 'lider', 1700, 500),
+      m('Manganita', 'lider', 800, 2000),
+      m('Perenganita', 'lider', 1555, 4000),
+      m('Extra', 'lider', 5000, 5000)
+    ];
+    const info = rangoDelMes(arbol, 'lider', mk);
+    expect([info.calificadasP1, info.calificadasP2, info.calificadas]).toEqual([4, 4, 4]);
+    expect([info.activas, info.activasP1, info.activasP2]).toEqual([5, 5, 5]);
+    expect(info.evaluaciones.find(e => e.rango.key === 'plata')!.okCalificadas).toBe(true);
+    // Con solo 2 en un periodo ya no cumple las 3.
+    const sinP2 = arbol.map(x => (x.id === 'Extra' || x.id === 'Perenganita' ? m(x.id, 'lider', 5000, 0) : x));
+    const i2 = rangoDelMes(sinP2, 'lider', mk);
+    expect([i2.calificadasP1, i2.calificadasP2]).toEqual([4, 2]);
+    expect(i2.evaluaciones.find(e => e.rango.key === 'plata')!.okCalificadas).toBe(false);
+  });
+});

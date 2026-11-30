@@ -69,8 +69,9 @@ export function RangosYLogros({ miembros, mk, abrirAuditoria }: { miembros: Miem
               <ul className="lista-simple requisitos-rango">
                 {p.requisitos.map(r => (
                   <li key={r.nombre} className={r.ok ? 'ra-ok' : 'ra-no'}>
-                    {r.ok ? '✓' : '✗'} {r.nombre}: {r.dinero ? pts(r.lleva) : r.lleva} de {r.dinero ? pts(r.meta) : r.meta}
+                    {r.ok ? '✓' : '✗'} {r.nombre}: {r.dinero ? `${pts(r.lleva)} de ${pts(r.meta)}` : `${r.lleva} / ${r.meta}`}
                     {!r.ok && <span className="muted"> · faltan {r.dinero ? pts(r.meta - r.lleva) : r.meta - r.lleva}</span>}
+                    {r.detalle && <span className="muted small bloque">{r.detalle}</span>}
                   </li>
                 ))}
               </ul>
@@ -324,7 +325,7 @@ export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { persona
             <ul className="lista-simple requisitos-rango">
               <li className="muted small">Para {siguiente.label}:</li>
               {requisitosPara(info, siguiente).map(q => (
-                <li key={q.nombre} className={q.ok ? 'ra-ok' : 'ra-no'}>{q.ok ? '✓' : '✗'} {q.nombre}: {q.dinero ? pts(q.lleva) : q.lleva} de {q.dinero ? pts(q.meta) : q.meta}</li>
+                <li key={q.nombre} className={q.ok ? 'ra-ok' : 'ra-no'}>{q.ok ? '✓' : '✗'} {q.nombre}: {q.dinero ? `${pts(q.lleva)} de ${pts(q.meta)}` : `${q.lleva} / ${q.meta}`}{q.detalle && <span className="muted small bloque">{q.detalle}</span>}</li>
               ))}
             </ul>
           )}
