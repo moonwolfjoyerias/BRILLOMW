@@ -54,8 +54,7 @@ const COMISIONES: Parametro[] = [
 ];
 
 const PLAN_MW: Parametro[] = [
-  { tipo: 'plan', parametro: 'activa_min_p1', seccion: 'Plan MW', etiqueta: 'Activa — puntos mínimos en el Periodo 1', tipoValor: 'puntos', porOmision: 500, grupo: 'Activas y calificadas', ayuda: 'Cuenta como activa del mes quien llega a esto en P1 y también en P2.' },
-  { tipo: 'plan', parametro: 'activa_min_p2', seccion: 'Plan MW', etiqueta: 'Activa — puntos mínimos en el Periodo 2', tipoValor: 'puntos', porOmision: 500, grupo: 'Activas y calificadas' },
+  { tipo: 'plan', parametro: 'activa_min_mes', seccion: 'Plan MW', etiqueta: 'Activa — puntos mínimos en el mes (P1 + P2)', tipoValor: 'puntos', porOmision: 500, grupo: 'Activas y calificadas', ayuda: 'Cuenta como activa quien junta esto sumando los dos periodos del mes.' },
   { tipo: 'plan', parametro: 'calificada_min_p1', seccion: 'Plan MW', etiqueta: 'Calificada — puntos mínimos en el Periodo 1', tipoValor: 'puntos', porOmision: 1500, grupo: 'Activas y calificadas', ayuda: 'Las calificadas se cuentan en cada periodo por su lado (pueden ser personas distintas).' },
   { tipo: 'plan', parametro: 'calificada_min_p2', seccion: 'Plan MW', etiqueta: 'Calificada — puntos mínimos en el Periodo 2', tipoValor: 'puntos', porOmision: 1500, grupo: 'Activas y calificadas' },
   { tipo: 'plan', parametro: 'tope_linea_fuerte', seccion: 'Plan MW', etiqueta: 'Línea más fuerte — % de su equipo que cuenta', tipoValor: 'porcentaje', porOmision: 50, grupo: 'Activas y calificadas', ayuda: 'La compra de quien encabeza la línea más fuerte cuenta completa; la de su equipo, a este porcentaje.' },

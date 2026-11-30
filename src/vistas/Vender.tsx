@@ -235,42 +235,20 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       <AvisoCajasSinCerrar hoy={hoy} perfil={perfil} />
       {pestanas}
         <div className="vender-columnas">
-          <BuscadorProductos perfil={perfil} productos={productos} cargando={catalogo.estado === 'cargando'} enCarrito={carrito} onAgregar={agregar} onTarjeta={tarjetaEscaneada} />
-          <div className="panel-venta">
-            <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} />
-            <div className="acciones-caja">
-              <button className="btn" disabled={!cliente.personaId} title={!cliente.personaId ? 'Solo emprendedoras y líderes dadas de alta' : undefined} onClick={() => setExtra('cambio')}>
-                Cambio físico{cambio ? ` (${dinero(aFavor)})` : ''}
-              </button>
-              <button className="btn" onClick={() => setExtra('abiertos')}>Cambios abiertos{cambiosAbiertos?.length ? ` (${cambiosAbiertos.length})` : ''}</button>
-              <button className="btn" onClick={() => setExtra('garantia')}>Garantía</button>
-              <button className="btn" onClick={() => setExtra('retiro')}>Retiro de efectivo</button>
-              <button className="btn" onClick={() => setExtra('regresar')}>Regresar al inventario{porRegresar?.length ? ` (${porRegresar.length})` : ''}</button>
-              {cliente.personaId && (
-                <button className="btn" onClick={() => setExtra('saldo')}>Saldo a favor{saldo > 0 ? ` (${dinero(saldo)})` : ''}</button>
-              )}
-              {daDescuentos && (
-                <button className="btn" disabled={!carrito.some(l => !l.garantia)} onClick={() => setDescuentoDe('todas')}>Descuento al ticket</button>
-              )}
-              <button className="btn" disabled={!hayVenta} onClick={() => setParaImprimir(<TicketPresupuesto promos={promos} cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} saldo={saldo} ancho={anchoGuardado()} />)}>
-                Ticket falso
-              </button>
-            </div>
-            {aviso && <p className="error" role="alert">{aviso}</p>}
-            {cambio && (
-              <p className="nota-apartado small">
-                Cambio físico: {cambio.piezas.length} pieza(s) · <strong>{dinero(aFavor)} a favor</strong>. Queda abierto hasta cerrar la venta.
-              </p>
-            )}
+          <div className="col-venta">
+            <BuscadorProductos perfil={perfil} productos={productos} cargando={catalogo.estado === 'cargando'} enCarrito={carrito} onAgregar={agregar} onTarjeta={tarjetaEscaneada} />
+            <section className="panel-carrito" aria-label="Lo que lleva">
+              <div className="panel-carrito-cabeza"><h2>Lo que lleva</h2><span className="chip neutro">{totales.piezas} pieza{totales.piezas === 1 ? '' : 's'}</span></div>
             {carrito.length === 0 ? (
-              <p className="muted vacio">{cambio ? 'Agrega lo que se lleva, o cobra para guardar todo como saldo a favor.' : 'Agrega productos para empezar la venta.'}</p>
+              <p className="muted vacio carrito-vacio">{cambio ? 'Agrega lo que se lleva, o cobra para guardar todo como saldo a favor.' : 'Agrega productos para empezar la venta.'}</p>
             ) : (
               <ul className="lineas">
                 {carrito.map(l => {
                   const pu = precioUnitario(l, cliente);
                   if (l.garantia) {
                     return (
-                      <li key={l.clave} className="linea">
+                      <li key={l.clave} className="linea con-foto">
+                        <span className="sin-foto" aria-hidden="true">↺</span>
                         <div className="linea-desc">
                           <strong>Garantía · {l.descripcion}</strong>
                           <span className="muted small">Folio {l.garantia.folio} · {l.garantia.numero === 1 ? '1er' : '2º'} cambio · regresa {l.garantia.regresada.nombre} · se lleva una de {dinero(l.precioEtiqueta)}</span>
@@ -281,7 +259,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                     );
                   }
                   return (
-                    <li key={l.clave} className="linea">
+                    <li key={l.clave} className="linea con-foto">
+                      {(() => { const prod = productos.find(x => x.id === l.productoId); return prod ? <Miniatura producto={prod} /> : <span className="sin-foto" />; })()}
                       <div className="linea-desc">
                         <strong>{l.descripcion}</strong>
                         <span className="muted small">
@@ -303,6 +282,16 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               </ul>
             )}
             {carrito.length > 0 && <CampoCupon cupones={cupones} onCambio={setCupones} avisos={promos.avisos} />}
+            </section>
+          </div>
+          <div className="panel-venta">
+            <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} />
+            {aviso && <p className="error" role="alert">{aviso}</p>}
+            {cambio && (
+              <p className="nota-apartado small">
+                Cambio físico: {cambio.piezas.length} pieza(s) · <strong>{dinero(aFavor)} a favor</strong>. Queda abierto hasta cerrar la venta.
+              </p>
+            )}
             <dl className="totales">
               <dt>Artículos</dt>
               <dd>{totales.piezas}</dd>
@@ -355,6 +344,38 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               </button>
               <button className="btn primario cobrar" onClick={() => setCobrando(true)} disabled={!hayVenta}>
                 Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
+              </button>
+            </div>
+            <div className="acciones-caja-mosaico">
+              <span className="titulo-grupo">Cambios y garantías</span>
+              <button className="btn-mosaico" disabled={!cliente.personaId} title={!cliente.personaId ? 'Solo emprendedoras y líderes dadas de alta' : undefined} onClick={() => setExtra('cambio')}>
+                <Icono d="M4 7h11l-3-3M20 17H9l3 3" /> <span>Cambio físico</span>{cambio && <small>{dinero(aFavor)}</small>}
+              </button>
+              <button className="btn-mosaico" onClick={() => setExtra('abiertos')}>
+                <Icono d="M4 6h16M4 12h16M4 18h10" /> <span>Cambios abiertos</span>{cambiosAbiertos?.length ? <small>{cambiosAbiertos.length}</small> : null}
+              </button>
+              <button className="btn-mosaico" onClick={() => setExtra('garantia')}>
+                <Icono d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z" /> <span>Garantía</span>
+              </button>
+              <button className="btn-mosaico" onClick={() => setExtra('regresar')}>
+                <Icono d="M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3" /> <span>Regresar al inventario</span>{porRegresar?.length ? <small>{porRegresar.length}</small> : null}
+              </button>
+              <span className="titulo-grupo">Caja y ticket</span>
+              {daDescuentos && (
+                <button className="btn-mosaico" disabled={!carrito.some(l => !l.garantia)} onClick={() => setDescuentoDe('todas')}>
+                  <Icono d="M19 5L5 19M7 7h.01M17 17h.01" /> <span>Descuento al ticket</span>
+                </button>
+              )}
+              {cliente.personaId && (
+                <button className="btn-mosaico" onClick={() => setExtra('saldo')}>
+                  <Icono d="M12 3v18M17 7H9.5a3 3 0 000 6h5a3 3 0 010 6H6" /> <span>Saldo a favor</span>{saldo > 0 ? <small>{dinero(saldo)}</small> : null}
+                </button>
+              )}
+              <button className="btn-mosaico" disabled={!hayVenta} onClick={() => setParaImprimir(<TicketPresupuesto promos={promos} cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} saldo={saldo} ancho={anchoGuardado()} />)}>
+                <Icono d="M7 3h10v18l-2-1-2 1-2-1-2 1-2-1zM10 8h4M10 12h4" /> <span>Ticket falso</span>
+              </button>
+              <button className="btn-mosaico" onClick={() => setExtra('retiro')}>
+                <Icono d="M3 7h18v10H3zM12 10v4M7 12h.01M17 12h.01" /> <span>Retiro de efectivo</span>
               </button>
             </div>
           </div>
@@ -570,6 +591,10 @@ function SinExistencia({ producto, perfil, onCerrar, onIngresado }: { producto: 
   );
 }
 
+function Icono({ d }: { d: string }) {
+  return <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+}
+
 function BuscadorProductos({
   perfil,
   productos,
@@ -648,7 +673,7 @@ function BuscadorProductos({
         <input
           ref={entrada}
           type="search"
-          placeholder="Buscar o escanear código"
+          placeholder="Busca por nombre o código, o escanea la etiqueta"
           value={q}
           onChange={e => { setQ(e.target.value); setSinExistencia(null); }}
           aria-label="Buscar producto"
@@ -673,14 +698,14 @@ function BuscadorProductos({
         />
       )}
       {cargando ? (
-        <p className="muted">Cargando catálogo…</p>
-      ) : (
-        <ul className="lista-venta">
+        <p className="muted small">Cargando catálogo…</p>
+      ) : !q.trim() ? null : (
+        <ul className="lista-venta resultados-flotantes">
           {resultados.map(p => {
             const ya = cantidadEnCarrito(p);
             return (
               <li key={p.id}>
-                <button className="item-venta" onClick={() => tomar(p)}>
+                <button className="item-venta" onClick={() => { tomar(p); setQ(''); entrada.current?.focus(); }}>
                   <Miniatura producto={p} />
                   <span className="item-texto">
                     <strong>{p.nombre}</strong>
@@ -694,7 +719,7 @@ function BuscadorProductos({
               </li>
             );
           })}
-          {!resultados.length && <li className="muted vacio">{q ? 'Ningún producto con existencias coincide.' : 'No hay productos con existencias.'}</li>}
+          {!resultados.length && <li className="muted vacio">Ningún producto coincide con "{q}".</li>}
         </ul>
       )}
 
@@ -814,23 +839,21 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
   if (!buscando) {
     return (
       <div className="cliente">
-        <div>
+        <div className="cliente-actual">
           <span className="muted small">Cliente</span>
           <strong>
             {cliente.nombre}
             {cliente.membresia && <span className="muted"> · {cliente.membresia}</span>}
           </strong>
-          {cliente.sinAlta && <span className="muted small bloque">Tel. {cliente.sinAlta.telefono}</span>}
+          {cliente.sinAlta && <span className="muted small">Tel. {cliente.sinAlta.telefono}</span>}
           {cliente.tipo !== 'publico' && <span className="chip ok">{cliente.sinAlta ? 'Emprendedora sin alta' : cliente.tipo === 'lider' ? 'Líder' : 'Emprendedora'} · precio mayoreo</span>}
         </div>
-        <div className="acciones">
-          {cliente.tipo !== 'publico' && (
-            <button className="btn mini" onClick={() => onCambiar(PUBLICO_GENERAL)}>Público general</button>
-          )}
-          <button className="btn mini" onClick={() => setBuscando(true)}>
-            {cliente.tipo === 'publico' ? 'Emprendedora / líder' : 'Cambiar'}
+        <div className="selector-tipo-cliente" role="group" aria-label="Tipo de cliente">
+          <button type="button" className={cliente.tipo === 'publico' ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo === 'publico'} onClick={() => onCambiar(PUBLICO_GENERAL)}>Público general</button>
+          <button type="button" className={cliente.tipo !== 'publico' && !cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo !== 'publico' && !cliente.sinAlta} onClick={() => setBuscando(true)}>
+            {cliente.tipo !== 'publico' && !cliente.sinAlta ? 'Cambiar e/l' : 'Emprendedora / líder'}
           </button>
-          {cliente.tipo === 'publico' && <button className="btn mini" onClick={() => setSinAlta({ nombre: '', telefono: '', error: null })}>Mayoreo sin alta</button>}
+          <button type="button" className={cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={!!cliente.sinAlta} onClick={() => setSinAlta({ nombre: cliente.sinAlta ? cliente.nombre : '', telefono: cliente.sinAlta?.telefono ?? '', error: null })}>Mayoreo sin alta</button>
           {camara}
         </div>
         {errorTarjeta && <p className="error small" role="alert">{errorTarjeta}</p>}

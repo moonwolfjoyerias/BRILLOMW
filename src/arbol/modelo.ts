@@ -75,9 +75,8 @@ export const IVA = 0.16;
 // configurado (y en las pruebas) se usan los valores de arriba.
 
 export interface ReglasPlan {
-  /** Puntos mínimos en cada periodo para contar como activa (la misma persona en P1 y en P2). */
-  activaP1: number;
-  activaP2: number;
+  /** Puntos mínimos sumando P1 + P2 para contar como activa del mes. */
+  activaMes: number;
   /** Puntos mínimos en cada periodo para contar como calificada de ese periodo. */
   calificadaP1: number;
   calificadaP2: number;
@@ -107,8 +106,7 @@ export function reglasPlan(mk?: string): ReglasPlan {
     for (const k of Object.keys(CLAVE_RANGO_CFG) as RangoKey[]) tasas[nivel][k] = n('comision', `nivel${nivel}_${CLAVE_RANGO_CFG[k]}`, TABLA_TASAS[nivel][k]);
   }
   return {
-    activaP1: n('plan', 'activa_min_p1', MIN_ACTIVA),
-    activaP2: n('plan', 'activa_min_p2', MIN_ACTIVA),
+    activaMes: n('plan', 'activa_min_mes', MIN_ACTIVA),
     calificadaP1: n('plan', 'calificada_min_p1', MIN_CALIFICADA),
     calificadaP2: n('plan', 'calificada_min_p2', MIN_CALIFICADA),
     topeLinea: n('plan', 'tope_linea_fuerte', TOPE_LINEA * 100) / 100,
@@ -284,9 +282,9 @@ export interface EvaluacionRango {
 }
 export interface InfoRango {
   lines: LineaRango[];
-  /** Activas del mes: ≥500 pts en P1 y en P2. */
+  /** Activas del mes: ≥500 pts sumando P1 + P2. */
   activas: number;
-  /** Informativo: cuántas llevan ≥500 en cada periodo. */
+  /** Informativo: de las activas, cuántas compraron en P1 y cuántas en P2. */
   activasP1: number;
   activasP2: number;
   /** Calificadas que cuentan: el menor de los dos periodos (se piden en CADA periodo). */
@@ -326,9 +324,11 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
       const pt = puntosPeriodo(m, mk);
       p1 += pt.p1;
       p2 += pt.p2;
-      if (pt.p1 >= reglas.activaP1 && pt.p2 >= reglas.activaP2) activas++;
-      if (pt.p1 >= reglas.activaP1) activasP1++;
-      if (pt.p2 >= reglas.activaP2) activasP2++;
+      if (pt.p1 + pt.p2 >= reglas.activaMes) {
+        activas++;
+        if (pt.p1 > 0) activasP1++;
+        if (pt.p2 > 0) activasP2++;
+      }
       if (pt.p1 >= reglas.calificadaP1) calificadasP1++;
       if (pt.p2 >= reglas.calificadaP2) calificadasP2++;
       (hijos.get(m.id) ?? []).forEach(c => pila.push(c));
@@ -885,7 +885,7 @@ export function personasDeLinea(miembros: Miembro[], directaId: string, mk: stri
     if (vistos.has(m.id)) continue;
     vistos.add(m.id);
     const pt = puntosPeriodo(m, mk);
-    const activa = pt.p1 >= R.activaP1 && pt.p2 >= R.activaP2;
+    const activa = pt.p1 + pt.p2 >= R.activaMes;
     const calificadaP1 = pt.p1 >= R.calificadaP1;
     const calificadaP2 = pt.p2 >= R.calificadaP2;
     const estado: EstadoPersonaLinea = calificadaP1 && calificadaP2 ? 'calificada' : calificadaP1 || calificadaP2 ? 'calificada_un_periodo' : activa ? 'activa' : 'sin_actividad';

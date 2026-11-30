@@ -72,9 +72,9 @@ function LineaAuditoria({ l, i, miembros, mk, topeLinea }: { l: ReturnType<typeo
             <span className={`chip-estado estado-${x.estado}`}>{x.estado === 'calificada_un_periodo' ? `Calificada ${x.calificadaP1 ? 'P1' : 'P2'}` : ESTADO_LINEA[x.estado]}</span>
           </td>
           <td className="num muted small">nivel {x.nivel}</td>
-          <td className={`num ${x.calificadaP1 ? 'pt-calificada' : x.p1 >= 1 && x.activa ? 'pt-activa' : ''}`}>{pts(x.p1)}</td>
-          <td className={`num ${x.calificadaP2 ? 'pt-calificada' : x.p2 >= 1 && x.activa ? 'pt-activa' : ''}`}>{pts(x.p2)}</td>
-          <td className="num">{pts(x.p1 + x.p2)}</td>
+          <td className={`num ${x.calificadaP1 ? 'pt-calificada' : ''}`}>{pts(x.p1)}</td>
+          <td className={`num ${x.calificadaP2 ? 'pt-calificada' : ''}`}>{pts(x.p2)}</td>
+          <td className={`num ${x.activa ? 'pt-activa' : ''}`}>{pts(x.p1 + x.p2)}</td>
           <td />
         </tr>
       ))}
@@ -112,7 +112,7 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
         <Dato t="Producción P2">{pts(info.produccionP2)} pts</Dato>
         <Dato t="Producción mensual">{pts(info.produccion)} pts</Dato>
         <Dato t="Puntos válidos para rango">{pts(info.validaMes)} pts</Dato>
-        <Dato t={`Activas del mes (≥${pts(R.activaP1)} en P1 y ≥${pts(R.activaP2)} en P2)`}>{info.activas} / {metaSiguiente(info, 'activas')}<span className="muted small bloque">{info.activas} compraron en los dos periodos · P1: {info.activasP1} · P2: {info.activasP2}</span></Dato>
+        <Dato t={`Activas del mes (≥${pts(R.activaMes)} pts sumando P1 + P2)`}>{info.activas} / {metaSiguiente(info, 'activas')}<span className="muted small bloque">De ellas compraron en P1: {info.activasP1} · en P2: {info.activasP2}</span></Dato>
         <Dato t={`Calificadas (≥${pts(R.calificadaP1)} en P1 · ≥${pts(R.calificadaP2)} en P2, cada periodo)`}>{info.calificadas} / {metaSiguiente(info, 'calificadas')}<span className="muted small bloque">P1: {info.calificadasP1} · P2: {info.calificadasP2}</span></Dato>
         <Dato t="Compra personal P1">{mxn(info.compraP1)}</Dato>
         <Dato t="Compra personal P2">{mxn(info.compraP2)}</Dato>
@@ -144,7 +144,7 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
       <ul className="leyenda-estados small">
         <li><span className="chip-estado estado-calificada">Calificada P1 y P2</span></li>
         <li><span className="chip-estado estado-calificada_un_periodo">Calificada en un periodo</span></li>
-        <li><span className="chip-estado estado-activa">Activa (≥{pts(R.activaP1)} en P1 y P2)</span></li>
+        <li><span className="chip-estado estado-activa">Activa (≥{pts(R.activaMes)} en el mes)</span></li>
         <li><span className="chip-estado estado-sin_actividad">Sin actividad</span></li>
       </ul>
       {info.lines.length ? (
