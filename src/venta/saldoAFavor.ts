@@ -58,7 +58,7 @@ export async function abonarSaldo(
   equipo: string,
   ahora = new Date()
 ): Promise<string | null> {
-  if (!puedeAbonarSaldo(perfil)) return 'Solo Encargado y Administración pueden agregar saldo a favor.';
+  if (!puedeAbonarSaldo(perfil)) return 'No tienes permiso para agregar saldo a favor (Administración lo puede activar en Usuarios).';
   const monto = Math.round(datos.monto * 100) / 100;
   if (!(monto > 0)) return 'Escribe un monto mayor a 0.';
   if (datos.origen === 'transferencia' && !datos.referencia?.trim()) return 'Escribe la referencia de la transferencia.';

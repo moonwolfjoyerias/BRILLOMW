@@ -29,7 +29,7 @@ describe('Cambio físico', () => {
   });
 
   it('si no queda nada por pagar, el cobro no pide pagos', () => {
-    expect(validarPagos(0, [])).toEqual({ ok: true, recibido: 0, cambio: 0, pagos: [] });
+    expect(validarPagos(0, [])).toEqual({ ok: true, recibido: 0, cambio: 0, excedente: 0, pagos: [] });
     expect(C.pagosDeCreditos({ usarCambio: 150, usarSaldo: 20 }).map(p => p.metodo)).toEqual(['cambio_fisico', 'saldo_favor']);
   });
 

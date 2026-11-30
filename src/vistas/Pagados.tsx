@@ -8,6 +8,7 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { Apartados } from './Apartados';
 import { MarcoModal } from './Modal';
+import { leerMonto } from '../caja/turno';
 import { moverStock } from '../stock/acciones';
 import { cargarGaleria, useMiniatura } from '../pagina/fotosProducto';
 import { fotoMostrable } from '../pagina/producto';
@@ -279,14 +280,18 @@ function Comprobante({ id }: { id: string }) {
 
 function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
   const [ref, setRef] = useState(p.comprobante?.referencia ?? '');
+  const [monto, setMonto] = useState(String(p.total));
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const recibido = leerMonto(monto);
+  const deMas = recibido != null ? Math.round((recibido - p.total) * 100) / 100 : 0;
   const enviar = async () => {
+    if (recibido == null) { setError('Escribe el monto que depositó, como 1250 o 1,250.50.'); return; }
     setEnviando(true);
-    const r = await confirmarPago(db, p, ref, perfil, equipoActual());
+    const r = await confirmarPago(db, p, ref, perfil, equipoActual(), new Date(), recibido);
     setEnviando(false);
     if (!r.ok) { setError(r.error); return; }
-    onListo(`Pago confirmado · venta ${r.folio} en Caja en línea. Se le avisó a ${p.personaNombre}.`);
+    onListo(`Pago confirmado · venta ${r.folio} en Caja en línea.${r.excedente > 0 ? ` ${pesos(r.excedente)} de más quedaron como su saldo a favor.` : ''} Se le avisó a ${p.personaNombre}.`);
   };
   return (
     <MarcoModal titulo={`Confirmar pago de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
@@ -295,6 +300,11 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
       <label className="campo">Referencia de la transferencia (obligatoria)
         <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
       </label>
+      <label className="campo">Monto que depositó
+        <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} aria-label="Monto que depositó" />
+      </label>
+      {deMas > 0 && <p className="nota-apartado small">Depositó <strong>{pesos(deMas)}</strong> de más: se guardan como su <strong>saldo a favor</strong>.</p>}
+      {deMas < 0 && <p className="error small">Depositó menos del total (faltan {pesos(-deMas)}). Si falta dinero, rechaza el comprobante.</p>}
       <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al confirmar se registra la venta en la <strong>Caja en línea</strong> y cuenta como su compra.</p>
       {error && <p className="error">{error}</p>}
       <div className="acciones-modal">

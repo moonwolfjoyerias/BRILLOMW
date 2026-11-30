@@ -31,6 +31,13 @@ describe('corte de caja', () => {
     expect(c).toMatchObject({ retiros: 300, ingresos: 100, efectivoEsperado: 850 });
   });
 
+  it('lo pagado de más a saldo a favor: entra completo a la caja y se ve aparte', () => {
+    const v = { folio: '26-200-000009', totales: tot(300), pagos: [{ metodo: 'efectivo' as const, monto: 350, referencia: null }], cambio: 0, cliente: emp, estado: 'completada' as const, excedenteASaldo: 50 };
+    const c = calcularCorte({ fondoInicial: 500, movimientos: [] }, [v]);
+    expect(c).toMatchObject({ total: 300, excedenteASaldo: 50, efectivoEsperado: 850 });
+    expect(sumarCortes([c, c]).excedenteASaldo).toBe(100);
+  });
+
   it('sin ventas: solo el fondo', () => {
     const c = calcularCorte({ fondoInicial: 500, movimientos: [] }, []);
     expect(c).toMatchObject({ ventas: 0, total: 0, efectivoEsperado: 500, primerFolio: null });

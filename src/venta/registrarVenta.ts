@@ -87,6 +87,8 @@ export interface VentaRegistrada {
   cambioFisico?: CambioEnVenta;
   /** Saldo a favor de la e/l: lo que usó, lo que se le guardó y cómo quedó. */
   saldoAFavor?: { usado: number; guardado: number; saldoFinal: number };
+  /** Lo que pagó de más y se guardó como saldo a favor (no se dio cambio). */
+  excedenteASaldo?: number;
   cancelada?: { por: string; en: string; motivo: string };
 }
 
@@ -164,6 +166,8 @@ export async function registrarVenta(
     pagos: PagoRegistrado[];
     recibido: number;
     cambio: number;
+    /** Lo que pagó de más y se guarda como saldo a favor (solo e/l con cuenta). */
+    excedente?: number;
     perfil: PerfilUsuario;
     equipo: string;
     /** Cambio físico abierto de esta clienta que se cierra con la venta. */
@@ -182,7 +186,10 @@ export async function registrarVenta(
   const personaId = cliente.tipo !== 'publico' ? cliente.personaId : null;
   const usoCambio = pagos.filter(p => p.metodo === 'cambio_fisico').reduce((s, p) => s + p.monto, 0);
   const usoSaldo = pagos.filter(p => p.metodo === 'saldo_favor').reduce((s, p) => s + p.monto, 0);
-  if ((datos.cambioId || usoSaldo > 0) && !personaId) return { ok: false, error: 'El cambio físico y el saldo a favor son solo de emprendedoras y líderes.' };
+  const excedente = Math.round((Number(datos.excedente) || 0) * 100) / 100;
+  if (excedente < 0) return { ok: false, error: 'El excedente no puede ser negativo.' };
+  if ((datos.cambioId || usoSaldo > 0 || excedente > 0) && !personaId) return { ok: false, error: 'El cambio físico y el saldo a favor son solo de emprendedoras y líderes.' };
+  if (excedente > 0 && Number(datos.cambio) > 0) return { ok: false, error: 'Si lo que sobra se guarda como saldo a favor, no se da cambio.' };
   const lineasGarantia = carrito.filter(l => l.garantia);
   const promos = datos.promociones?.resultado.total ? datos.promociones.resultado : undefined;
   const lineas = lineasVendidas(carrito, cliente, promos);
@@ -245,10 +252,12 @@ export async function registrarVenta(
       if (!turno.exists() || turno.data().estado !== 'abierta') {
         throw new ErrorVenta('Esta caja no está abierta. Si ya se hizo el corte de hoy, ya no se puede cobrar en ella.');
       }
-      // Lo pagado (efectivo neto, tarjeta, transferencia, saldo, cambio físico…) debe sumar el total exacto.
+      // Lo pagado (efectivo neto, tarjeta, transferencia, saldo, cambio físico…) debe sumar el total exacto
+      // (más lo que sobró, si se guarda como saldo a favor).
       const sumaPagos = Math.round(pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0) * 100);
-      if (sumaPagos !== Math.round(totales.total * 100) && !(totales.total <= 0 && sumaPagos === 0)) {
-        throw new ErrorVenta(`Los pagos (${(sumaPagos / 100).toFixed(2)}) no cuadran con el total (${totales.total.toFixed(2)}). Cierra el cobro y vuelve a abrirlo.`);
+      const esperado = Math.round(totales.total * 100) + Math.round(excedente * 100);
+      if (sumaPagos !== esperado && !(totales.total <= 0 && sumaPagos === 0 && excedente === 0)) {
+        throw new ErrorVenta(`Los pagos (${(sumaPagos / 100).toFixed(2)}) no cuadran con el total (${totales.total.toFixed(2)}${excedente > 0 ? ` + ${excedente.toFixed(2)} a saldo` : ''}). Cierra el cobro y vuelve a abrirlo.`);
       }
       if (pagos.some(p => !(Number(p.monto) > 0))) throw new ErrorVenta('Hay un pago en cero o negativo. Cierra el cobro y vuelve a abrirlo.');
       if (usadas.length) throw new ErrorVenta(`Esa referencia ya se registró antes: ${usadas.join(', ')}. Revisa el comprobante.`);
@@ -269,7 +278,8 @@ export async function registrarVenta(
       if (Math.round(usoCambio * 100) > Math.round(valorDelCambio * 100)) throw new ErrorVenta('El cambio físico cambió mientras cobrabas. Vuelve a abrir el cobro.');
       const saldoAntes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
       if (Math.round(usoSaldo * 100) > Math.round(saldoAntes * 100)) throw new ErrorVenta('Su saldo a favor cambió mientras cobrabas. Vuelve a abrir el cobro.');
-      const aSaldo = Math.round((valorDelCambio - usoCambio) * 100) / 100;
+      const aSaldoCambio = Math.round((valorDelCambio - usoCambio) * 100) / 100;
+      const aSaldo = Math.round((aSaldoCambio + excedente) * 100) / 100;
       const saldoFinal = Math.round((saldoAntes - usoSaldo + aSaldo) * 100) / 100;
 
       // 3) Escrituras.
@@ -296,7 +306,8 @@ export async function registrarVenta(
         origen: 'pos',
         ...(datos.comentarios?.trim() ? { comentarios: datos.comentarios.trim().slice(0, 300) } : {}),
         ...(promos ? { promociones: promos.aplicadas } : {}),
-        ...(cambio ? { cambioFisico: { id: cambio.id, piezas: cambio.piezas, valor: valorDelCambio, usado: usoCambio, aSaldo, regresado: null } } : {}),
+        ...(cambio ? { cambioFisico: { id: cambio.id, piezas: cambio.piezas, valor: valorDelCambio, usado: usoCambio, aSaldo: aSaldoCambio, regresado: null } } : {}),
+        ...(excedente > 0 ? { excedenteASaldo: excedente } : {}),
         ...(personaId && (usoSaldo > 0 || aSaldo > 0) ? { saldoAFavor: { usado: usoSaldo, guardado: aSaldo, saldoFinal } } : {})
       };
       r.cambios.forEach((variantes, id) => {
@@ -352,10 +363,11 @@ export async function registrarVenta(
       if (cambioRef && cambio) tx.update(cambioRef, { estado: 'cerrado', folioVenta: folio, actualizadoEn: v.fechaLocal });
       if (saldoRef && (usoSaldo > 0 || aSaldo > 0)) {
         tx.set(saldoRef, { personaId, personaNombre: cliente.nombre, saldo: saldoFinal, actualizadoEn: v.fechaLocal }, { merge: true });
-        const mov = (tipo: 'uso' | 'abono', monto: number) =>
-          tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__${tipo}`), { personaId, tipo, monto, folio, fecha: v.fechaLocal, por: perfil.nombre, ...(tipo === 'abono' ? { origen: 'cambio_fisico' } : {}) });
-        if (usoSaldo > 0) mov('uso', usoSaldo);
-        if (aSaldo > 0) mov('abono', aSaldo);
+        const mov = (id: string, tipo: 'uso' | 'abono', monto: number, origen?: string) =>
+          tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__${id}`), { personaId, tipo, monto, folio, fecha: v.fechaLocal, por: perfil.nombre, ...(origen ? { origen } : {}) });
+        if (usoSaldo > 0) mov('uso', 'uso', usoSaldo);
+        if (aSaldoCambio > 0) mov('abono', 'abono', aSaldoCambio, 'cambio_fisico');
+        if (excedente > 0) mov('excedente', 'abono', excedente, 'excedente');
       }
       for (const l of lineasGarantia) {
         const g = garantiaDespues(garantias.get(l.garantia!.folio) ?? null, l, cliente, folio, perfil.nombre, v.fechaLocal);
