@@ -243,7 +243,10 @@ export function productoNuevo(id: string, varianteId: string, fila: FilaAronium,
   const servicio = g.servicio || fila.servicio;
   return {
     id,
+    // El nombre de Aronium es el NOEM; el público queda provisional hasta que lo revisen.
     nombre: fila.nombre,
+    nombreNoem: fila.nombre,
+    nombrePublicoPendiente: true,
     descripcion: fila.descripcion,
     material: g.material,
     categoria: g.categoria,

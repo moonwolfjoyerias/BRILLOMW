@@ -38,7 +38,12 @@ export interface VarianteProducto {
 
 export interface Producto {
   id: string;
+  /** Nombre público: el que ven las clientas (catálogo, tickets, caja). */
   nombre: string;
+  /** Nombre interno NOEM ("AA AM 27 MZ"): solo dentro de BRILLO y la tienda; también se busca por él. */
+  nombreNoem: string;
+  /** Importado de Aronium: su nombre se tomó como público provisional y falta revisarlo. */
+  nombrePublicoPendiente: boolean;
   descripcion: string;
   material: Material | string;
   categoria: string;
@@ -127,6 +132,10 @@ export function normalizarProducto(id: string, crudo: Record<string, unknown>): 
   return {
     id,
     nombre: texto(crudo.nombre),
+    // Lo importado de Aronium antes de tener NOEM: su nombre de Aronium es el NOEM
+    // y el público queda pendiente de revisar (hasta que alguien lo guarde).
+    nombreNoem: texto(crudo.nombreNoem) || (crudo.grupoAronium !== undefined ? texto(crudo.nombre) : ''),
+    nombrePublicoPendiente: crudo.nombrePublicoPendiente === true || (!texto(crudo.nombreNoem) && crudo.grupoAronium !== undefined),
     descripcion: texto(crudo.descripcion),
     material: texto(crudo.material),
     categoria: texto(crudo.categoria),
@@ -189,4 +198,8 @@ export function faltantesCatalogo(p: Pick<Producto, 'galeria' | 'fotosIds' | 'de
 }
 
 /** Está en el catálogo y completo (vista "Catálogo"); lo demás va en "Inventario e incompletos". */
+/** Le falta el nombre público o el NOEM (o el público aún es el provisional de Aronium). */
+export const faltaNombre = (p: Pick<Producto, 'nombre' | 'nombreNoem' | 'nombrePublicoPendiente'>) =>
+  !p.nombre.trim() || !p.nombreNoem.trim() || p.nombrePublicoPendiente;
+
 export const completoEnCatalogo = (p: Producto) => p.mostrarEnCatalogo && !faltantesCatalogo(p).length;

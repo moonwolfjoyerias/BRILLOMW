@@ -9,6 +9,7 @@ import { subcategoriaParaGuardar } from './subcategoria';
 /** Lo que se captura en el formulario. */
 export interface BorradorProducto {
   nombre: string;
+  nombreNoem: string;
   descripcion: string;
   material: Material | '';
   categoria: string;
@@ -26,6 +27,8 @@ export interface BorradorProducto {
 /** Los datos del producto tal como los guarda la página (sin id ni ultimaAccion). */
 export interface DatosProducto {
   nombre: string;
+  nombreNoem: string;
+  nombrePublicoPendiente: boolean;
   descripcion: string;
   material: Material | '';
   categoria: string;
@@ -53,6 +56,7 @@ export function nuevoIdFoto(): string {
 export function borradorVacio(): BorradorProducto {
   return {
     nombre: '',
+    nombreNoem: '',
     descripcion: '',
     material: '',
     categoria: '',
@@ -72,6 +76,7 @@ export function borradorVacio(): BorradorProducto {
 export function borradorDesde(p: Producto): BorradorProducto {
   return {
     nombre: p.nombre,
+    nombreNoem: p.nombreNoem ?? '',
     descripcion: p.descripcion,
     material: (p.material as Material) || '',
     categoria: p.categoria,
@@ -111,7 +116,8 @@ export function validarBorrador(
 ): ResultadoValidacion {
   const nombre = b.nombre.trim();
   const descripcion = b.descripcion.trim();
-  if (!nombre) return { ok: false, error: 'Escribe el nombre del producto.' };
+  if (!nombre) return { ok: false, error: 'Escribe el nombre público del producto.' };
+  if (!(b.nombreNoem ?? '').trim()) return { ok: false, error: 'Escribe el nombre NOEM (el nombre interno, por ejemplo "AA AM 27 MZ").' };
   if (!b.codigo.trim()) return { ok: false, error: 'Escribe el código del producto.' };
   const mismo = productoConCodigo(catalogo, b.codigo, idEditando);
   if (mismo) return { ok: false, error: `El código "${b.codigo.trim()}" ya lo tiene "${mismo.nombre}". Usa un código distinto.` };
@@ -148,6 +154,9 @@ export function validarBorrador(
     ok: true,
     datos: {
       nombre,
+      nombreNoem: b.nombreNoem.trim(),
+      // Al guardar desde el formulario ya se revisó el nombre público.
+      nombrePublicoPendiente: false,
       descripcion,
       material: b.material,
       categoria: b.categoria,
@@ -193,7 +202,8 @@ export function armarDocumento(
 }
 
 const NOMBRES_CAMPOS: [keyof DatosProducto, string][] = [
-  ['nombre', 'nombre'],
+  ['nombre', 'nombre público'],
+  ['nombreNoem', 'nombre NOEM'],
   ['descripcion', 'descripción'],
   ['material', 'material'],
   ['categoria', 'categoría'],

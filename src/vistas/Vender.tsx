@@ -612,6 +612,8 @@ function BuscadorProductos({
   onTarjeta?: (texto: string) => void;
 }) {
   const [q, setQ] = useState('');
+  // Encargado no ve existencias: vende aunque esté en 0 (queda en negativo y se avisa a Admin).
+  const sinLimite = perfil.rol === 'encargado';
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [servicio, setServicio] = useState(false);
   const [sinExistencia, setSinExistencia] = useState<Producto | null>(null);
@@ -619,8 +621,8 @@ function BuscadorProductos({
 
   const resultados = useMemo(() => {
     const t = normal(q);
-    const lista = t ? productos.filter(p => normal(`${p.nombre} ${p.codigo} ${p.categoria}`).includes(t)) : productos;
-    const venta = (p: Producto) => stockTotal(p) > 0 || p.servicio === true;
+    const lista = t ? productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${p.codigo} ${p.categoria}`).includes(t)) : productos;
+    const venta = (p: Producto) => sinLimite || stockTotal(p) > 0 || p.servicio === true;
     // Al buscar también salen (al final) las piezas agotadas, para poder ingresarlas al stock y venderlas.
     return [...lista.filter(venta), ...(t ? lista.filter(p => !venta(p)) : [])].slice(0, 40);
   }, [productos, q]);
@@ -628,6 +630,12 @@ function BuscadorProductos({
   function tomar(p: Producto) {
     // Servicios del inventario (reparaciones): se cobran sin existencia.
     if (p.servicio) { setSinExistencia(null); onAgregar(lineaDeProducto(p, p.variantes[0].id)); return; }
+    if (sinLimite) {
+      setSinExistencia(null);
+      if (p.variantes.length === 1) onAgregar({ ...lineaDeProducto(p, p.variantes[0].id), disponible: null });
+      else setElegir(p);
+      return;
+    }
     const conStock = p.variantes.filter(v => v.stock > 0);
     // Escaneado o escrito con todo agotado: nunca se vende en negativo; se ofrece ingresarlo al stock.
     if (!conStock.length) { setSinExistencia(p); return; }
@@ -713,7 +721,7 @@ function BuscadorProductos({
                   </span>
                   <span className="item-precio">
                     {dinero(p.precioEtiqueta)}
-                    <span className="muted small">{p.servicio ? 'servicio' : `${stockTotal(p)} disp.`}{ya ? ` · ${ya} en venta` : ''}</span>
+                    <span className="muted small">{p.servicio ? 'servicio' : sinLimite ? '' : `${stockTotal(p)} disp.`}{ya ? `${sinLimite ? '' : ' · '}${ya} en venta` : ''}</span>
                   </span>
                 </button>
               </li>
@@ -732,17 +740,17 @@ function BuscadorProductos({
             </div>
             <p className="muted">Elige la variante:</p>
             <div className="variantes-eleccion">
-              {elegir.variantes.filter(v => v.stock > 0).map(v => (
+              {elegir.variantes.filter(v => sinLimite || v.stock > 0).map(v => (
                 <button
                   key={v.id}
                   className="btn"
                   onClick={() => {
-                    onAgregar(lineaDeProducto(elegir, v.id));
+                    onAgregar(sinLimite ? { ...lineaDeProducto(elegir, v.id), disponible: null } : lineaDeProducto(elegir, v.id));
                     setElegir(null);
                     entrada.current?.focus();
                   }}
                 >
-                  {etiquetaVariante(v)} <span className="muted small">({v.stock})</span>
+                  {etiquetaVariante(v)} {!sinLimite && <span className="muted small">({v.stock})</span>}
                 </button>
               ))}
             </div>

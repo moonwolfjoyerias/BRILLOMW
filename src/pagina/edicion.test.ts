@@ -5,6 +5,7 @@ import { normalizarProducto } from './producto';
 const valido = (): BorradorProducto => ({
   ...borradorVacio(),
   nombre: ' Anillo Corazón ',
+  nombreNoem: 'AN AM 01',
   descripcion: 'Anillo con zirconia',
   material: 'oro-laminado',
   codigo: ' AN-045 ',
@@ -46,7 +47,7 @@ describe('validarBorrador (mismas reglas que la página)', () => {
   });
 
   it('exige nombre, descripción y material', () => {
-    expect(validarBorrador({ ...valido(), nombre: ' ' })).toEqual({ ok: false, error: 'Escribe el nombre del producto.' });
+    expect(validarBorrador({ ...valido(), nombre: ' ' })).toEqual({ ok: false, error: 'Escribe el nombre público del producto.' });
     expect(validarBorrador({ ...valido(), descripcion: '' })).toEqual({ ok: false, error: 'Agrega una descripción.' });
     expect(validarBorrador({ ...valido(), material: '' }).ok).toBe(false);
   });
@@ -84,7 +85,7 @@ describe('armarDocumento', () => {
 
 describe('describirCambios', () => {
   const original = normalizarProducto('p', {
-    nombre: 'Anillo', codigo: 'AN-1', descripcion: 'd', material: 'oro-laminado', precioEtiqueta: 200, descuento: 60,
+    nombre: 'Anillo', nombreNoem: 'AN 1', codigo: 'AN-1', descripcion: 'd', material: 'oro-laminado', precioEtiqueta: 200, descuento: 60,
     variantes: [{ id: 'v1', color: '', talla: '6', stock: 5 }]
   });
   it('lista lo que cambió, con existencias antes → después', () => {

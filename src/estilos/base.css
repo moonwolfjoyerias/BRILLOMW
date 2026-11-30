@@ -1572,3 +1572,4 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .pregunta-borrar legend { font-weight: 600; margin-bottom: 4px; }
 .destino-elegido { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--mw-lilac-soft); border-radius: 10px; }
 .destino-elegido p { flex-basis: 100%; margin: 0; }
+.lider-omision { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--mw-border); border-radius: var(--radius); background: var(--surface); }
