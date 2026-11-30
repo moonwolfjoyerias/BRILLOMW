@@ -49,10 +49,11 @@ describe('normalizarProducto (misma compatibilidad que la página)', () => {
 });
 
 describe('cálculos copiados de la página', () => {
-  it('precio emprendedora con el mismo redondeo', () => {
+  it('precio emprendedora con centavos (sin redondear al peso)', () => {
     expect(precioMayoreo({ precioEtiqueta: 200, descuento: 60 })).toBe(80);
     expect(precioMayoreo({ precioEtiqueta: 230, descuento: 60 })).toBe(92);
-    expect(precioMayoreo({ precioEtiqueta: 199, descuento: 40 })).toBe(119);
+    expect(precioMayoreo({ precioEtiqueta: 199, descuento: 40 })).toBe(119.4);
+    expect(precioMayoreo({ precioEtiqueta: 179, descuento: 60 })).toBe(71.6);
   });
 
   it('etiqueta de variante', () => {

@@ -88,7 +88,7 @@ export function piezaManual(nombre: string, precioEtiqueta: number, descuento: n
     variante: '',
     precioEtiqueta,
     descuento,
-    valor: Math.round(precioEtiqueta * (1 - descuento / 100)),
+    valor: Math.round(precioEtiqueta * (1 - descuento / 100) * 100) / 100,
     material
   };
 }

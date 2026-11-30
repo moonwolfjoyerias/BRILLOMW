@@ -161,7 +161,8 @@ export function stockTotal(p: Pick<Producto, 'variantes'>): number {
 
 /** Precio emprendedora — mismo redondeo que calcularPrecioEmprendedora() de la página. */
 export function precioMayoreo(p: Pick<Producto, 'precioEtiqueta' | 'descuento'>): number {
-  return Math.round(p.precioEtiqueta * (1 - p.descuento / 100));
+  // Con centavos (sin redondear al peso): $179 con 60% = $71.60.
+  return Math.round(p.precioEtiqueta * (1 - p.descuento / 100) * 100) / 100;
 }
 
 export function nombreMaterial(material: string): string {
