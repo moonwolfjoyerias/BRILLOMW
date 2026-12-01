@@ -8,6 +8,8 @@ import { subcategoriaParaGuardar } from './subcategoria';
 
 /** Lo que se captura en el formulario. */
 export interface BorradorProducto {
+  /** Códigos adicionales, separados por coma o espacio. */
+  codigosExtra: string;
   nombre: string;
   nombreNoem: string;
   descripcion: string;
@@ -19,13 +21,14 @@ export interface BorradorProducto {
   colorOro: string;
   precioEtiqueta: string;
   descuento: string;
-  variantes: { id: string; color: string; talla: string; stock: string; fotoId: string | null }[];
+  variantes: { id: string; color: string; talla: string; stock: string; fotoId: string | null; codigo?: string }[];
   galeria: FotoProducto[];
   mostrarEnCatalogo: boolean;
 }
 
 /** Los datos del producto tal como los guarda la página (sin id ni ultimaAccion). */
 export interface DatosProducto {
+  codigosExtra: string[];
   nombre: string;
   nombreNoem: string;
   nombrePublicoPendiente: boolean;
@@ -55,6 +58,7 @@ export function nuevoIdFoto(): string {
 
 export function borradorVacio(): BorradorProducto {
   return {
+    codigosExtra: '',
     nombre: '',
     nombreNoem: '',
     descripcion: '',
@@ -75,6 +79,7 @@ export function borradorVacio(): BorradorProducto {
 
 export function borradorDesde(p: Producto): BorradorProducto {
   return {
+    codigosExtra: (p.codigosExtra ?? []).join(', '),
     nombre: p.nombre,
     nombreNoem: p.nombreNoem ?? '',
     descripcion: p.descripcion,
@@ -98,11 +103,20 @@ const esNumeroNoNegativo = (s: string) => /^\d+(\.\d+)?$/.test(s.trim());
 
 export type ResultadoValidacion = { ok: true; datos: DatosProducto } | { ok: false, error: string };
 
-/** Producto con el mismo código (sin distinguir mayúsculas ni espacios), como productoConCodigo() de la página. */
-export function productoConCodigo<T extends { id: string; codigo: string }>(catalogo: T[], codigo: string, idExcluir?: string): T | null {
-  const normal = codigo.trim().toLowerCase();
-  if (!normal) return null;
-  return catalogo.find(p => p.id !== idExcluir && p.codigo.trim().toLowerCase() === normal) ?? null;
+/** Separa los códigos adicionales escritos (coma, punto y coma, espacio o renglón). */
+export const separarCodigos = (texto: string) => [...new Set(texto.split(/[\s,;]+/).map(c => c.trim()).filter(Boolean))];
+
+const normalCodigo = (c: string) => c.trim().toLowerCase().replace(/\s+/g, '');
+type ConCodigos = { id: string; codigo: string; codigosExtra?: string[]; variantes?: { codigo?: string }[] };
+
+/**
+ * Producto que ya usa ese código (principal, adicional o de variante), sin
+ * distinguir mayúsculas ni espacios. Como productoConCodigo() de la página.
+ */
+export function productoConCodigo<T extends ConCodigos>(catalogo: T[], codigo: string, idExcluir?: string): T | null {
+  const c = normalCodigo(codigo);
+  if (!c) return null;
+  return catalogo.find(p => p.id !== idExcluir && [p.codigo, ...(p.codigosExtra ?? []), ...(p.variantes ?? []).map(v => v.codigo ?? '')].some(x => x && normalCodigo(x) === c)) ?? null;
 }
 
 /**
@@ -111,7 +125,7 @@ export function productoConCodigo<T extends { id: string; codigo: string }>(cata
  */
 export function validarBorrador(
   b: BorradorProducto,
-  catalogo: { id: string; codigo: string; nombre: string }[] = [],
+  catalogo: (ConCodigos & { nombre: string })[] = [],
   idEditando?: string
 ): ResultadoValidacion {
   const nombre = b.nombre.trim();
@@ -121,6 +135,16 @@ export function validarBorrador(
   if (!b.codigo.trim()) return { ok: false, error: 'Escribe el código del producto.' };
   const mismo = productoConCodigo(catalogo, b.codigo, idEditando);
   if (mismo) return { ok: false, error: `El código "${b.codigo.trim()}" ya lo tiene "${mismo.nombre}". Usa un código distinto.` };
+  // Códigos adicionales y de variantes: únicos dentro del artículo y en todo el catálogo.
+  const extras = separarCodigos(b.codigosExtra ?? '');
+  const deVariantes = b.variantes.map(v => (v.codigo ?? '').trim()).filter(Boolean);
+  const todos = [b.codigo.trim(), ...extras, ...deVariantes];
+  const repetido = todos.find((c, i) => todos.findIndex(x => normalCodigo(x) === normalCodigo(c)) !== i);
+  if (repetido) return { ok: false, error: `El código "${repetido}" está repetido en este artículo.` };
+  for (const c of [...extras, ...deVariantes]) {
+    const otro = productoConCodigo(catalogo, c, idEditando);
+    if (otro) return { ok: false, error: `El código "${c}" ya lo tiene "${otro.nombre}". Usa un código distinto.` };
+  }
   // La descripción solo es obligatoria si sale en el catálogo (lo de "solo tienda", como lo importado de Aronium, puede no tenerlas).
   if (!descripcion && b.mostrarEnCatalogo) return { ok: false, error: 'Agrega una descripción.' };
   if (!b.material) return { ok: false, error: 'Elige el material.' };
@@ -148,12 +172,14 @@ export function validarBorrador(
     stock: Number(v.stock.trim()),
     // Si se quitó la foto que tenía asignada, la variante vuelve a usar la principal.
     // 'propia' = la variante tiene su propia foto (productosFotosVariantes), aparte de la galería.
-    fotoId: v.fotoId === 'propia' ? 'propia' : v.fotoId && idsFotos.has(v.fotoId) ? v.fotoId : null
+    fotoId: v.fotoId === 'propia' ? 'propia' : v.fotoId && idsFotos.has(v.fotoId) ? v.fotoId : null,
+    ...((v.codigo ?? '').trim() ? { codigo: (v.codigo ?? '').trim() } : {})
   }));
 
   return {
     ok: true,
     datos: {
+      codigosExtra: separarCodigos(b.codigosExtra ?? ''),
       nombre,
       nombreNoem: b.nombreNoem.trim(),
       // Al guardar desde el formulario ya se revisó el nombre público.
@@ -209,6 +235,7 @@ const NOMBRES_CAMPOS: [keyof DatosProducto, string][] = [
   ['material', 'material'],
   ['categoria', 'categoría'],
   ['codigo', 'código'],
+  ['codigosExtra', 'códigos adicionales'],
   ['colorOro', 'color de oro'],
   ['precioEtiqueta', 'precio'],
   ['descuento', 'descuento'],
@@ -223,7 +250,7 @@ export function describirCambios(antes: Producto, despues: DatosProducto): strin
   ).map(([, nombre]) => nombre);
   if ((antes.subcategoria ?? '') !== despues.subcategoria) cambios.push('tipo de dije');
 
-  const estructura = (vs: VarianteProducto[]) => vs.map(v => [v.id, v.color, v.talla, v.fotoId]);
+  const estructura = (vs: VarianteProducto[]) => vs.map(v => [v.id, v.color, v.talla, v.fotoId, v.codigo ?? '']);
   if (textoEstable(estructura(antes.variantes)) !== textoEstable(estructura(despues.variantes))) {
     cambios.push('variantes');
   }

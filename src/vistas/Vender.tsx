@@ -9,7 +9,7 @@ import { equipoActual } from '../plataforma';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { etiquetaVariante, stockTotal, type Producto } from '../pagina/producto';
+import { etiquetaVariante, stockTotal, type Producto, buscarPorCodigo, textoCodigos } from '../pagina/producto';
 import { buscarPersonas, nombreCompleto, personaDeTarjeta, usePersonas, usuarioDeTarjeta } from '../pagina/persona';
 import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja } from '../caja/turno';
 import { useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
@@ -646,13 +646,20 @@ function BuscadorProductos({
 
   const resultados = useMemo(() => {
     const t = normal(q);
-    const lista = t ? productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${p.codigo} ${p.categoria}`).includes(t)) : productos;
+    const lista = t ? productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${textoCodigos(p)} ${p.categoria}`).includes(t)) : productos;
     const venta = (p: Producto) => sinLimite || stockTotal(p) > 0 || p.servicio === true;
     // Al buscar también salen (al final) las piezas agotadas, para poder ingresarlas al stock y venderlas.
     return [...lista.filter(venta), ...(t ? lista.filter(p => !venta(p)) : [])].slice(0, 40);
   }, [productos, q]);
 
-  function tomar(p: Producto) {
+  function tomar(p: Producto, varianteId: string | null = null) {
+    // Código propio de una variante: se agrega esa variante directo, sin elegir talla.
+    const v = varianteId ? p.variantes.find(x => x.id === varianteId) : null;
+    if (v && !p.servicio) {
+      if (sinLimite) { setSinExistencia(null); onAgregar({ ...lineaDeProducto(p, v.id), disponible: null }); return; }
+      if (v.stock > 0) { setSinExistencia(null); onAgregar(lineaDeProducto(p, v.id)); return; }
+      sonar('advertencia'); setSinExistencia(p); return;
+    }
     // Servicios del inventario (reparaciones): se cobran sin existencia.
     if (p.servicio) { setSinExistencia(null); onAgregar(lineaDeProducto(p, p.variantes[0].id)); return; }
     if (sinLimite) {
@@ -673,10 +680,9 @@ function BuscadorProductos({
   function alEnviar(e: FormEvent) {
     e.preventDefault();
     if (usuarioDeTarjeta(q) && onTarjeta) { onTarjeta(q); setQ(''); entrada.current?.focus(); return; }
-    const codigo = normal(q);
-    const exacto = productos.find(p => p.codigo && normal(p.codigo) === codigo);
+    const exacto = buscarPorCodigo(productos, q);
     if (exacto) {
-      tomar(exacto);
+      tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else if (resultados.length === 1) {
       tomar(resultados[0]);
@@ -692,10 +698,9 @@ function BuscadorProductos({
   // no, queda escrito en el buscador para ver qué hay parecido.
   function alEscanear(texto: string) {
     if (usuarioDeTarjeta(texto) && onTarjeta) { onTarjeta(texto); setQ(''); return; }
-    const codigo = normal(limpiarCodigo(texto));
-    const exacto = productos.find(p => p.codigo && normal(p.codigo) === codigo);
+    const exacto = buscarPorCodigo(productos, limpiarCodigo(texto));
     if (exacto) {
-      tomar(exacto);
+      tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else {
       sonar('error');

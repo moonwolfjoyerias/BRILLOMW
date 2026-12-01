@@ -9,7 +9,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { completoEnCatalogo, faltaNombre, faltantesCatalogo, NOMBRE_MATERIAL, nombreMaterial, stockTotal, type Producto } from '../pagina/producto';
+import { completoEnCatalogo, faltaNombre, textoCodigos, faltantesCatalogo, NOMBRE_MATERIAL, nombreMaterial, stockTotal, type Producto } from '../pagina/producto';
 import { CATEGORIAS } from '../pagina/opciones';
 import { enCategoriaFiltro, etiquetaCategoria, opcionesFiltroCategoria } from '../pagina/subcategoria';
 import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
@@ -64,7 +64,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
   const filtrados = useMemo(() => {
     const t = normal(q);
     return productos.filter(p =>
-      (!t || normal(`${p.nombre} ${p.nombreNoem} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(t)) &&
+      (!t || normal(`${p.nombre} ${p.nombreNoem} ${textoCodigos(p)} ${p.categoria} ${etiquetaCategoria(p)}`).includes(t)) &&
       (!material || p.material === material) &&
       enCategoriaFiltro(p, categoria) &&
       (!enCatalogo || (enCatalogo === 'si') === p.mostrarEnCatalogo) &&

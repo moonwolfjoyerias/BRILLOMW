@@ -208,6 +208,8 @@ export function planear(filas: FilaAronium[], productos: Producto[]): PlanImport
   for (const p of productos) {
     // Un parecido que ya se confirmó como el mismo se reconoce por su código de Aronium.
     if (p.codigoAronium) porCodigo.set(p.codigoAronium.trim(), p);
+    // Códigos adicionales del artículo también lo identifican.
+    for (const c of p.codigosExtra ?? []) if (c.trim() && !porCodigo.has(c.trim())) porCodigo.set(c.trim(), p);
     if (p.codigo) {
       if (!porCodigo.has(p.codigo.trim())) porCodigo.set(p.codigo.trim(), p);
       const k = codigoComparable(p.codigo);

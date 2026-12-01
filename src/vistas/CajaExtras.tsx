@@ -6,7 +6,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { Producto } from '../pagina/producto';
-import { etiquetaVariante } from '../pagina/producto';
+import { etiquetaVariante, codigosDe } from '../pagina/producto';
 import { leerMonto } from '../caja/turno';
 import { calcularTotales, precioUnitario, type ClienteVenta, type LineaCarrito } from '../venta/carrito';
 import { certificadosAEntregar, piezaDeCambio, piezaManual, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
@@ -26,7 +26,7 @@ const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLower
 /** Productos con ese código exacto (lo que lleva el QR). Normalmente uno; si se repite, se pregunta cuál. */
 export const porCodigo = (productos: Producto[], codigo: string) => {
   const c = normal(codigo);
-  return c ? productos.filter(p => p.codigo && normal(p.codigo) === c) : [];
+  return c ? productos.filter(p => codigosDe(p).some(x => normal(x) === c)) : [];
 };
 
 /** Productos cuyo nombre (o código) tiene todas las palabras escritas. Máximo `limite`. */

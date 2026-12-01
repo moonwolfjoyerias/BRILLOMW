@@ -102,7 +102,7 @@ export function ProductoForm({
     return d === null ? actual : String(d);
   }
 
-  function cambiarVariante(id: string, campo: 'color' | 'talla' | 'stock' | 'fotoId', valor: string | null) {
+  function cambiarVariante(id: string, campo: 'color' | 'talla' | 'stock' | 'fotoId' | 'codigo', valor: string | null) {
     setB(prev => ({ ...prev, variantes: prev.variantes.map(v => (v.id === id ? { ...v, [campo]: valor } : v)) }));
   }
 
@@ -259,6 +259,11 @@ export function ProductoForm({
             </span>
             {avisoCodigo && <span className="error small">{avisoCodigo}</span>}
           </label>
+          <label className="campo ancho-2">
+            <span>Códigos adicionales <span className="muted small">(otras etiquetas del mismo artículo; sepáralos con coma)</span></span>
+            <input value={b.codigosExtra} onChange={e => set('codigosExtra', e.target.value)} placeholder="Ej. AX-1234, ANIX0001" autoCapitalize="characters"
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); set('codigosExtra', `${e.currentTarget.value.replace(/[,\s]+$/, '')}, `); } }} />
+          </label>
           <label className="campo ancho-3">
             <span>Descripción *</span>
             <textarea rows={2} value={b.descripcion} onChange={e => set('descripcion', e.target.value)} />
@@ -342,6 +347,7 @@ export function ProductoForm({
             <span>Color / piedra</span>
             <span>Talla</span>
             <span>Existencias *</span>
+            <span>Código propio</span>
             <span>Foto</span>
             <span />
           </div>
@@ -350,6 +356,8 @@ export function ProductoForm({
               <input aria-label="Color o piedra" value={v.color} onChange={e => cambiarVariante(v.id, 'color', e.target.value)} placeholder="Ej. Zirconia roja" />
               <input aria-label="Talla" value={v.talla} onChange={e => cambiarVariante(v.id, 'talla', e.target.value)} placeholder="Ej. 7" />
               <input aria-label="Existencias" inputMode="numeric" value={v.stock} onChange={e => cambiarVariante(v.id, 'stock', e.target.value)} />
+              <input aria-label="Código de la variante" value={v.codigo ?? ''} onChange={e => cambiarVariante(v.id, 'codigo', e.target.value)} placeholder="Opcional" autoCapitalize="characters"
+                onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
               <span className="foto-variante">
                 {v.fotoId === FOTO_PROPIA && vistasPropias[v.id] && <img src={vistasPropias[v.id]} alt="" className="foto-variante-mini" />}
                 <select aria-label="Foto de la variante" value={v.fotoId ?? ''} onChange={e => cambiarVariante(v.id, 'fotoId', e.target.value || null)}>
