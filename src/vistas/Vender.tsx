@@ -1,4 +1,7 @@
 import { Miniatura } from './Miniatura';
+import { sonar } from '../caja/sonidos';
+import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
+import { puedeAltaDesdeCaja, puedeCambiarPrecio } from '../venta/altaCaja';
 import { MarcoModal } from './Modal';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { db } from '../firebase';
@@ -40,7 +43,8 @@ import {
   type LineaCarrito,
   type MetodoPago,
   type PagoCaptura,
-  type PagoRegistrado
+  type PagoRegistrado,
+  precioOriginal
 } from '../venta/carrito';
 import { registrarVenta, type VentaRegistrada } from '../venta/registrarVenta';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
@@ -173,9 +177,13 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
 
   function agregar(l: LineaCarrito) {
     const r = agregarLinea(carrito, l);
-    setCarrito(r.carrito);
+    sonar(r.error ? 'error' : 'aceptado');
+    // La última pieza escaneada se muestra hasta arriba (la lista se ve al revés).
+    const lista = r.error ? r.carrito : [...r.carrito.filter(x => x.clave !== l.clave), ...r.carrito.filter(x => x.clave === l.clave)];
+    setCarrito(lista);
     setAviso(r.error ?? null);
   }
+  const [precioDe, setPrecioDe] = useState<string | null>(null);
 
   const [modo, setModo] = useState<'cobrar' | 'corte'>('cobrar');
 
@@ -243,7 +251,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <p className="muted vacio carrito-vacio">{cambio ? 'Agrega lo que se lleva, o cobra para guardar todo como saldo a favor.' : 'Agrega productos para empezar la venta.'}</p>
             ) : (
               <ul className="lineas">
-                {carrito.map(l => {
+                {[...carrito].reverse().map(l => {
                   const pu = precioUnitario(l, cliente);
                   if (l.garantia) {
                     return (
@@ -268,7 +276,11 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                           {pu !== l.precioEtiqueta && <s>{dinero(l.precioEtiqueta)}</s>} {dinero(pu)} c/u
                           {l.descuentoManual && <> · <span className="chip pendiente">−{l.descuentoManual.porcentaje}% {l.descuentoManual.motivo}</span></>}
                         </span>
-                        {daDescuentos && <button className="btn mini enlace" onClick={() => setDescuentoDe(l.clave)}>{l.descuentoManual ? 'Cambiar descuento' : 'Descuento'}</button>}
+                        {l.precioCambiado && <span className="chip pendiente">Precio cambiado: {l.precioCambiado.motivo}</span>}
+                        <span className="en-linea">
+                          {daDescuentos && <button className="btn mini enlace" onClick={() => setDescuentoDe(l.clave)}>{l.descuentoManual ? 'Cambiar descuento' : 'Descuento'}</button>}
+                          {puedeCambiarPrecio(perfil) && !l.esServicio && <button className="btn mini enlace" onClick={() => setPrecioDe(l.clave)}>Cambiar precio</button>}
+                        </span>
                       </div>
                       <div className="cantidad">
                         <button className="btn mini" aria-label="Quitar uno" onClick={() => { const r = cambiarCantidad(carrito, l.clave, l.cantidad - 1); setCarrito(r.carrito); setAviso(r.error ?? null); }}>−</button>
@@ -339,7 +351,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               )}
             </dl>
             <div className="acciones">
-              <button className="btn" onClick={vaciar} disabled={!hayVenta}>
+              <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta}>
                 Vaciar
               </button>
               <button className="btn primario cobrar" onClick={() => setCobrando(true)} disabled={!hayVenta}>
@@ -544,6 +556,15 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           onAplicar={d => { setCarrito(c => aplicarDescuento(c, descuentoDe === 'todas' ? 'todas' : [descuentoDe], d)); setDescuentoDe(null); }}
         />
       )}
+      {precioDe && (() => {
+        const l = carrito.find(x => x.clave === precioDe);
+        if (!l) return null;
+        return (
+          <CambiarPrecio linea={l} precioActual={precioOriginal(l, cliente)} onCerrar={() => setPrecioDe(null)}
+            onQuitar={l.precioCambiado ? () => { setCarrito(c => c.map(x => { if (x.clave !== precioDe) return x; const { precioCambiado: _, ...resto } = x; return resto; })); setPrecioDe(null); } : undefined}
+            onAplicar={(precio, motivo) => { setCarrito(c => c.map(x => (x.clave === precioDe ? { ...x, precioCambiado: { precio, antes: precioOriginal(x, cliente), motivo, por: perfil.nombre } } : x))); setPrecioDe(null); }} />
+        );
+      })()}
       {extra === 'saldo' && cliente.personaId && (
         <SaldoAFavorModal cliente={cliente} saldo={saldo} perfil={perfil} onImprimir={t => setParaImprimir(t)} onCerrar={() => setExtra(null)} />
       )}
@@ -617,6 +638,10 @@ function BuscadorProductos({
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [servicio, setServicio] = useState(false);
   const [sinExistencia, setSinExistencia] = useState<Producto | null>(null);
+  // Artículo nuevo desde la caja (con el código que no se encontró, si lo hay).
+  const [alta, setAlta] = useState<string | null>(null);
+  const [noEncontrado, setNoEncontrado] = useState<string | null>(null);
+  const puedeAlta = puedeAltaDesdeCaja(perfil);
   const entrada = useRef<HTMLInputElement>(null);
 
   const resultados = useMemo(() => {
@@ -633,15 +658,15 @@ function BuscadorProductos({
     if (sinLimite) {
       setSinExistencia(null);
       if (p.variantes.length === 1) onAgregar({ ...lineaDeProducto(p, p.variantes[0].id), disponible: null });
-      else setElegir(p);
+      else { sonar('advertencia'); setElegir(p); }
       return;
     }
     const conStock = p.variantes.filter(v => v.stock > 0);
     // Escaneado o escrito con todo agotado: nunca se vende en negativo; se ofrece ingresarlo al stock.
-    if (!conStock.length) { setSinExistencia(p); return; }
+    if (!conStock.length) { sonar('advertencia'); setSinExistencia(p); return; }
     setSinExistencia(null);
-    if (conStock.length === 1) onAgregar(lineaDeProducto(p, conStock[0].id));
-    else setElegir(p);
+    if (conStock.length === 1 && p.variantes.length === 1) onAgregar(lineaDeProducto(p, conStock[0].id));
+    else { sonar('advertencia'); setElegir(p); }
   }
 
   // Lector de QR o código de barras tipo teclado: escribe el código y da Enter.
@@ -656,6 +681,9 @@ function BuscadorProductos({
     } else if (resultados.length === 1) {
       tomar(resultados[0]);
       setQ('');
+    } else if (q.trim() && !resultados.length) {
+      sonar('error');
+      setNoEncontrado(q.trim());
     }
     entrada.current?.focus();
   }
@@ -669,7 +697,11 @@ function BuscadorProductos({
     if (exacto) {
       tomar(exacto);
       setQ('');
-    } else setQ(limpiarCodigo(texto));
+    } else {
+      sonar('error');
+      setQ(limpiarCodigo(texto));
+      setNoEncontrado(limpiarCodigo(texto));
+    }
     entrada.current?.focus();
   }
 
@@ -683,7 +715,7 @@ function BuscadorProductos({
           type="search"
           placeholder="Busca por nombre o código, o escanea la etiqueta"
           value={q}
-          onChange={e => { setQ(e.target.value); setSinExistencia(null); }}
+          onChange={e => { setQ(e.target.value); setSinExistencia(null); setNoEncontrado(null); }}
           aria-label="Buscar producto"
           autoFocus
         />
@@ -691,7 +723,22 @@ function BuscadorProductos({
         <button type="button" className="btn" onClick={() => setServicio(true)}>
           + Servicio
         </button>
+        {puedeAlta && <button type="button" className="btn" onClick={() => setAlta('')}>+ Artículo nuevo</button>}
       </form>
+      {noEncontrado && (
+        <div className="aviso-sin-stock" role="alert">
+          <p><strong>No se encontró</strong> "{noEncontrado}" en el inventario.{puedeAlta ? ' ¿Es un artículo nuevo?' : ' Revisa el código o búscalo por nombre.'}</p>
+          <span className="en-linea">
+            {puedeAlta && <button type="button" className="btn primario" onClick={() => { setAlta(noEncontrado); setNoEncontrado(null); }}>Dar de alta este artículo</button>}
+            <button type="button" className="btn mini" onClick={() => { setNoEncontrado(null); entrada.current?.focus(); }}>Cerrar</button>
+          </span>
+        </div>
+      )}
+      {alta !== null && (
+        <AltaRapida codigo={alta} productos={productos} perfil={perfil}
+          onCerrar={() => { setAlta(null); entrada.current?.focus(); }}
+          onCreado={l => { onAgregar(l); setAlta(null); setQ(''); entrada.current?.focus(); }} />
+      )}
       {sinExistencia && (
         <SinExistencia
           producto={sinExistencia}
@@ -732,30 +779,9 @@ function BuscadorProductos({
       )}
 
       {elegir && (
-        <div className="modal-fondo" onClick={() => setElegir(null)}>
-          <div className="modal" role="dialog" aria-modal="true" aria-label="Elegir variante" onClick={e => e.stopPropagation()}>
-            <div className="modal-cabeza">
-              <h2>{elegir.nombre}</h2>
-              <button className="btn" onClick={() => setElegir(null)}>Cerrar</button>
-            </div>
-            <p className="muted">Elige la variante:</p>
-            <div className="variantes-eleccion">
-              {elegir.variantes.filter(v => sinLimite || v.stock > 0).map(v => (
-                <button
-                  key={v.id}
-                  className="btn"
-                  onClick={() => {
-                    onAgregar(sinLimite ? { ...lineaDeProducto(elegir, v.id), disponible: null } : lineaDeProducto(elegir, v.id));
-                    setElegir(null);
-                    entrada.current?.focus();
-                  }}
-                >
-                  {etiquetaVariante(v)} {!sinLimite && <span className="muted small">({v.stock})</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <ElegirTalla producto={elegir} perfil={perfil} sinLimite={sinLimite}
+          onCerrar={() => { setElegir(null); entrada.current?.focus(); }}
+          onElegir={l => { onAgregar(l); setElegir(null); entrada.current?.focus(); }} />
       )}
 
       {servicio && (
@@ -842,7 +868,7 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
     setQ('');
     return true;
   }
-  const camara = <BotonCamara titulo="Escanear tarjeta de la emprendedora" etiqueta="Escanear tarjeta" className="btn mini" onCodigo={t => { if (!porTarjeta(t)) setErrorTarjeta('Ese QR no es una tarjeta de emprendedora o líder.'); }} />;
+  const camara = <BotonCamara conEntrada titulo="Escanear tarjeta de la emprendedora" etiqueta="Escanear tarjeta" className="btn mini" onCodigo={t => { if (!porTarjeta(t)) setErrorTarjeta('Ese QR no es una tarjeta de emprendedora o líder.'); }} />;
 
   if (!buscando) {
     return (

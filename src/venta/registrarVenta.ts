@@ -17,6 +17,7 @@ import {
   precioSinManual,
   type ClienteVenta,
   type DescuentoManual,
+  type PrecioCambiado,
   type LineaCarrito,
   type LineaGarantia,
   type PagoRegistrado,
@@ -58,6 +59,7 @@ export interface LineaVendida {
   garantia?: LineaGarantia;
   noComisionable?: boolean;
   descuentoManual?: DescuentoManual;
+  precioCambiado?: PrecioCambiado;
 }
 
 export interface VentaRegistrada {
@@ -111,7 +113,7 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
       cantidad: l.cantidad,
       precioEtiqueta: l.precioEtiqueta,
       // El % de mayoreo solo si de verdad se aplicó (un descuento manual a público no es mayoreo).
-      descuentoAplicado: precioSinManual(l, cliente) === l.precioEtiqueta ? 0 : l.descuentoMayoreo,
+      descuentoAplicado: l.precioCambiado || precioSinManual(l, cliente) === l.precioEtiqueta ? 0 : l.descuentoMayoreo,
       precioUnitario: pu,
       // Lo que realmente se paga del renglón (con promociones): es lo que cuenta para comisiones.
       importe: Math.round((pu * l.cantidad - promo) * 100) / 100,
@@ -120,7 +122,8 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
       ...(l.esServicio ? { tipoServicio: l.tipoServicio ?? 'articulo' } : {}),
       ...(l.garantia ? { garantia: l.garantia, descuentoAplicado: 0 } : {}),
       ...(l.noComisionable ? { noComisionable: true } : {}),
-      ...(l.descuentoManual && !l.garantia ? { descuentoManual: l.descuentoManual } : {})
+      ...(l.descuentoManual && !l.garantia ? { descuentoManual: l.descuentoManual } : {}),
+      ...(l.precioCambiado && !l.garantia ? { precioCambiado: l.precioCambiado } : {})
     };
   });
 }
@@ -352,6 +355,13 @@ export async function registrarVenta(
         const texto = conDescuento.map(l => `${l.nombre} −${l.descuentoManual!.porcentaje}% (${l.descuentoManual!.motivo})`).join('; ');
         const reg = nuevoRegistroActividad(perfil, 'caja', 'descuento_manual', conOrigen(`Ticket ${folio} a ${cliente.nombre}: descuento manual de ${v.totales.descuentoManual ?? 0} pesos — ${texto}`, datos.equipo), datos.equipo, new Date());
         tx.set(doc(db, 'auditoria', reg.id), reg);
+      }
+      // Precios cambiados a mano: quedan en Actividad con su motivo.
+      const conPrecio = v.lineas.filter(l => l.precioCambiado);
+      if (conPrecio.length) {
+        const texto = conPrecio.map(l => `${l.nombre}: $${l.precioCambiado!.antes.toFixed(2)} → $${l.precioCambiado!.precio.toFixed(2)} (${l.precioCambiado!.motivo})`).join('; ');
+        const reg = nuevoRegistroActividad(perfil, 'caja', 'cambio_precio', conOrigen(`Ticket ${folio} a ${cliente.nombre}: precio cambiado — ${texto}`, datos.equipo), datos.equipo, new Date());
+        tx.set(doc(db, 'auditoria', `${reg.id}-precio`), reg);
       }
       tx.set(doc(db, COLECCION_VENTAS, folio), { ...v, fecha: serverTimestamp() });
       // Se vendió sin existencia (Encargado): aviso a Administración.

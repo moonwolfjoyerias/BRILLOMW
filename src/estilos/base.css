@@ -1586,3 +1586,18 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .total-editar { margin: 4px 0 0; }
 .ediciones-ticket { margin: 0 0 10px; font-size: .9rem; }
 .ediciones-ticket ul { margin: 6px 0 0; padding-left: 18px; }
+
+/* Ajuste del ticket de 80 mm (ventana "¿En qué papel lo imprimo?") */
+.ajuste-80 { margin: 10px 0 4px; text-align: left; }
+.ajuste-80 summary { cursor: pointer; font-weight: 600; }
+.fila-ajuste { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.fila-ajuste span { flex: 1; }
+.fila-ajuste strong { min-width: 4.2em; text-align: center; }
+.entrada-lector { margin-top: 10px; }
+.agregar-talla { margin-top: 10px; padding: 10px; border: 1px dashed var(--borde, #d9cfe5); border-radius: 10px; }
+
+/* Foto propia de cada variante (sin límite) */
+.foto-variante { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.foto-variante select { min-width: 0; flex: 1; }
+.foto-variante-mini { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; flex: none; }
+.subir-foto-variante { cursor: pointer; flex: none; }

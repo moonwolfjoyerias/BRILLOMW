@@ -15,6 +15,7 @@ import {
 import { datosDeCodigo } from '../pagina/codigoProducto';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { comprimirFoto } from '../pagina/fotos';
+import { FOTO_PROPIA, guardarFotosVariantes, leerFotoVariante } from '../pagina/fotosVariante';
 import { crearProducto, editarProducto } from '../pagina/guardarProducto';
 import {
   CATEGORIAS,
@@ -105,6 +106,31 @@ export function ProductoForm({
     setB(prev => ({ ...prev, variantes: prev.variantes.map(v => (v.id === id ? { ...v, [campo]: valor } : v)) }));
   }
 
+  // Fotos propias de variantes (nuevas o cambiadas en esta edición): se suben al guardar.
+  const [fotosPropias, setFotosPropias] = useState<Record<string, string>>({});
+  const [vistasPropias, setVistasPropias] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!producto) return;
+    let vivo = true;
+    producto.variantes.filter(v => v.fotoId === FOTO_PROPIA).forEach(v => {
+      void leerFotoVariante(db, producto.id, v.id).then(src => { if (vivo && src) setVistasPropias(x => ({ ...x, [v.id]: src })); });
+    });
+    return () => { vivo = false; };
+  }, [producto]);
+  async function fotoDeVariante(varianteId: string, e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const src = await comprimirFoto(f);
+      setFotosPropias(x => ({ ...x, [varianteId]: src }));
+      setVistasPropias(x => ({ ...x, [varianteId]: src }));
+      cambiarVariante(varianteId, 'fotoId', FOTO_PROPIA);
+    } catch {
+      setError('No se pudo leer esa foto. Usa JPG, PNG o WEBP.');
+    }
+  }
+
   async function agregarFotos(e: ChangeEvent<HTMLInputElement>) {
     const archivos = Array.from(e.target.files ?? []).filter(f => f.type.startsWith('image/'));
     e.target.value = '';
@@ -125,6 +151,10 @@ export function ProductoForm({
     }
   }
 
+  /** Fotos nuevas solo de las variantes que siguen en el producto y usan foto propia. */
+  const soloDeVariantes = (vs: { id: string; fotoId: string | null }[]) =>
+    Object.fromEntries(Object.entries(fotosPropias).filter(([id]) => vs.some(v => v.id === id && v.fotoId === FOTO_PROPIA)));
+
   async function guardar(e: FormEvent) {
     e.preventDefault();
     const r = validarBorrador(b, catalogo, producto?.id);
@@ -142,14 +172,17 @@ export function ProductoForm({
     const equipo = equipoActual();
     if (producto) {
       const err = await editarProducto(db, producto, r.datos, perfil, equipo);
+      const errFotos = err ? null : await guardarFotosVariantes(db, producto.id, soloDeVariantes(r.datos.variantes));
       setGuardando(false);
-      if (err) setError(err);
+      if (err || errFotos) setError(err || errFotos);
       else onCerrar(true);
       return;
     }
     const x = await crearProducto(db, r.datos, perfil, equipo);
+    const errFotos = x.ok ? await guardarFotosVariantes(db, x.id, soloDeVariantes(r.datos.variantes)) : null;
     setGuardando(false);
     if (!x.ok) setError(x.error);
+    else if (errFotos) setError(errFotos);
     else onCerrar(true, { id: x.id, nombre: r.datos.nombre });
   }
 
@@ -317,12 +350,20 @@ export function ProductoForm({
               <input aria-label="Color o piedra" value={v.color} onChange={e => cambiarVariante(v.id, 'color', e.target.value)} placeholder="Ej. Zirconia roja" />
               <input aria-label="Talla" value={v.talla} onChange={e => cambiarVariante(v.id, 'talla', e.target.value)} placeholder="Ej. 7" />
               <input aria-label="Existencias" inputMode="numeric" value={v.stock} onChange={e => cambiarVariante(v.id, 'stock', e.target.value)} />
-              <select aria-label="Foto de la variante" value={v.fotoId ?? ''} onChange={e => cambiarVariante(v.id, 'fotoId', e.target.value || null)}>
-                <option value="">Principal</option>
-                {b.galeria.map((f, i) => (
-                  <option key={f.id} value={f.id}>Foto {i + 1}</option>
-                ))}
-              </select>
+              <span className="foto-variante">
+                {v.fotoId === FOTO_PROPIA && vistasPropias[v.id] && <img src={vistasPropias[v.id]} alt="" className="foto-variante-mini" />}
+                <select aria-label="Foto de la variante" value={v.fotoId ?? ''} onChange={e => cambiarVariante(v.id, 'fotoId', e.target.value || null)}>
+                  <option value="">Principal</option>
+                  {b.galeria.map((f, i) => (
+                    <option key={f.id} value={f.id}>Foto {i + 1}</option>
+                  ))}
+                  {(v.fotoId === FOTO_PROPIA || vistasPropias[v.id]) && <option value={FOTO_PROPIA}>Foto propia</option>}
+                </select>
+                <label className="btn mini subir-foto-variante" title="Subir una foto solo para esta variante">
+                  Subir
+                  <input type="file" accept="image/*" hidden onChange={e => void fotoDeVariante(v.id, e)} />
+                </label>
+              </span>
               <button
                 type="button"
                 className="btn mini"

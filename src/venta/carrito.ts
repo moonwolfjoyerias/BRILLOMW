@@ -24,6 +24,9 @@ export function clienteSinAlta(nombre: string, telefono: string): ClienteVenta {
   return { tipo: 'emprendedora', personaId: null, nombre: nombre.trim(), membresia: null, sinAlta: { telefono: telefono.trim() } };
 }
 
+/** Precio de una pieza cambiado a mano solo en esta venta. `antes` = el que le tocaba. */
+export interface PrecioCambiado { precio: number; antes: number; motivo: string; por: string }
+
 /** Descuento manual de una pieza (Encargado/Admin), sobre el precio que ya le toca. */
 export interface DescuentoManual { porcentaje: number; motivo: string; por: string }
 export const PORCENTAJES_DESCUENTO = [5, 10, 15, 20, 30, 40, 60];
@@ -62,6 +65,8 @@ export interface LineaCarrito {
   noComisionable?: boolean;
   /** Descuento manual sobre el precio (etiqueta o mayoreo). */
   descuentoManual?: DescuentoManual;
+  /** Precio cambiado a mano en esta venta (Admin o Encargado con permiso): reemplaza etiqueta/mayoreo. */
+  precioCambiado?: PrecioCambiado;
   /** Cambio por garantía: la pieza nueva sale del inventario y solo se paga la diferencia. */
   garantia?: LineaGarantia;
 }
@@ -160,6 +165,13 @@ export function cambiarCantidad(carrito: LineaCarrito[], clave: string, cantidad
 /** Precio antes del descuento manual: etiqueta (público, servicios) o mayoreo (e/l). */
 export function precioSinManual(l: LineaCarrito, cliente: ClienteVenta): number {
   if (l.garantia) return l.garantia.diferencia;
+  if (l.precioCambiado) return l.precioCambiado.precio;
+  return precioOriginal(l, cliente);
+}
+
+/** Lo que le toca a la pieza sin cambios a mano: etiqueta (público, servicios) o mayoreo (e/l). */
+export function precioOriginal(l: LineaCarrito, cliente: ClienteVenta): number {
+  if (l.garantia) return l.garantia.diferencia;
   if (cliente.tipo === 'publico' || l.esServicio) return l.precioEtiqueta;
   return precioMayoreo({ precioEtiqueta: l.precioEtiqueta, descuento: l.descuentoMayoreo });
 }
@@ -204,6 +216,8 @@ export interface Totales {
   descuentoPromociones?: number;
   /** Descuentos manuales (ya restados del total). */
   descuentoManual?: number;
+  /** Diferencia por precios cambiados a mano (+ subió, − bajó; ya en el total). */
+  cambioPrecio?: number;
 }
 
 /** promos: descuento de promociones por renglón (ver promociones/modelo.ts). */
@@ -217,12 +231,15 @@ export function calcularTotales(carrito: LineaCarrito[], cliente: ClienteVenta, 
     carrito.filter(l => l.material === 'souvenirs').reduce((s, l) => s + precioUnitario(l, cliente) * l.cantidad - descPromo(l), 0)
   );
   const manual = r2(carrito.reduce((s, l) => s + (precioSinManual(l, cliente) - precioUnitario(l, cliente)) * l.cantidad, 0));
+  // Cambio de precio a mano (+ si se subió, − si se bajó): no es descuento de mayoreo.
+  const cambioPrecio = r2(carrito.reduce((s, l) => s + (l.precioCambiado ? (l.precioCambiado.precio - precioOriginal(l, cliente)) * l.cantidad : 0), 0));
   return {
     piezas: carrito.reduce((s, l) => s + l.cantidad, 0),
     totalEtiqueta,
     total,
-    descuentoMayoreo: r2(totalEtiqueta - total - (promos?.total ?? 0) - manual),
+    descuentoMayoreo: r2(totalEtiqueta - total - (promos?.total ?? 0) - manual + cambioPrecio),
     ...(manual > 0 ? { descuentoManual: manual } : {}),
+    ...(cambioPrecio !== 0 ? { cambioPrecio } : {}),
     baseSinIva,
     iva: r2(total - baseSinIva),
     totalSouvenirs,
