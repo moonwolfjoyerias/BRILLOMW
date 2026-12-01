@@ -1,0 +1,563 @@
+// Inventario → Vitrinas: el inventario recorrido como el local.
+// Nivel 1: plano del local (vitrinas alrededor y el Mueble Morado al centro).
+// Nivel 2: interior del mueble (repisas con charolas/compartimentos, zona de
+// arriba y cajas de abajo). Nivel 3: panel del espacio con sus artículos,
+// conectados al inventario real (ver ubicaciones/modelo.ts).
+import { useEffect, useMemo, useState } from 'react';
+import { db } from '../firebase';
+import { equipoActual } from '../plataforma';
+import type { PerfilUsuario } from '../sesion/perfil';
+import { useCatalogo } from '../pagina/useCatalogo';
+import { etiquetaVariante, textoCodigos, type Producto } from '../pagina/producto';
+import { Miniatura } from './Miniatura';
+import { MarcoModal } from './Modal';
+import { moverStock, puedeMoverStock } from '../stock/acciones';
+import { doc, getDoc } from '../datos/firestore';
+import {
+  COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
+  nuevoId, piezasEnMueble, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
+} from '../ubicaciones/modelo';
+import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+
+const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const pz = (n: number) => `${n} pieza${n === 1 ? '' : 's'}`;
+
+// Formas del plano, con las proporciones del diagrama del local.
+const FORMAS: Record<Exclude<LugarMueble, 'extra'>, string> = {
+  'arriba-izq': '135,135 660,135 660,340 340,340',
+  'arriba-der': '660,135 1185,135 980,340 660,340',
+  'izq-1': '135,135 340,340 340,513 135,513',
+  'izq-2': '135,513 340,513 340,897 135,897',
+  'izq-3': '135,897 340,897 340,1286 135,1286',
+  'izq-4': '135,1286 340,1286 340,1665 135,1665',
+  'der-1': '1185,135 1185,513 980,513 980,340',
+  'der-2': '980,513 1185,513 1185,897 980,897',
+  'der-3': '980,897 1185,897 1185,1286 980,1286',
+  'der-4': '980,1286 1185,1286 1185,1665 980,1665',
+  centro: '557,940 763,940 763,1665 557,1665'
+};
+const centro = (puntos: string) => {
+  const p = puntos.split(' ').map(x => x.split(',').map(Number));
+  return [p.reduce((s, x) => s + x[0], 0) / p.length, p.reduce((s, x) => s + x[1], 0) / p.length];
+};
+
+export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
+  const plano = usePlano(db);
+  const catalogo = useCatalogo();
+  const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
+  const porId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
+  const [muebleId, setMuebleId] = useState<string | null>(null);
+  const [espacioId, setEspacioId] = useState<string | null>(null);
+  const [eligiendo, setEligiendo] = useState<string | null>(null);
+  const [editar, setEditar] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [resaltar, setResaltar] = useState<{ muebles: Set<string>; espacios: Set<string> } | null>(null);
+
+  if (plano === 'error') return <p className="error">No se pudo abrir el plano del local. Revisa la conexión.</p>;
+  if (!plano) return <p className="muted">Cargando el plano del local…</p>;
+  const mueble = plano.muebles.find(m => m.id === muebleId) ?? null;
+  const ubic = espacioId ? buscarEspacio(plano, espacioId) : null;
+
+  const abrir = (id: string) => {
+    setEligiendo(id);
+    setTimeout(() => { setMuebleId(id); setEspacioId(null); setEligiendo(null); }, 230);
+  };
+  const editarP = async (f: (p: Plano) => Plano | string, desc: string) => {
+    const e = await editarPlano(db, f, perfil, equipoActual(), desc);
+    setAviso(e);
+    return e;
+  };
+
+  return (
+    <div className="vitrinas">
+      <div className="vitrinas-barra">
+        <nav className="migas" aria-label="Ubicación">
+          <button className="miga" onClick={() => { setMuebleId(null); setEspacioId(null); }} disabled={!mueble}>Inventario</button>
+          {mueble && <><span aria-hidden="true">›</span><button className="miga" onClick={() => setEspacioId(null)} disabled={!ubic}>{mueble.nombre}</button></>}
+          {ubic && <><span aria-hidden="true">›</span><span className="miga actual">{ubic.espacio.nombre}</span></>}
+        </nav>
+        <label className="check interruptor-editar"><input type="checkbox" checked={editar} onChange={e => setEditar(e.target.checked)} /> Editar distribución</label>
+      </div>
+      {aviso && <p className="error" role="alert">{aviso}</p>}
+
+      {!mueble ? (
+        <div className="nivel nivel-local" key="local">
+          <DondeEsta productos={productos} plano={plano} onResaltar={setResaltar} onIr={(m, e) => { setMuebleId(m); setEspacioId(e); }} />
+          <PlanoLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} editar={editar}
+            onAgregar={lugar => void editarP(p => {
+              const n = p.muebles.filter(m => m.tipo === 'vitrina').length + 1;
+              const id = nuevoId('v');
+              return { ...p, muebles: [...p.muebles, { id, nombre: `Vitrina ${n}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(id) }] };
+            }, 'vitrina nueva')} />
+        </div>
+      ) : (
+        <div className={`nivel nivel-mueble${ubic ? ' con-panel' : ''}`} key={mueble.id}>
+          <InteriorMueble plano={plano} mueble={mueble} editar={editar} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
+            onElegir={id => setEspacioId(id === espacioId ? null : id)} onEditar={editarP} perfil={perfil}
+            onBorrado={() => { setMuebleId(null); setEspacioId(null); }} />
+          {ubic && (
+            <PanelEspacio key={ubic.espacio.id} plano={plano} mueble={ubic.mueble} espacio={ubic.espacio} perfil={perfil} porId={porId} productos={productos}
+              onCerrar={() => setEspacioId(null)} onEditar={editarP} onBorrado={() => setEspacioId(null)} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ nivel 1
+
+function PlanoLocal({ plano, eligiendo, resaltar, onAbrir, editar, onAgregar }: {
+  plano: Plano; eligiendo: string | null; resaltar: Set<string> | null; onAbrir: (id: string) => void; editar: boolean; onAgregar: (lugar: LugarMueble) => void;
+}) {
+  const ocupados = new Set(plano.muebles.map(m => m.lugar));
+  const libres = (Object.keys(FORMAS) as Exclude<LugarMueble, 'extra'>[]).filter(l => !ocupados.has(l));
+  const extras = plano.muebles.filter(m => m.lugar === 'extra' || !(m.lugar in FORMAS));
+  const teclas = (id: string) => (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(id); } };
+  return (
+    <div className="plano-local">
+      <svg viewBox="110 110 1100 1580" className="plano-svg" role="group" aria-label="Plano del local">
+        {plano.muebles.filter(m => m.lugar in FORMAS).map(m => {
+          const pts = FORMAS[m.lugar as keyof typeof FORMAS];
+          const [cx, cy] = centro(pts);
+          const n = piezasEnMueble(plano, m);
+          const vertical = m.lugar.startsWith('izq') || m.lugar.startsWith('der') || m.lugar === 'centro';
+          return (
+            <g key={m.id} className={`mueble-svg${eligiendo === m.id ? ' eligiendo' : ''}${resaltar?.has(m.id) ? ' resaltado' : ''}${resaltar && !resaltar.has(m.id) ? ' atenuado' : ''}`}
+              role="button" tabIndex={0} aria-label={`${m.nombre}, ${pz(n)}`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
+              <polygon points={pts} />
+              {m.lugar === 'centro' && <line x1="660" y1="940" x2="660" y2="1665" className="divisor" />}
+              <text x={cx} y={cy - 8} textAnchor="middle" className="mueble-nombre" transform={vertical && m.lugar !== 'izq-1' && m.lugar !== 'der-1' ? `rotate(-90 ${cx} ${cy})` : undefined}>{m.nombre}</text>
+              {n > 0 && <text x={cx} y={cy + 34} textAnchor="middle" className="mueble-piezas" transform={vertical && m.lugar !== 'izq-1' && m.lugar !== 'der-1' ? `rotate(-90 ${cx} ${cy})` : undefined}>{pz(n)}</text>}
+            </g>
+          );
+        })}
+        {editar && libres.map(l => {
+          const [cx, cy] = centro(FORMAS[l]);
+          return (
+            <g key={l} className="hueco-svg" role="button" tabIndex={0} aria-label="Agregar una vitrina aquí" onClick={() => onAgregar(l)}>
+              <polygon points={FORMAS[l]} />
+              <text x={cx} y={cy} textAnchor="middle">+ Vitrina</text>
+            </g>
+          );
+        })}
+      </svg>
+      {(extras.length > 0 || editar) && (
+        <div className="muebles-extra">
+          <span className="muted small">Otros muebles</span>
+          <div className="muebles-extra-lista">
+            {extras.map(m => (
+              <button key={m.id} className={`mueble-extra${eligiendo === m.id ? ' eligiendo' : ''}${resaltar?.has(m.id) ? ' resaltado' : ''}`} onClick={() => onAbrir(m.id)}>
+                <strong>{m.nombre}</strong><span className="muted small">{pz(piezasEnMueble(plano, m))}</span>
+              </button>
+            ))}
+            {editar && <button className="mueble-extra agregar" onClick={() => onAgregar('extra')}>+ Agregar vitrina</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "¿Dónde está?": busca una pieza y resalta dónde hay. */
+function DondeEsta({ productos, plano, onResaltar, onIr }: {
+  productos: Producto[]; plano: Plano; onResaltar: (r: { muebles: Set<string>; espacios: Set<string> } | null) => void; onIr: (mueble: string, espacio: string) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [elegido, setElegido] = useState<Producto | null>(null);
+  const [lugares, setLugares] = useState<{ espacio: string; varianteId: string; n: number }[] | null>(null);
+  const resultados = useMemo(() => {
+    const t = normal(q);
+    if (t.length < 2 || elegido) return [];
+    return productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${textoCodigos(p)}`).includes(t)).slice(0, 8);
+  }, [q, productos, elegido]);
+  async function elegir(p: Producto) {
+    setElegido(p); setQ(p.nombre); setLugares(null);
+    const us = await ubicacionesDeProducto(db, p.id);
+    const ls = us.flatMap(u => Object.entries(u.lugares).map(([espacio, n]) => ({ espacio, varianteId: u.varianteId, n: Number(n) || 0 }))).filter(x => x.n > 0 && buscarEspacio(plano, x.espacio));
+    setLugares(ls);
+    onResaltar({ muebles: new Set(ls.map(x => buscarEspacio(plano, x.espacio)!.mueble.id)), espacios: new Set(ls.map(x => x.espacio)) });
+  }
+  const limpiar = () => { setQ(''); setElegido(null); setLugares(null); onResaltar(null); };
+  return (
+    <div className="donde-esta">
+      <input type="search" value={q} onChange={e => { setQ(e.target.value); if (elegido) { setElegido(null); setLugares(null); onResaltar(null); } }} placeholder="¿Dónde está una pieza? Nombre, NOEM o código" aria-label="Buscar dónde está una pieza" />
+      {resultados.length > 0 && (
+        <ul className="resultados-donde">
+          {resultados.map(p => <li key={p.id}><button className="btn izq ancho" onClick={() => void elegir(p)}><Miniatura producto={p} className="mini-vit" /> <span><strong>{p.nombre}</strong> <span className="muted small">{p.codigo}</span></span></button></li>)}
+        </ul>
+      )}
+      {elegido && lugares && (
+        <div className="lugares-pieza">
+          {lugares.length ? lugares.map((l, i) => {
+            const x = buscarEspacio(plano, l.espacio)!;
+            const v = elegido.variantes.find(y => y.id === l.varianteId);
+            return <button key={i} className="chip-lugar" onClick={() => onIr(x.mueble.id, l.espacio)}>{x.mueble.nombre} › {x.espacio.nombre}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{l.n}</strong></button>;
+          }) : <span className="muted small">{elegido.nombre} no está ubicada en ninguna vitrina todavía.</span>}
+          <button className="btn mini" onClick={limpiar}>Limpiar</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ nivel 2
+
+function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado }: {
+  plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void;
+  onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; perfil: PerfilUsuario; onBorrado: () => void;
+}) {
+  const [nombre, setNombre] = useState(mueble.nombre);
+  const [borrar, setBorrar] = useState(false);
+  useEffect(() => setNombre(mueble.nombre), [mueble.nombre]);
+  const filas = filasDe(mueble);
+  const repisas = filas.filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
+  const tipoRepisa: TipoEspacio = mueble.tipo === 'mueble' ? 'compartimento' : 'charola';
+  const agregar = (tipo: TipoEspacio, fila: number) => void onEditar(p => cambiarMueble(p, mueble.id, m => ({ ...m, espacios: [...m.espacios, { id: nuevoId('e'), nombre: siguienteNombre(m, tipo), tipo, fila }] })), `${NOMBRE_TIPO[tipo].toLowerCase()} nueva en ${mueble.nombre}`);
+  const piezas = piezasEnMueble(plano, mueble);
+  return (
+    <section className="interior" aria-label={mueble.nombre}>
+      <div className="interior-cabeza">
+        {editar ? (
+          <form className="en-linea" onSubmit={e => { e.preventDefault(); if (nombre.trim() && nombre.trim() !== mueble.nombre) void onEditar(p => cambiarMueble(p, mueble.id, m => ({ ...m, nombre: nombre.trim() })), `${mueble.nombre} se llama ahora ${nombre.trim()}`); }}>
+            <input value={nombre} onChange={e => setNombre(e.target.value)} aria-label="Nombre del mueble" data-sin-confirmar />
+            <button className="btn mini" type="submit">Renombrar</button>
+            <button className="btn mini peligro" type="button" onClick={() => setBorrar(true)}>Quitar mueble</button>
+          </form>
+        ) : <h2>{mueble.nombre} <span className="muted small">· {pz(piezas)}</span></h2>}
+        <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
+      </div>
+
+      <div className={`mueble-int ${mueble.tipo}`}>
+        {(filas.some(f => f.fila === FILA_ARRIBA) || editar) && (
+          <div className="fila-arriba">
+            {filas.find(f => f.fila === FILA_ARRIBA)?.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
+            {editar && <button className="agregar-espacio" onClick={() => agregar('zona', FILA_ARRIBA)}>+ Zona arriba</button>}
+          </div>
+        )}
+        {repisas.map(f => (
+          <div key={f.fila} className="repisa" style={{ gridTemplateColumns: `repeat(${f.espacios.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
+            {f.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
+            {editar && <button className="agregar-espacio" onClick={() => agregar(f.espacios[0]?.tipo ?? tipoRepisa, f.fila)} aria-label="Agregar espacio a esta repisa">+</button>}
+          </div>
+        ))}
+        {editar && <button className="agregar-espacio repisa-nueva" onClick={() => agregar(tipoRepisa, Math.max(-1, ...repisas.map(r => r.fila)) + 1)}>+ Repisa</button>}
+        {(filas.some(f => f.fila === FILA_ABAJO) || (editar && mueble.tipo === 'vitrina')) && (
+          <div className="fila-cajas">
+            {filas.find(f => f.fila === FILA_ABAJO)?.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
+            {editar && <button className="agregar-espacio" onClick={() => agregar('caja', FILA_ABAJO)}>+ Caja</button>}
+          </div>
+        )}
+      </div>
+      {!seleccionado && <p className="muted small centro">Toca una charola, caja o espacio para ver sus artículos.</p>}
+      {borrar && (
+        <Reasignar plano={plano} titulo={`Quitar ${mueble.nombre}`} quitar={mueble.espacios.map(e => e.id)} perfil={perfil}
+          texto={`Se quita ${mueble.nombre} del plano. Los artículos NO se borran del inventario.`}
+          onCerrar={() => setBorrar(false)}
+          onListo={async () => {
+            const e = await onEditar(p => ({ ...p, muebles: p.muebles.filter(m => m.id !== mueble.id) }), `se quitó ${mueble.nombre}`);
+            if (!e) onBorrado();
+            setBorrar(false);
+          }} />
+      )}
+    </section>
+  );
+}
+
+function BotonEspacio({ e, n, sel, res, onClick }: { e: Espacio; n: number; sel: boolean; res?: boolean; onClick: () => void }) {
+  return (
+    <button className={`espacio ${e.tipo}${n > 0 ? ' lleno' : ' vacio'}${sel ? ' seleccionado' : ''}${res ? ' resaltado' : ''}`} onClick={onClick} aria-pressed={sel} aria-label={`${e.nombre}${e.etiqueta ? ` (${e.etiqueta})` : ''}, ${n ? pz(n) : 'vacío'}`}>
+      <span className="espacio-forma" aria-hidden="true" />
+      <span className="espacio-texto">
+        <strong>{e.nombre}</strong>
+        {e.etiqueta && <span className="espacio-etiqueta">{e.etiqueta}</span>}
+        <span className="espacio-cuenta">{n ? pz(n) : 'vacío'}</span>
+      </span>
+    </button>
+  );
+}
+
+const cambiarMueble = (p: Plano, id: string, f: (m: Mueble) => Mueble): Plano => ({ ...p, muebles: p.muebles.map(m => (m.id === id ? f(m) : m)) });
+const cambiarEspacio = (p: Plano, id: string, f: (e: Espacio) => Espacio): Plano => ({ ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.map(e => (e.id === id ? f(e) : e)) })) });
+
+// ------------------------------------------------------------ nivel 3
+
+function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerrar, onEditar, onBorrado }: {
+  plano: Plano; mueble: Mueble; espacio: Espacio; perfil: PerfilUsuario; porId: Map<string, Producto>; productos: Producto[];
+  onCerrar: () => void; onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; onBorrado: () => void;
+}) {
+  const piezas = usePiezasDeEspacio(db, espacio.id);
+  const [datos, setDatos] = useState({ nombre: espacio.nombre, etiqueta: espacio.etiqueta ?? '', tipo: espacio.tipo });
+  const [agregando, setAgregando] = useState(false);
+  const [mover, setMover] = useState<{ u: UbicacionPieza; modo: 'mover' | 'retirar' } | null>(null);
+  const [ver, setVer] = useState<Producto | null>(null);
+  const [borrar, setBorrar] = useState(false);
+  const [destello, setDestello] = useState<string | null>(null);
+  const cambiado = datos.nombre.trim() !== espacio.nombre || datos.etiqueta.trim() !== (espacio.etiqueta ?? '') || datos.tipo !== espacio.tipo;
+  const n = plano.conteo[espacio.id] ?? 0;
+  const listo = (msg: string) => { setDestello(msg); setTimeout(() => setDestello(null), 2600); };
+
+  return (
+    <aside className="panel-espacio" aria-label={`Artículos de ${espacio.nombre}`}>
+      <div className="panel-cabeza">
+        <div>
+          <span className="muted small">{mueble.nombre} · {NOMBRE_TIPO[espacio.tipo]}</span>
+          <h2>{espacio.nombre}</h2>
+          {espacio.etiqueta && <span className="espacio-etiqueta">{espacio.etiqueta}</span>}
+        </div>
+        <button className="btn" onClick={onCerrar} aria-label="Cerrar panel">Cerrar</button>
+      </div>
+      <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => ({ ...x, nombre: datos.nombre.trim(), tipo: datos.tipo, ...(datos.etiqueta.trim() ? { etiqueta: datos.etiqueta.trim() } : { etiqueta: undefined }) })), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta`).then(e => !e && listo('Guardado.')); }}>
+        <label className="campo"><span>Nombre</span><input value={datos.nombre} onChange={e => setDatos(d => ({ ...d, nombre: e.target.value }))} data-sin-confirmar /></label>
+        <label className="campo"><span>Etiqueta</span><input value={datos.etiqueta} onChange={e => setDatos(d => ({ ...d, etiqueta: e.target.value }))} list="etiquetas-espacio" placeholder="Ej. Anillos, Exhibidor, Bolsas" data-sin-confirmar /></label>
+        <datalist id="etiquetas-espacio">{ETIQUETAS_SUGERIDAS.map(x => <option key={x} value={x} />)}</datalist>
+        <label className="campo"><span>Tipo</span>
+          <select value={datos.tipo} onChange={e => setDatos(d => ({ ...d, tipo: e.target.value as TipoEspacio }))} data-sin-confirmar>
+            {(Object.keys(NOMBRE_TIPO) as TipoEspacio[]).map(t => <option key={t} value={t}>{NOMBRE_TIPO[t]}</option>)}
+          </select>
+        </label>
+        {cambiado && <button className="btn mini primario" type="submit">Guardar</button>}
+      </form>
+      {destello && <p className="aviso-ok destello" role="status">{destello}</p>}
+
+      <div className="panel-articulos-cabeza">
+        <h3>Artículos <span className="muted small">· {pz(n)}</span></h3>
+        <button className="btn primario mini" onClick={() => setAgregando(true)}>+ Agregar artículo</button>
+      </div>
+      {piezas === null ? <p className="muted small">Cargando…</p> : !piezas.length ? (
+        <p className="muted vacio">Este espacio está vacío.</p>
+      ) : (
+        <ul className="articulos-espacio">
+          {piezas.map(u => {
+            const p = porId.get(u.productoId);
+            const v = p?.variantes.find(x => x.id === u.varianteId);
+            const aqui = Number(u.lugares[espacio.id]) || 0;
+            const existencia = v?.stock ?? 0;
+            const ubicadas = totalUbicado(u);
+            return (
+              <li key={idUbicacion(u.productoId, u.varianteId)} className="articulo-espacio">
+                <Miniatura producto={p} className="mini-vit" />
+                <div className="articulo-texto">
+                  <strong>{p?.nombre ?? 'Artículo que ya no está en el inventario'}</strong>
+                  <span className="muted small">{[p?.codigo, v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : ''].filter(Boolean).join(' · ')}</span>
+                  <span className="small">Aquí: <strong>{aqui}</strong> · existencia total: {existencia}{existencia - ubicadas > 0 ? ` · sin ubicar: ${existencia - ubicadas}` : ''}</span>
+                  {ubicadas > existencia && <span className="chip pendiente">Hay {ubicadas} ubicadas y solo {existencia} en existencia: retira las que ya se vendieron.</span>}
+                </div>
+                <div className="articulo-acciones">
+                  {p && <button className="btn mini" onClick={() => setVer(p)}>Ver</button>}
+                  <button className="btn mini" onClick={() => setMover({ u, modo: 'mover' })}>Mover</button>
+                  <button className="btn mini" onClick={() => setMover({ u, modo: 'retirar' })}>Retirar</button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="panel-pie">
+        <button className="btn mini peligro" onClick={() => setBorrar(true)}>Quitar este espacio</button>
+      </div>
+
+      {agregando && <AgregarArticulo espacio={espacio} mueble={mueble} productos={productos} perfil={perfil} onCerrar={() => setAgregando(false)} onListo={m => { setAgregando(false); listo(m); }} />}
+      {mover && <MoverArticulo plano={plano} espacio={espacio} u={mover.u} modo={mover.modo} producto={porId.get(mover.u.productoId) ?? null} perfil={perfil} onCerrar={() => setMover(null)} onListo={m => { setMover(null); listo(m); }} />}
+      {ver && <VerArticulo producto={ver} plano={plano} onCerrar={() => setVer(null)} />}
+      {borrar && (
+        <Reasignar plano={plano} titulo={`Quitar ${espacio.nombre}`} quitar={[espacio.id]} perfil={perfil}
+          texto={`Se quita ${espacio.nombre} de ${mueble.nombre}. Los artículos NO se borran del inventario.`}
+          onCerrar={() => setBorrar(false)}
+          onListo={async () => {
+            const e = await onEditar(p => cambiarMueble(p, mueble.id, m => ({ ...m, espacios: m.espacios.filter(x => x.id !== espacio.id) })), `se quitó ${mueble.nombre} › ${espacio.nombre}`);
+            setBorrar(false);
+            if (!e) onBorrado();
+          }} />
+      )}
+    </aside>
+  );
+}
+
+/** Elegir un espacio de cualquier mueble (o "sin ubicar"). */
+function ElegirEspacio({ plano, valor, onCambio, excluir, conSinUbicar }: { plano: Plano; valor: string; onCambio: (v: string) => void; excluir: string[]; conSinUbicar?: boolean }) {
+  return (
+    <select value={valor} onChange={e => onCambio(e.target.value)} aria-label="Lugar de destino">
+      <option value="">{conSinUbicar ? 'Sin ubicar (fuera de las vitrinas)' : 'Elige…'}</option>
+      {plano.muebles.map(m => (
+        <optgroup key={m.id} label={m.nombre}>
+          {m.espacios.filter(e => !excluir.includes(e.id)).map(e => <option key={e.id} value={e.id}>{e.nombre}{e.etiqueta ? ` (${e.etiqueta})` : ''}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo }: {
+  espacio: Espacio; mueble: Mueble; productos: Producto[]; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [p, setP] = useState<Producto | null>(null);
+  const [varianteId, setVarianteId] = useState('');
+  const [ubicadas, setUbicadas] = useState<number | null>(null);
+  const [cantidad, setCantidad] = useState('1');
+  const [entrada, setEntrada] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const resultados = useMemo(() => {
+    const t = normal(q);
+    if (t.length < 2 || p) return [];
+    return productos.filter(x => !x.servicio && normal(`${x.nombre} ${x.nombreNoem} ${textoCodigos(x)}`).includes(t)).slice(0, 10);
+  }, [q, productos, p]);
+  useEffect(() => {
+    if (!p || !varianteId) { setUbicadas(null); return; }
+    void getDoc(doc(db, COL_UBICACION, idUbicacion(p.id, varianteId))).then(s => setUbicadas(s.exists() ? totalUbicado(s.data() as UbicacionPieza) : 0));
+  }, [p, varianteId]);
+  const v = p?.variantes.find(x => x.id === varianteId);
+  const libres = v && ubicadas !== null ? Math.max(0, v.stock - ubicadas) : null;
+  const elegir = (x: Producto) => { setP(x); setQ(x.nombre); setVarianteId(x.variantes.length === 1 ? x.variantes[0].id : ''); };
+  return (
+    <MarcoModal titulo={`Agregar a ${espacio.nombre}`} onCerrar={onCerrar} enviando={enviando}
+      onEnviar={async e => {
+        e.preventDefault();
+        if (!p || !v) return setError('Elige el artículo y su variante.');
+        const n = Number(cantidad);
+        if (!Number.isInteger(n) || n < 1) return setError('Escribe cuántas piezas (1 o más).');
+        setEnviando(true); setError(null);
+        if (entrada) {
+          // Piezas que llegaron: entran al inventario (con su permiso) y se ubican aquí.
+          const err = await moverStock(db, { productoId: p.id, varianteId: v.id, tipo: 'entrada', cambio: { sumar: n }, nota: `Ubicadas en ${mueble.nombre} › ${espacio.nombre}` }, perfil, equipoActual());
+          if (err) { setEnviando(false); return setError(err); }
+        }
+        const err = await moverPiezas(db, { productoId: p.id, varianteId: v.id, de: null, a: espacio.id, cantidad: n, nombre: p.nombre }, perfil, equipoActual());
+        setEnviando(false);
+        if (err) return setError(err);
+        onListo(`${n} × ${p.nombre} ${entrada ? 'entraron al inventario y ' : ''}quedaron en ${espacio.nombre}.`);
+      }}>
+      <label className="campo"><span>Artículo</span>
+        <input type="search" value={q} onChange={e => { setQ(e.target.value); setP(null); setVarianteId(''); }} placeholder="Nombre, NOEM o código" autoFocus />
+      </label>
+      {resultados.length > 0 && (
+        <ul className="resultados-donde">
+          {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
+        </ul>
+      )}
+      {p && (
+        <>
+          {p.variantes.length > 1 && (
+            <label className="campo"><span>Variante</span>
+              <select value={varianteId} onChange={e => setVarianteId(e.target.value)}>
+                <option value="">Elige…</option>
+                {p.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)} · existencia {x.stock}</option>)}
+              </select>
+            </label>
+          )}
+          {v && libres !== null && <p className="small">Existencia: <strong>{v.stock}</strong> · ya ubicadas: {ubicadas} · <strong>sin ubicar: {libres}</strong></p>}
+          <label className="campo"><span>Piezas</span><input type="number" min={1} inputMode="numeric" value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
+          {puedeMoverStock(perfil) && (
+            <label className="check"><input type="checkbox" checked={entrada} onChange={e => setEntrada(e.target.checked)} /> Son piezas nuevas que llegaron: registrar la entrada al inventario</label>
+          )}
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="submit" className="btn primario" disabled={enviando || !v}>{enviando ? 'Guardando…' : 'Agregar aquí'}</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+function MoverArticulo({ plano, espacio, u, modo, producto, perfil, onCerrar, onListo }: {
+  plano: Plano; espacio: Espacio; u: UbicacionPieza; modo: 'mover' | 'retirar'; producto: Producto | null; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void;
+}) {
+  const aqui = Number(u.lugares[espacio.id]) || 0;
+  const [cantidad, setCantidad] = useState(String(aqui));
+  const [destino, setDestino] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const nombre = producto?.nombre ?? 'artículo';
+  return (
+    <MarcoModal titulo={modo === 'mover' ? `Mover ${nombre}` : `Retirar ${nombre}`} onCerrar={onCerrar} enviando={enviando}
+      onEnviar={async e => {
+        e.preventDefault();
+        const n = Number(cantidad);
+        if (modo === 'mover' && !destino) return setError('Elige a dónde se mueve.');
+        setEnviando(true); setError(null);
+        const err = await moverPiezas(db, { productoId: u.productoId, varianteId: u.varianteId, de: espacio.id, a: modo === 'mover' ? destino : null, cantidad: n, nombre }, perfil, equipoActual());
+        setEnviando(false);
+        if (err) return setError(err);
+        const d = destino ? buscarEspacio(plano, destino) : null;
+        onListo(modo === 'mover' ? `${n} × ${nombre} se movieron a ${d?.mueble.nombre} › ${d?.espacio.nombre}.` : `${n} × ${nombre} se retiraron de ${espacio.nombre} (quedan sin ubicar; siguen en el inventario).`);
+      }}>
+      <p className="small">Aquí hay <strong>{aqui}</strong>. {modo === 'retirar' ? 'Retirar no las saca del inventario: quedan "sin ubicar" hasta ponerlas en otro lugar.' : ''}</p>
+      <label className="campo"><span>Piezas</span><input type="number" min={1} max={aqui} inputMode="numeric" value={cantidad} onChange={e => setCantidad(e.target.value)} autoFocus /></label>
+      {modo === 'mover' && <label className="campo"><span>A dónde</span><ElegirEspacio plano={plano} valor={destino} onCambio={setDestino} excluir={[espacio.id]} /></label>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : modo === 'mover' ? 'Mover' : 'Retirar'}</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+function VerArticulo({ producto: p, plano, onCerrar }: { producto: Producto; plano: Plano; onCerrar: () => void }) {
+  const [lugares, setLugares] = useState<UbicacionPieza[] | null>(null);
+  useEffect(() => { void ubicacionesDeProducto(db, p.id).then(setLugares); }, [p.id]);
+  return (
+    <MarcoModal titulo={p.nombre} onCerrar={onCerrar}>
+      <div className="ver-articulo">
+        <Miniatura producto={p} className="ver-foto" ampliable />
+        <dl className="datos">
+          <dt>Código</dt><dd>{[p.codigo, ...(p.codigosExtra ?? [])].join(', ')}</dd>
+          {p.nombreNoem && <><dt>NOEM</dt><dd>{p.nombreNoem}</dd></>}
+          <dt>Precio etiqueta</dt><dd>${p.precioEtiqueta.toFixed(2)} · mayoreo −{p.descuento}%</dd>
+          <dt>Categoría</dt><dd>{[p.material, p.categoria].filter(Boolean).join(' · ')}</dd>
+          <dt>Existencia</dt><dd>{p.variantes.map(v => `${etiquetaVariante(v)}: ${v.stock}`).join(' · ')}</dd>
+        </dl>
+      </div>
+      <h3>Dónde está</h3>
+      {lugares === null ? <p className="muted small">Buscando…</p> : (
+        <ul className="lista-simple">
+          {lugares.flatMap(u => Object.entries(u.lugares).map(([e, n]) => {
+            const x = buscarEspacio(plano, e);
+            const v = p.variantes.find(y => y.id === u.varianteId);
+            return x ? <li key={`${u.varianteId}-${e}`}>{x.mueble.nombre} › {x.espacio.nombre}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{n}</strong></li> : null;
+          }))}
+          {!lugares.some(u => Object.keys(u.lugares).length) && <li className="muted">No está ubicada en ninguna vitrina.</li>}
+        </ul>
+      )}
+    </MarcoModal>
+  );
+}
+
+/** Quitar espacios: si tienen artículos, primero se pasan a otro lugar (o quedan sin ubicar). */
+function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: {
+  plano: Plano; titulo: string; texto: string; quitar: string[]; perfil: PerfilUsuario; onCerrar: () => void; onListo: () => Promise<void>;
+}) {
+  const n = quitar.reduce((s, id) => s + (plano.conteo[id] ?? 0), 0);
+  const [destino, setDestino] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <MarcoModal titulo={titulo} onCerrar={onCerrar} enviando={enviando}
+      onEnviar={async e => {
+        e.preventDefault();
+        setEnviando(true); setError(null);
+        if (n > 0) {
+          const err = await vaciarEspacios(db, quitar, destino || null, perfil, equipoActual());
+          if (err) { setEnviando(false); return setError(err); }
+        }
+        await onListo();
+        setEnviando(false);
+      }}>
+      <p>{texto}</p>
+      {n > 0 ? (
+        <label className="campo"><span>Tiene {pz(n)}: ¿a dónde pasan?</span>
+          <ElegirEspacio plano={plano} valor={destino} onCambio={setDestino} excluir={quitar} conSinUbicar />
+        </label>
+      ) : <p className="muted small">Está vacío.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Quitando…' : n > 0 ? 'Pasar artículos y quitar' : 'Quitar'}</button>
+      </div>
+    </MarcoModal>
+  );
+}

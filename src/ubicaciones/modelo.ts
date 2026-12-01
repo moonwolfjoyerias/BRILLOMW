@@ -1,0 +1,158 @@
+// Inventario visual: dónde está físicamente cada pieza.
+//
+// - El PLANO (un documento: brilloPlanoTienda/plano) guarda los muebles del
+//   local (vitrinas y el Mueble Morado), sus espacios (charolas, cajas,
+//   compartimentos y zonas, con nombre y etiqueta libres) y cuántas piezas
+//   hay en cada espacio (para pintar lleno/vacío sin leer más).
+// - La UBICACIÓN de las piezas (brilloUbicacionPiezas/{productoId}__{varianteId})
+//   reparte la existencia real de una variante entre espacios:
+//   { lugares: { espacioId: cantidad } }. No hay otra base de artículos: el
+//   producto, su foto y su existencia salen del inventario de siempre.
+//   Lo que no está en ningún espacio es "sin ubicar".
+
+export type TipoEspacio = 'charola' | 'caja' | 'compartimento' | 'zona';
+/** Fila del espacio: -1 = parte de arriba, 0.. = repisas, 99 = cajas de abajo. */
+export const FILA_ARRIBA = -1;
+export const FILA_ABAJO = 99;
+
+export interface Espacio {
+  id: string;
+  nombre: string;
+  tipo: TipoEspacio;
+  /** Etiqueta libre (Exhibidor, Bolsas de regalo, Anillos…). */
+  etiqueta?: string;
+  fila: number;
+}
+
+/** Lugar del mueble en el plano del local (como el diagrama de referencia). */
+export type LugarMueble =
+  | 'izq-1' | 'izq-2' | 'izq-3' | 'izq-4'
+  | 'der-1' | 'der-2' | 'der-3' | 'der-4'
+  | 'arriba-izq' | 'arriba-der' | 'centro' | 'extra';
+
+export interface Mueble {
+  id: string;
+  nombre: string;
+  tipo: 'vitrina' | 'mueble';
+  lugar: LugarMueble;
+  espacios: Espacio[];
+}
+
+export interface Plano {
+  muebles: Mueble[];
+  /** Piezas en cada espacio (se mantiene al colocar, mover y retirar). */
+  conteo: Record<string, number>;
+  actualizadoEn?: string;
+  actualizadoPor?: string;
+}
+
+export interface UbicacionPieza {
+  productoId: string;
+  varianteId: string;
+  /** espacioId → piezas. */
+  lugares: Record<string, number>;
+  /** Los espacios con piezas (para buscar qué hay en un espacio). */
+  espacios: string[];
+  actualizadoEn?: string;
+}
+
+export const COL_PLANO = 'brilloPlanoTienda';
+export const DOC_PLANO = 'plano';
+export const COL_UBICACION = 'brilloUbicacionPiezas';
+export const idUbicacion = (productoId: string, varianteId: string) => `${productoId}__${varianteId}`;
+
+export const nuevoId = (prefijo: string) => `${prefijo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+export const NOMBRE_TIPO: Record<TipoEspacio, string> = { charola: 'Charola', caja: 'Caja', compartimento: 'Compartimento', zona: 'Zona' };
+
+/** Etiquetas sugeridas (se puede escribir cualquier otra). */
+export const ETIQUETAS_SUGERIDAS = ['Anillos', 'Aretes', 'Cadenas', 'Dijes', 'Pulseras', 'Exhibidor', 'Bolsas de regalo', 'Cajas de regalo', 'Apartados', 'Garantías', 'Otro'];
+
+/** Interior de una vitrina como el diagrama: 4 repisas de 3 charolas y 4 cajas abajo. */
+export function interiorVitrina(prefijo: string): Espacio[] {
+  const charolas: Espacio[] = [];
+  for (let f = 0; f < 4; f++) for (let c = 0; c < 3; c++) charolas.push({ id: `${prefijo}-ch${f * 3 + c + 1}`, nombre: `Charola ${f * 3 + c + 1}`, tipo: 'charola', fila: f });
+  const cajas: Espacio[] = [1, 2, 3, 4].map(n => ({ id: `${prefijo}-cj${n}`, nombre: `Caja ${n}`, tipo: 'caja', fila: FILA_ABAJO }));
+  return [...charolas, ...cajas];
+}
+
+/** Mueble Morado: espacio arriba y 3 repisas de 3; sin cajas abajo. */
+export function interiorMuebleMorado(prefijo: string): Espacio[] {
+  const arriba: Espacio = { id: `${prefijo}-arriba`, nombre: 'Parte de arriba', tipo: 'zona', fila: FILA_ARRIBA };
+  const comp: Espacio[] = [];
+  for (let f = 0; f < 3; f++) for (let c = 0; c < 3; c++) comp.push({ id: `${prefijo}-e${f * 3 + c + 1}`, nombre: `Espacio ${f * 3 + c + 1}`, tipo: 'compartimento', fila: f });
+  return [arriba, ...comp];
+}
+
+/** El local como el diagrama: 10 vitrinas alrededor y el Mueble Morado al centro. */
+export function planoInicial(): Plano {
+  const lugares: LugarMueble[] = ['izq-1', 'izq-2', 'izq-3', 'izq-4', 'arriba-izq', 'arriba-der', 'der-1', 'der-2', 'der-3', 'der-4'];
+  const vitrinas: Mueble[] = lugares.map((lugar, i) => ({ id: `v${i + 1}`, nombre: `Vitrina ${i + 1}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(`v${i + 1}`) }));
+  const morado: Mueble = { id: 'morado', nombre: 'Mueble Morado', tipo: 'mueble', lugar: 'centro', espacios: interiorMuebleMorado('morado') };
+  return { muebles: [...vitrinas, morado], conteo: {} };
+}
+
+/** Plano leído de Firestore (tolerante a datos incompletos). */
+export function normalizarPlano(crudo: unknown): Plano | null {
+  if (!crudo || typeof crudo !== 'object') return null;
+  const c = crudo as Record<string, unknown>;
+  if (!Array.isArray(c.muebles)) return null;
+  const muebles = (c.muebles as Record<string, unknown>[]).map(m => ({
+    id: String(m.id), nombre: String(m.nombre ?? ''), tipo: m.tipo === 'mueble' ? 'mueble' as const : 'vitrina' as const,
+    lugar: (String(m.lugar ?? 'extra') as LugarMueble),
+    espacios: (Array.isArray(m.espacios) ? (m.espacios as Record<string, unknown>[]) : []).map(e => ({
+      id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
+      ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0
+    }))
+  }));
+  const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
+  return { muebles, conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
+}
+
+/** Repisas del mueble en orden: arriba, filas, abajo. */
+export function filasDe(m: Mueble): { fila: number; espacios: Espacio[] }[] {
+  const filas = [...new Set(m.espacios.map(e => e.fila))].sort((a, b) => a - b);
+  return filas.map(fila => ({ fila, espacios: m.espacios.filter(e => e.fila === fila) }));
+}
+
+export const piezasEnMueble = (p: Plano, m: Mueble) => m.espacios.reduce((s, e) => s + (p.conteo[e.id] ?? 0), 0);
+
+export function buscarEspacio(p: Plano, espacioId: string): { mueble: Mueble; espacio: Espacio } | null {
+  for (const m of p.muebles) {
+    const e = m.espacios.find(x => x.id === espacioId);
+    if (e) return { mueble: m, espacio: e };
+  }
+  return null;
+}
+
+/** Nombre para el siguiente espacio de ese tipo en el mueble ("Charola 13"). */
+export function siguienteNombre(m: Mueble, tipo: TipoEspacio): string {
+  const base = NOMBRE_TIPO[tipo];
+  const usados = m.espacios.filter(e => e.tipo === tipo).map(e => Number(e.nombre.replace(base, '').trim())).filter(n => Number.isFinite(n));
+  return `${base} ${Math.max(0, ...usados) + 1}`;
+}
+
+export const totalUbicado = (u: Pick<UbicacionPieza, 'lugares'> | null | undefined) =>
+  Object.values(u?.lugares ?? {}).reduce((s, n) => s + (Number(n) || 0), 0);
+
+/**
+ * Cambia las piezas de una variante en un espacio (+ coloca, − retira) sin
+ * pasar la existencia real. Pura: devuelve el nuevo reparto o el error.
+ */
+export function cambiarLugar(
+  u: Pick<UbicacionPieza, 'lugares'> | null, espacioId: string, delta: number, existencia: number
+): { ok: true; lugares: Record<string, number> } | { ok: false; error: string } {
+  const lugares = { ...(u?.lugares ?? {}) };
+  const actual = Number(lugares[espacioId]) || 0;
+  const nuevo = actual + delta;
+  if (!Number.isInteger(delta) || delta === 0) return { ok: false, error: 'Escribe cuántas piezas (1 o más).' };
+  if (nuevo < 0) return { ok: false, error: `Aquí solo hay ${actual}.` };
+  if (delta > 0) {
+    const ubicadas = totalUbicado(u);
+    const libres = existencia - ubicadas;
+    if (delta > libres) return { ok: false, error: libres > 0 ? `Solo quedan ${libres} sin ubicar de ${existencia} en existencia.` : `Todas las piezas en existencia (${existencia}) ya están ubicadas. Muévelas desde donde están.` };
+  }
+  if (nuevo === 0) delete lugares[espacioId];
+  else lugares[espacioId] = nuevo;
+  return { ok: true, lugares };
+}
