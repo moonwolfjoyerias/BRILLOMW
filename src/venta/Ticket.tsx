@@ -1,7 +1,7 @@
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
-import { fechaTicket, renglonCantidad, renglonPieza } from './ticketFormato';
+import { alfabetico, fechaTicket, renglonCantidad, renglonPieza } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
 
@@ -57,8 +57,9 @@ export function EncabezadoTienda() {
 
 export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho?: AnchoTicket }) {
   const ahorro = Math.round((v.totales.totalEtiqueta - v.totales.total) * 100) / 100;
-  const normales = v.lineas.filter(l => !l.garantia);
-  const garantias = v.lineas.filter(l => l.garantia);
+  // En orden alfabético (como pidió la tienda), en todos los tickets.
+  const normales = alfabetico(v.lineas.filter(l => !l.garantia));
+  const garantias = alfabetico(v.lineas.filter(l => l.garantia));
   return (
     <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
       {v.estado === 'cancelada' && <div className="t-centro t-fuerte">*** VENTA CANCELADA ***</div>}
@@ -101,7 +102,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
         <>
           <div className="t-linea" />
           <div className="t-centro t-fuerte">CAMBIO FISICO</div>
-          {v.cambioFisico.piezas.map((p, i) => (
+          {alfabetico(v.cambioFisico.piezas).map((p, i) => (
             <div key={i} className="t-art">
               <div>{renglonPieza({ categoria: p.categoria, colorOro: p.colorOro, nombre: p.nombre, variante: p.variante })}</div>
               <Fila izq={`1 PZ x ${MXN.format(p.precioEtiqueta)}${p.descuento ? ` (-${p.descuento}%)` : ''}`} der={MXN.format(p.valor)} />

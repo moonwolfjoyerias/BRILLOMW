@@ -110,3 +110,9 @@ export function renglonCantidad(l: Pick<LineaVendida, 'cantidad' | 'precioEtique
   const desc = l.descuentoAplicado > 0 ? ` (-${l.descuentoAplicado}%)` : '';
   return `${l.cantidad} ${unidad} x ${MXN.format(l.precioEtiqueta)}${desc}`;
 }
+
+/** Piezas en orden alfabético, por como salen escritas en el ticket. */
+export function alfabetico<T extends { categoria?: string; colorOro?: string; nombre: string; variante?: string }>(xs: T[]): T[] {
+  const texto = (x: T) => renglonPieza({ categoria: x.categoria ?? '', colorOro: x.colorOro ?? '', nombre: x.nombre, variante: x.variante ?? '' });
+  return [...xs].sort((a, b) => texto(a).localeCompare(texto(b), 'es', { numeric: true, sensitivity: 'base' }));
+}
