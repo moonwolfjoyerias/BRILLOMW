@@ -20,6 +20,7 @@ import { useTiposPago } from '../pagos/acciones';
 import { puede, veModulo } from '../sesion/permisos';
 import { db } from '../firebase';
 import { Stock } from './Stock';
+import { Vitrinas } from './Vitrinas';
 import { Vender } from './Vender';
 import { ListaDeseos } from './ListaDeseos';
 import { Actividad } from './Actividad';
@@ -116,8 +117,10 @@ function menuPara(perfil: PerfilUsuario): { titulo: string | null; items: Item[]
 
 /** Inventario: Productos y Stock en una sola sección con dos sub-pestañas. */
 function Inventario({ perfil }: { perfil: PerfilUsuario }) {
-  const opciones = ([['productos', 'Productos'], ['stock', 'Stock']] as const).filter(([k]) => veModulo(perfil, k));
-  const [sub, setSub] = useState<'productos' | 'stock'>(opciones[0]?.[0] ?? 'productos');
+  const base = ([['productos', 'Productos'], ['stock', 'Stock']] as const).filter(([k]) => veModulo(perfil, k));
+  // Vitrinas: el inventario recorrido como el local (lo ve quien ve el inventario).
+  const opciones: (readonly ['productos' | 'stock' | 'vitrinas', string])[] = base.length ? [...base, ['vitrinas', 'Vitrinas'] as const] : [];
+  const [sub, setSub] = useState<'productos' | 'stock' | 'vitrinas'>(opciones[0]?.[0] ?? 'productos');
   return (
     <section className="inventario">
       <div className="encabezado-seccion con-accion">
@@ -135,7 +138,7 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
           {opciones.map(([k, t]) => <button key={k} className={sub === k ? 'nav-boton activo' : 'nav-boton'} aria-current={sub === k ? 'page' : undefined} onClick={() => setSub(k)}>{t}</button>)}
         </nav>
       )}
-      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : <Stock perfil={perfil} embebido />}
+      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : sub === 'stock' ? <Stock perfil={perfil} embebido /> : <Vitrinas perfil={perfil} />}
     </section>
   );
 }
