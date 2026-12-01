@@ -1,6 +1,7 @@
 // Piezas extra de la caja: cambio físico (con su preticket), cambios
 // abiertos, garantías (primer y segundo cambio), ticket falso/presupuesto y
 // ticket de verificación. La venta misma vive en Vender.tsx.
+import { sonar } from '../caja/sonidos';
 import { useState, type FormEvent } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -9,11 +10,11 @@ import type { Producto } from '../pagina/producto';
 import { etiquetaVariante, codigosDe } from '../pagina/producto';
 import { leerMonto } from '../caja/turno';
 import { calcularTotales, precioUnitario, type ClienteVenta, type LineaCarrito } from '../venta/carrito';
-import { certificadosAEntregar, piezaDeCambio, piezaManual, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
+import { certificadosAEntregar, piezaDeCambio, piezaManual, piezaOtraVariante, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
 import { COL_GARANTIAS, lineaDeGarantia, normalizarFolio, piezaGarantia, validarCambio, valorPara, type Garantia, type PiezaGarantia } from '../venta/garantias';
 import { descartarCambio, guardarCambio } from '../venta/accionesVenta';
-import { EncabezadoTienda, Fila, type AnchoTicket } from '../venta/Ticket';
-import { fechaTicket, renglonPieza } from '../venta/ticketFormato';
+import { Fila, type AnchoTicket } from '../venta/Ticket';
+import { fechaTicket, renglonPieza, alfabetico } from '../venta/ticketFormato';
 import { doc, getDoc } from '../datos/firestore';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
@@ -42,16 +43,23 @@ export const porNombre = (productos: Producto[], texto: string, limite = 12) => 
   return out;
 };
 
+const normalTexto = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
 /** Campo "código de la pieza": escanear o escribir, y elegir variante si tiene varias. */
-export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, autoFocus }: {
+export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, onOtra, autoFocus }: {
   etiqueta: string;
   productos: Producto[];
   soloConExistencias?: boolean;
   onPieza: (p: Producto, varianteId: string) => void;
+  /** Si se da: se puede escribir una talla/medida/color que el artículo no tiene en el inventario. */
+  onOtra?: (p: Producto, variante: string) => void;
   autoFocus?: boolean;
 }) {
   const [codigo, setCodigo] = useState('');
   const [elegir, setElegir] = useState<Producto | null>(null);
+  const [talla, setTalla] = useState('');
+  const elegirVariante = (p: Producto, varianteId: string) => { sonar('aceptado'); onPieza(p, varianteId); setElegir(null); setTalla(''); setCodigo(''); };
+  const usarOtra = (p: Producto, t: string) => { sonar('aceptado'); onOtra!(p, t.trim()); setElegir(null); setTalla(''); setCodigo(''); };
   const [repetidos, setRepetidos] = useState<Producto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const tomar = (e: FormEvent) => {
@@ -64,7 +72,7 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, a
     if (!encontrados.length) {
       // Sin código exacto: se busca por nombre.
       const nombres = porNombre(productos, texto);
-      if (!nombres.length) return setError('No hay ningún producto con ese código ni con ese nombre.');
+      if (!nombres.length) { sonar('error'); return setError('No hay ningún producto con ese código ni con ese nombre.'); }
       setError(null);
       setPorTexto(true);
       return setRepetidos(nombres);
@@ -79,12 +87,14 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, a
   const usar = (p: Producto) => {
     setRepetidos([]);
     const vs = p.variantes.filter(v => !soloConExistencias || v.stock > 0);
-    if (!vs.length) return setError('Ese producto ya no tiene existencias.');
+    if (!vs.length) { sonar('advertencia'); return setError('Ese producto ya no tiene existencias.'); }
     setError(null);
-    if (vs.length === 1) {
+    // Con varias variantes (o si se puede poner otra talla) se elige; si no, entra directo.
+    if (vs.length === 1 && (!onOtra || (!vs[0].talla && !vs[0].color))) {
+      sonar('aceptado');
       onPieza(p, vs[0].id);
       setCodigo('');
-    } else setElegir(p);
+    } else { sonar('advertencia'); setTalla(''); setElegir(p); }
   };
   return (
     <form className="campo-pieza" onSubmit={tomar}>
@@ -102,16 +112,33 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, a
           {repetidos.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => usar(p)}>{p.nombre}{porTexto && p.codigo ? ` · ${p.codigo}` : ''}</button>)}
         </div>
       )}
-      {elegir && (
-        <div className="variantes-eleccion">
-          <span className="muted small">{elegir.nombre}: elige la variante</span>
-          {elegir.variantes.filter(v => !soloConExistencias || v.stock > 0).map(v => (
-            <button type="button" key={v.id} className="btn mini" onClick={() => { onPieza(elegir, v.id); setElegir(null); setCodigo(''); }}>
-              {etiquetaVariante(v) || 'Única'}
-            </button>
-          ))}
-        </div>
-      )}
+      {elegir && (() => {
+        const t = normalTexto(talla);
+        const todas = elegir.variantes.filter(v => !soloConExistencias || v.stock > 0);
+        const exactas = todas.filter(v => [v.talla, v.color, etiquetaVariante(v)].some(x => normalTexto(x) === t));
+        const visibles = !t ? todas : exactas.length ? exactas : todas.filter(v => normalTexto(etiquetaVariante(v)).includes(t));
+        return (
+          <div className="variantes-eleccion">
+            <span className="muted small">{elegir.nombre}: elige la talla/medida/color{onOtra ? ' (o escribe una que no esté)' : ''}</span>
+            <input type="search" value={talla} onChange={e => setTalla(e.target.value)} autoFocus placeholder="Escribe y presiona Enter" aria-label="Talla, medida o color"
+              onKeyDown={e => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (visibles.length === 1 && (exactas.length === 1 || !onOtra)) elegirVariante(elegir, visibles[0].id);
+                else if (onOtra && talla.trim() && !exactas.length) usarOtra(elegir, talla);
+                else sonar('error');
+              }} />
+            {visibles.map(v => (
+              <button type="button" key={v.id} className="btn mini" onClick={() => elegirVariante(elegir, v.id)}>
+                {etiquetaVariante(v) || 'Única'}
+              </button>
+            ))}
+            {onOtra && talla.trim() && !exactas.length && (
+              <button type="button" className="btn mini primario" onClick={() => usarOtra(elegir, talla)}>Usar "{talla.trim()}" (no está en el inventario)</button>
+            )}
+          </div>
+        );
+      })()}
       {error && <p className="error small">{error}</p>}
     </form>
   );
@@ -154,7 +181,8 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
           <button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button>
         </div>
         <p className="muted small">Solo piezas intactas y con etiqueta. Cada pieza vale su precio de hoy con su descuento. El cambio queda abierto hasta cerrar la venta: se pueden agregar más piezas.</p>
-        <CampoPieza etiqueta="Pieza que deja" productos={productos} onPieza={(p, v) => setPiezas(x => [...x, piezaDeCambio(p, v)])} autoFocus />
+        <CampoPieza etiqueta="Pieza que deja" productos={productos} onPieza={(p, v) => setPiezas(x => [...x, piezaDeCambio(p, v)])}
+          onOtra={(p, t) => setPiezas(x => [...x, piezaOtraVariante(p, t)])} autoFocus />
         {!manual ? (
           <button className="btn mini" onClick={() => setManual(true)}>La pieza ya no está en el catálogo</button>
         ) : (
@@ -184,7 +212,7 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
             <li key={p.clave} className="linea">
               <div className="linea-desc">
                 <strong>{p.nombre}{p.variante ? ` · ${p.variante}` : ''}</strong>
-                <span className="muted small">{p.codigo || 'Fuera de catálogo (no regresa al inventario)'} · {dinero(p.precioEtiqueta)}{p.descuento ? ` −${p.descuento}%` : ''}</span>
+                <span className="muted small">{!p.codigo ? 'Fuera de catálogo (no regresa al inventario)' : !p.varianteId ? `${p.codigo} · esa talla/color no está en el inventario (no regresa sola)` : p.codigo} · {dinero(p.precioEtiqueta)}{p.descuento ? ` −${p.descuento}%` : ''}</span>
               </div>
               <strong className="linea-importe">{dinero(p.valor)}</strong>
               <button className="btn mini" onClick={() => setPiezas(x => x.filter(y => y.clave !== p.clave))}>Quitar</button>
@@ -412,8 +440,6 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
   const diferencia = Math.round((totales.total - aFavor) * 100) / 100;
   return (
     <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
-      <EncabezadoTienda />
-      <div className="t-espacio" />
       <div className="t-centro t-fuerte">{carrito.length ? 'PRESUPUESTO' : 'CAMBIO FISICO'}</div>
       <div className="t-centro">No es comprobante de pago</div>
       <div>{fechaTicket(new Date().toISOString())}</div>
@@ -425,7 +451,7 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
         <>
           <div className="t-linea" />
           <div className="t-fuerte">Piezas que deja:</div>
-          {cambio.map((p, i) => (
+          {alfabetico(cambio).map((p, i) => (
             <div key={i} className="t-art">
               <div>{renglonPieza({ categoria: p.categoria, colorOro: p.colorOro, nombre: p.nombre, variante: p.variante })}</div>
               <Fila izq={`1 PZ x ${MXN.format(p.precioEtiqueta)}${p.descuento ? ` (-${p.descuento}%)` : ''}`} der={MXN.format(p.valor)} />
@@ -438,7 +464,7 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
         <>
           <div className="t-linea" />
           <div className="t-fuerte">Artículos:</div>
-          {carrito.map((l, i) => (
+          {alfabetico(carrito).map((l, i) => (
             <div key={i} className="t-art">
               <div>{l.garantia ? 'GARANTIA · ' : ''}{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
               <Fila izq={`${l.cantidad} PZ x ${MXN.format(precioUnitario(l, cliente))}`} der={MXN.format(precioUnitario(l, cliente) * l.cantidad)} />
@@ -459,14 +485,11 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
 
 /** Ticket de verificación: una casilla por cada pieza (no por modelo) y línea para quien verificó. */
 export function TicketVerificacion({ cliente, carrito, cambio = [], ancho }: { cliente: ClienteVenta; carrito: LineaCarrito[]; cambio?: PiezaCambio[]; ancho: AnchoTicket }) {
-  const piezas = carrito.filter(l => !l.esServicio).flatMap(l => Array.from({ length: l.cantidad }, () => l));
+  const piezas = alfabetico(carrito.filter(l => !l.esServicio)).flatMap(l => Array.from({ length: l.cantidad }, () => l));
   const cert = certificadosAEntregar(carrito, cambio);
   return (
     <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
-      <div className="t-centro">
-        <img src="./imagotipo-ticket.jpg" alt="" className="t-imagotipo" />
-        <div className="t-fuerte">TICKET DE VERIFICACION</div>
-      </div>
+      <div className="t-centro t-fuerte">TICKET DE VERIFICACION</div>
       <div>{fechaTicket(new Date().toISOString())} · {cliente.nombre}</div>
       <div className="t-espacio" />
       <div>Verificó: ______________________</div>

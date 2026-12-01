@@ -72,6 +72,28 @@ export function piezaDeCambio(p: Producto, varianteId: string, ahora = Date.now(
 }
 
 /**
+ * Pieza del catálogo con una talla/medida/color que no está en el
+ * inventario (se escribe a mano). Cuenta con el precio del artículo, pero
+ * no regresa sola al inventario: no hay variante a la cual sumarla.
+ */
+export function piezaOtraVariante(p: Producto, variante: string, ahora = Date.now()): PiezaCambio {
+  return {
+    clave: `${p.id}|otra|${ahora}`,
+    productoId: p.id,
+    varianteId: null,
+    codigo: p.codigo,
+    nombre: p.nombre,
+    categoria: p.categoria,
+    colorOro: p.colorOro,
+    variante: variante.trim(),
+    precioEtiqueta: p.precioEtiqueta,
+    descuento: p.descuento,
+    valor: precioMayoreo(p),
+    material: p.material
+  };
+}
+
+/**
  * Pieza que ya no está en el catálogo (por ejemplo, comprada en tiempos de
  * Aronium): el cajero escribe su precio etiqueta y el descuento. No puede
  * regresar al inventario porque no hay producto al cual sumarla.
