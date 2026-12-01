@@ -358,7 +358,7 @@ textarea {
 }
 .btn.mini { min-height: 32px; padding: 0 10px; font-size: 0.8rem; }
 .variantes-form { display: grid; gap: 8px; margin-bottom: 10px; }
-.variante-fila { display: grid; grid-template-columns: 2fr 1fr 1fr 1.4fr auto; gap: 8px; align-items: center; }
+.variante-fila { display: grid; grid-template-columns: 1.8fr 0.8fr 0.8fr 1.2fr 1.6fr auto; gap: 8px; align-items: center; }
 .variante-fila.encabezado { font-size: 0.8rem; color: var(--mw-text-muted); font-weight: 500; }
 .pie-form { margin-top: 18px; }
 @media (max-width: 720px) {

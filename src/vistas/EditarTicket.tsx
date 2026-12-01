@@ -8,7 +8,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { MarcoModal } from './Modal';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
-import type { Producto } from '../pagina/producto';
+import { textoCodigos, type Producto } from '../pagina/producto';
 import { calcularTotales, clienteDesdePersona, lineaDeProducto, llevaReferencia, nombreMetodo, PUBLICO_GENERAL, type ClienteVenta, type LineaCarrito, type MetodoPago } from '../venta/carrito';
 import { metodosCapturables } from '../pagos/tipos';
 import { fechaLocal } from '../caja/turno';
@@ -44,7 +44,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const piezas = useMemo(() => {
     const q = normal(buscaPieza);
     if (q.length < 2) return [];
-    return productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${p.codigo}`).includes(q)).slice(0, 8);
+    return productos.filter(p => normal(`${p.nombre} ${p.nombreNoem} ${textoCodigos(p)}`).includes(q)).slice(0, 8);
   }, [buscaPieza, productos]);
 
   const cantidad = (clave: string, n: number) => setCarrito(c => c.map(l => (l.clave === clave ? { ...l, cantidad: Math.max(1, l.cantidad + n) } : l)));

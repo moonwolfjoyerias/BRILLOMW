@@ -34,12 +34,16 @@ export interface VarianteProducto {
   stock: number;
   /** Foto de producto.galeria; null = usa la foto principal. */
   fotoId: string | null;
+  /** Código propio de esta variante (opcional): al escanearlo se agrega esta variante directo. */
+  codigo?: string;
 }
 
 export interface Producto {
   id: string;
   /** Nombre público: el que ven las clientas (catálogo, tickets, caja). */
   nombre: string;
+  /** Códigos adicionales del mismo artículo (etiquetas viejas, otro proveedor…): cualquiera lo encuentra. */
+  codigosExtra: string[];
   /** Nombre interno NOEM ("AA AM 27 MZ"): solo dentro de BRILLO y la tienda; también se busca por él. */
   nombreNoem: string;
   /** Importado de Aronium: su nombre se tomó como público provisional y falta revisarlo. */
@@ -126,12 +130,14 @@ export function normalizarProducto(id: string, crudo: Record<string, unknown>): 
     color: texto(v.color),
     talla: texto(v.talla),
     stock: Math.max(0, Math.floor(numero(v.stock))),
-    fotoId: v.fotoId ? texto(v.fotoId) : null
+    fotoId: v.fotoId ? texto(v.fotoId) : null,
+    ...(texto(v.codigo) ? { codigo: texto(v.codigo) } : {})
   }));
 
   return {
     id,
     nombre: texto(crudo.nombre),
+    codigosExtra: Array.isArray(crudo.codigosExtra) ? (crudo.codigosExtra as unknown[]).map(texto).filter(Boolean) : [],
     // Lo importado de Aronium antes de tener NOEM: su nombre de Aronium es el NOEM
     // y el público queda pendiente de revisar (hasta que alguien lo guarde).
     nombreNoem: texto(crudo.nombreNoem) || (crudo.grupoAronium !== undefined ? texto(crudo.nombre) : ''),
@@ -162,6 +168,33 @@ export function normalizarProducto(id: string, crudo: Record<string, unknown>): 
 /** Mismo texto que etiquetaVariante() de la página. */
 export function etiquetaVariante(v: Pick<VarianteProducto, 'color' | 'talla'>): string {
   return [v.color, v.talla].filter(Boolean).join(' · ') || 'Única';
+}
+
+const normalCodigo = (c: string) => c.trim().toLowerCase().replace(/\s+/g, '');
+
+/** Todos los códigos del artículo: principal, adicionales y de sus variantes. */
+export function codigosDe(p: Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>): string[] {
+  return [p.codigo, ...(p.codigosExtra ?? []), ...p.variantes.map(v => v.codigo ?? '')].map(c => c.trim()).filter(Boolean);
+}
+
+/** Texto con todos los códigos, para los buscadores. */
+export const textoCodigos = (p: Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>) => codigosDe(p).join(' ');
+
+/**
+ * Artículo (y variante, si el código es de una variante) que tiene ese código.
+ * Sin distinguir mayúsculas ni espacios.
+ */
+export function buscarPorCodigo<P extends Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>>(productos: P[], codigo: string): { producto: P; varianteId: string | null } | null {
+  const c = normalCodigo(codigo);
+  if (!c) return null;
+  for (const p of productos) {
+    const v = p.variantes.find(x => x.codigo && normalCodigo(x.codigo) === c);
+    if (v) return { producto: p, varianteId: v.id };
+  }
+  for (const p of productos) {
+    if ((p.codigo && normalCodigo(p.codigo) === c) || (p.codigosExtra ?? []).some(x => normalCodigo(x) === c)) return { producto: p, varianteId: null };
+  }
+  return null;
 }
 
 export function stockTotal(p: Pick<Producto, 'variantes'>): number {
