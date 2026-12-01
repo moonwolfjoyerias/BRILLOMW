@@ -1,23 +1,36 @@
-// Inventario → "Importar de Aronium": sube el CSV del inventario de
-// Aronium, enseña qué se va a hacer, pregunta por los códigos parecidos y
-// escribe todo. Se puede volver a subir el archivo cuando se quiera: lo que
-// ya existe se actualiza y no se duplica.
-import { useMemo, useState } from 'react';
+// Inventario → "Carga masiva de inventario": sube el CSV del inventario (el
+// formato de Aronium: Name, SKU, Quantity…), enseña qué se va a hacer,
+// pregunta por los códigos parecidos y escribe todo. Si el archivo es una
+// foto de cierta hora, se puede descontar lo que BRILLO movió después
+// (ventas, cambios, apartados…). Se puede volver a subir: no se duplica nada.
+import { useEffect, useMemo, useState } from 'react';
+import { collection, getDocs, query, where } from '../datos/firestore';
+import { COL_MOVIMIENTOS_STOCK } from '../stock/modelo';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { Producto } from '../pagina/producto';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { leerInventario, planear, type FilaAronium, type PlanImportacion } from '../importar/aronium';
+import { ajustarFila, ajustarPlan, leerInventario, netoMovimientos, planear, type FilaAronium } from '../importar/aronium';
 import { aplicarImportacion, type Avance, type Decision } from '../importar/aplicar';
 import { MarcoModal } from './Modal';
 
 const plural = (n: number, uno: string, varios: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? uno : varios}`;
+/** Hoy a las 00:00 en formato de <input type="datetime-local">. */
+function hoyInicio(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:00`;
+}
 
 function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
   const catalogo = useCatalogo();
   const [archivo, setArchivo] = useState('');
-  const [plan, setPlan] = useState<PlanImportacion | null>(null);
+  const [filas, setFilas] = useState<FilaAronium[] | null>(null);
+  const [descontar, setDescontar] = useState(false);
+  const [desde, setDesde] = useState(hoyInicio);
+  const [netos, setNetos] = useState<Map<string, number> | null>(null);
+  const [movs, setMovs] = useState<{ cuantos: number; error?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Respuesta de cada código parecido: id del producto de BRILLO, o 'otro'. */
   const [respuestas, setRespuestas] = useState<Record<number, string>>({});
@@ -26,14 +39,38 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
   const enviando = avance !== null && resultado === null && error === null;
 
   async function leer(f: File | undefined) {
-    setError(null); setPlan(null); setRespuestas({}); setResultado(null); setAvance(null);
+    setError(null); setFilas(null); setRespuestas({}); setResultado(null); setAvance(null);
     if (!f) return;
     if (catalogo.estado !== 'listo') { setError('Espera a que cargue el catálogo y vuelve a elegir el archivo.'); return; }
     setArchivo(f.name);
     const r = leerInventario(await f.text());
     if ('error' in r) { setError(r.error); return; }
-    setPlan(planear(r.filas, catalogo.productos));
+    setFilas(r.filas);
   }
+
+  // Movimientos de BRILLO desde la hora del archivo (para descontarlos).
+  useEffect(() => {
+    setNetos(null); setMovs(null);
+    if (!descontar || !desde) return;
+    const iso = new Date(desde).toISOString();
+    let vivo = true;
+    getDocs(query(collection(db, COL_MOVIMIENTOS_STOCK), where('fecha', '>=', iso)))
+      .then(s => {
+        if (!vivo) return;
+        const lista = s.docs.map(d => d.data() as { productoId: string; varianteId: string; cantidad: number; nota?: string });
+        setNetos(netoMovimientos(lista));
+        setMovs({ cuantos: lista.length });
+      })
+      .catch(() => vivo && setMovs({ cuantos: 0, error: 'No se pudieron leer los movimientos de BRILLO. Revisa la conexión.' }));
+    return () => { vivo = false; };
+  }, [descontar, desde]);
+
+  const listoMovs = !descontar || (netos !== null);
+  const plan = useMemo(() => {
+    if (!filas || catalogo.estado !== 'listo' || !listoMovs) return null;
+    return ajustarPlan(planear(filas, catalogo.productos), descontar ? netos : null);
+  }, [filas, catalogo, descontar, netos, listoMovs]);
+  const descontados = useMemo(() => (plan?.acciones ?? []).filter(a => a.fila.descontado).length, [plan]);
 
   const cuenta = useMemo(() => {
     const c = { nuevo: 0, actualizar: 0, igual: 0, parecido: 0 };
@@ -62,7 +99,8 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
       else if (a.tipo === 'actualizar') decisiones.push({ fila: a.fila, producto: a.producto });
       else {
         const r = respuestas[a.fila.renglon];
-        decisiones.push({ fila: a.fila, producto: r === 'otro' ? null : productos.get(r) ?? null });
+        const producto = r === 'otro' ? null : productos.get(r) ?? null;
+        decisiones.push({ fila: ajustarFila(a.fila, producto, descontar ? netos : null), producto });
       }
     }
     if (!decisiones.length) { setResultado('No hay nada que cambiar: BRILLO ya tiene el inventario igual que el archivo.'); return; }
@@ -74,11 +112,11 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
   }
 
   return (
-    <MarcoModal titulo="Importar inventario de Aronium" onCerrar={onCerrar} enviando={enviando} clase="modal-amplio">
+    <MarcoModal titulo="Carga masiva de inventario" onCerrar={onCerrar} enviando={enviando} clase="modal-amplio">
       {!resultado && (
         <>
           <p className="muted small">
-            Sube el archivo CSV que exporta Aronium (Productos → Exportar). Si el código ya existe se actualizan precio, existencia y mínimo
+            Sube el archivo CSV del inventario (columnas Name, ProductGroup, SKU, Price, Quantity…, como el que exportaba Aronium). Si el código ya existe se actualizan precio, existencia y mínimo
             (fotos, nombre y "mostrar en catálogo" se quedan igual); si no existe se da de alta como <strong>solo tienda</strong>. Las existencias
             negativas se ponen en 0. Puedes volver a subirlo cuando quieras: no se duplica nada.
           </p>
@@ -86,6 +124,24 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
             <span>Archivo de inventario (.csv)</span>
             <input type="file" accept=".csv,text/csv" disabled={enviando} onChange={e => void leer(e.target.files?.[0])} />
           </label>
+          <label className="check">
+            <input type="checkbox" checked={descontar} disabled={enviando} onChange={e => setDescontar(e.target.checked)} />
+            El archivo es el inventario de una hora anterior: descontar lo que BRILLO movió desde entonces
+          </label>
+          {descontar && (
+            <div className="campo-desde">
+              <label className="campo">
+                <span>Hora del inventario del archivo</span>
+                <input type="datetime-local" value={desde} max={hoyInicio().slice(0, 10) + 'T23:59'} disabled={enviando} onChange={e => setDesde(e.target.value)} />
+              </label>
+              <p className="muted small">
+                A la cantidad del archivo se le restan las ventas y apartados hechos desde esa hora, y se le suma lo que regresó (cambios físicos, cancelaciones)
+                y las entradas. Solo aplica a productos de una variante.
+                {movs && !movs.error && <> Movimientos encontrados: <strong>{movs.cuantos.toLocaleString('es-MX')}</strong>.</>}
+              </p>
+              {movs?.error && <p className="error" role="alert">{movs.error}</p>}
+            </div>
+          )}
         </>
       )}
       {catalogo.estado === 'cargando' && <p className="muted">Cargando catálogo…</p>}
@@ -100,6 +156,7 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
           </ul>
           <p className="muted small">
             {archivo} · {plural(plan.acciones.length + plan.repetidos.length, 'renglón', 'renglones')}
+            {descontar ? ` · ${plural(descontados, 'producto ajustado', 'productos ajustados')} por lo que se movió en BRILLO` : ''}
             {plan.negativos ? ` · ${plural(plan.negativos, 'existencia negativa queda', 'existencias negativas quedan')} en 0` : ''}
             {plan.repetidos.length ? ` · ${plural(plan.repetidos.length, 'renglón se omite', 'renglones se omiten')} porque su código ya venía antes en el archivo (${plan.repetidos.slice(0, 5).map(f => f.codigo).join(', ')}${plan.repetidos.length > 5 ? '…' : ''})` : ''}
           </p>
@@ -133,7 +190,7 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
               <summary>Ver lo que se actualiza</summary>
               <ul className="lista-cambios">
                 {plan.acciones.flatMap(a => (a.tipo === 'actualizar' ? [a] : [])).slice(0, 200).map(a => (
-                  <li key={a.fila.renglon}><strong>{a.producto.nombre}</strong> <span className="muted small">({a.fila.codigo}): {a.cambios.join(', ')}</span></li>
+                  <li key={a.fila.renglon}><strong>{a.producto.nombre}</strong> <span className="muted small">({a.fila.codigo}): {a.cambios.join(', ')}{a.fila.descontado ? ` (archivo ${a.fila.cantidad - a.fila.descontado}, movido en BRILLO ${a.fila.descontado > 0 ? '+' : ''}${a.fila.descontado})` : ''}</span></li>
                 ))}
               </ul>
             </details>
@@ -160,7 +217,7 @@ export function BotonImportarAronium({ perfil }: { perfil: PerfilUsuario }) {
   const [abierto, setAbierto] = useState(false);
   return (
     <>
-      <button className="btn" onClick={() => setAbierto(true)}>Importar de Aronium</button>
+      <button className="btn" onClick={() => setAbierto(true)}>Carga masiva</button>
       {abierto && <ModalImportar perfil={perfil} onCerrar={() => setAbierto(false)} />}
     </>
   );

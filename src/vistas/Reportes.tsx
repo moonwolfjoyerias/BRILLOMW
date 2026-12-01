@@ -53,7 +53,7 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
     grupoHoja('Por cliente', r.porCliente),
     grupoHoja('Por usuario', r.porUsuario),
     grupoHoja('Por caja', r.porCaja, nombreCaja),
-    { nombre: 'Más vendidas', columnas: [{ titulo: 'Pieza', ancho: 34 }, { titulo: 'Código', ancho: 18 }, { titulo: 'Piezas', ancho: 10 }, { titulo: 'Importe', ancho: 14 }], filas: r.masVendidas.map(p => [p.nombre, p.codigo, p.piezas, { dinero: p.importe }]) },
+    { nombre: 'Piezas vendidas', columnas: [{ titulo: 'Pieza', ancho: 34 }, { titulo: 'Código', ancho: 18 }, { titulo: 'Piezas', ancho: 10 }, { titulo: 'Importe', ancho: 14 }], filas: r.masVendidas.map(p => [p.nombre, p.codigo, p.piezas, { dinero: p.importe }]) },
     { nombre: 'Mayoreo sin alta', columnas: [{ titulo: 'Nombre', ancho: 28 }, { titulo: 'Teléfono', ancho: 14 }, { titulo: 'Compras', ancho: 10 }, { titulo: 'Piezas', ancho: 10 }, { titulo: 'Total', ancho: 14 }, { titulo: 'Última compra', ancho: 14 }, { titulo: 'Tickets', ancho: 40 }], filas: r.sinAlta.map(f => [f.nombre, f.telefono, f.compras, f.piezas, { dinero: f.total }, f.ultima, f.folios.join(', ')]) },
     { nombre: 'Efectivo', columnas: [{ titulo: 'Fecha', ancho: 12 }, { titulo: 'Caja', ancho: 12 }, { titulo: 'Movimiento', ancho: 12 }, { titulo: 'Monto', ancho: 12 }, { titulo: 'Motivo', ancho: 34 }, { titulo: 'Quién', ancho: 20 }], filas: r.movimientos.map(m => [m.fecha, nombreCaja(m.caja), m.tipo === 'retiro' ? 'Salida' : 'Entrada', { dinero: m.monto }, m.motivo, m.por]) }
   ], `reportes-${desde}-a-${hasta}`);
@@ -92,7 +92,7 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
       <section className="reporte">
         <h3>Piezas más vendidas</h3>
         {r.masVendidas.length ? (
-          <ol>{r.masVendidas.map(p => <li key={p.nombre + p.codigo}>{p.nombre} <span className="muted small">{p.codigo}</span> · {n(p.piezas)} pz · {$(p.importe)}</li>)}</ol>
+          <ol>{r.masVendidas.slice(0, 20).map(p => <li key={p.nombre + p.codigo}>{p.nombre} <span className="muted small">{p.codigo}</span> · {n(p.piezas)} pz · {$(p.importe)}</li>)}</ol>
         ) : <p className="muted">Sin ventas en el rango.</p>}
       </section>
 

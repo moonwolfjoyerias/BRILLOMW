@@ -15,7 +15,7 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
 import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
-  nuevoId, piezasEnMueble, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
+  NOMBRE_LADO, conLados, nuevoId, piezasEnMueble, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
 import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 
@@ -211,9 +211,26 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
   const [borrar, setBorrar] = useState(false);
   useEffect(() => setNombre(mueble.nombre), [mueble.nombre]);
   const filas = filasDe(mueble);
-  const repisas = filas.filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
   const tipoRepisa: TipoEspacio = mueble.tipo === 'mueble' ? 'compartimento' : 'charola';
-  const agregar = (tipo: TipoEspacio, fila: number) => void onEditar(p => cambiarMueble(p, mueble.id, m => ({ ...m, espacios: [...m.espacios, { id: nuevoId('e'), nombre: siguienteNombre(m, tipo), tipo, fila }] })), `${NOMBRE_TIPO[tipo].toLowerCase()} nueva en ${mueble.nombre}`);
+  const agregar = (tipo: TipoEspacio, fila: number, lado?: Lado) => void onEditar(p => cambiarMueble(p, mueble.id, m => ({
+    ...m, espacios: [...m.espacios, { id: nuevoId('e'), nombre: siguienteNombre(m, tipo, lado), tipo, fila, ...(lado ? { lado } : {}) }]
+  })), `${NOMBRE_TIPO[tipo].toLowerCase()} nueva en ${mueble.nombre}${lado ? ` (${NOMBRE_LADO[lado].toLowerCase()})` : ''}`);
+  const boton = (e: Espacio) => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />;
+  /** Repisas de todo el mueble o de un lado (Mueble Morado). */
+  const repisasDe = (lado?: Lado) => {
+    const repisas = filasDe(mueble, lado).filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
+    return (
+      <>
+        {repisas.map(f => (
+          <div key={f.fila} className="repisa" style={{ gridTemplateColumns: `repeat(${f.espacios.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
+            {f.espacios.map(boton)}
+            {editar && <button className="agregar-espacio" onClick={() => agregar(f.espacios[0]?.tipo ?? tipoRepisa, f.fila, lado)} aria-label="Agregar espacio a esta repisa">+</button>}
+          </div>
+        ))}
+        {editar && <button className="agregar-espacio repisa-nueva" onClick={() => agregar(tipoRepisa, Math.max(-1, ...repisas.map(r => r.fila)) + 1, lado)}>+ Repisa</button>}
+      </>
+    );
+  };
   const piezas = piezasEnMueble(plano, mueble);
   return (
     <section className="interior" aria-label={mueble.nombre}>
@@ -231,20 +248,23 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
       <div className={`mueble-int ${mueble.tipo}`}>
         {(filas.some(f => f.fila === FILA_ARRIBA) || editar) && (
           <div className="fila-arriba">
-            {filas.find(f => f.fila === FILA_ARRIBA)?.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
+            {filas.find(f => f.fila === FILA_ARRIBA)?.espacios.map(boton)}
             {editar && <button className="agregar-espacio" onClick={() => agregar('zona', FILA_ARRIBA)}>+ Zona arriba</button>}
           </div>
         )}
-        {repisas.map(f => (
-          <div key={f.fila} className="repisa" style={{ gridTemplateColumns: `repeat(${f.espacios.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
-            {f.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
-            {editar && <button className="agregar-espacio" onClick={() => agregar(f.espacios[0]?.tipo ?? tipoRepisa, f.fila)} aria-label="Agregar espacio a esta repisa">+</button>}
+        {conLados(mueble) ? (
+          <div className="lados">
+            {(['izq', 'der'] as const).map(l => (
+              <div key={l} className="lado" role="group" aria-label={NOMBRE_LADO[l]}>
+                <span className="lado-titulo">{NOMBRE_LADO[l]}</span>
+                {repisasDe(l)}
+              </div>
+            ))}
           </div>
-        ))}
-        {editar && <button className="agregar-espacio repisa-nueva" onClick={() => agregar(tipoRepisa, Math.max(-1, ...repisas.map(r => r.fila)) + 1)}>+ Repisa</button>}
+        ) : repisasDe()}
         {(filas.some(f => f.fila === FILA_ABAJO) || (editar && mueble.tipo === 'vitrina')) && (
           <div className="fila-cajas">
-            {filas.find(f => f.fila === FILA_ABAJO)?.espacios.map(e => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />)}
+            {filas.find(f => f.fila === FILA_ABAJO)?.espacios.map(boton)}
             {editar && <button className="agregar-espacio" onClick={() => agregar('caja', FILA_ABAJO)}>+ Caja</button>}
           </div>
         )}
@@ -301,7 +321,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
     <aside className="panel-espacio" aria-label={`Artículos de ${espacio.nombre}`}>
       <div className="panel-cabeza">
         <div>
-          <span className="muted small">{mueble.nombre} · {NOMBRE_TIPO[espacio.tipo]}</span>
+          <span className="muted small">{mueble.nombre}{espacio.lado ? ` · ${NOMBRE_LADO[espacio.lado]}` : ''} · {NOMBRE_TIPO[espacio.tipo]}</span>
           <h2>{espacio.nombre}</h2>
           {espacio.etiqueta && <span className="espacio-etiqueta">{espacio.etiqueta}</span>}
         </div>

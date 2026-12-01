@@ -31,6 +31,8 @@ export interface FilaAronium {
   servicio: boolean;
   /** El código venía dañado por Excel ("4.12103E+11") o era "0": se importa sin código y se reconoce por nombre. */
   codigoDanado?: string;
+  /** Neto de lo que BRILLO movió después de la hora del archivo (ya sumado a cantidad). */
+  descontado?: number;
 }
 
 /** Códigos que Excel convierte a notación científica (pierden dígitos) o "0": no sirven para reconocer el producto. */
@@ -302,4 +304,49 @@ export function cambiosProducto(actual: Record<string, unknown>, fila: FilaAroni
   if (!actual.categoria && g.categoria) cambio.categoria = g.categoria;
   if (!Number(actual.descuento) && g.descuento) cambio.descuento = g.descuento;
   return cambio;
+}
+
+// ---------------------------------------------------------------- carga masiva
+// El archivo es una foto del inventario a cierta hora. Lo que BRILLO movió
+// después (ventas, cambios físicos, cancelaciones, apartados, entradas) ya
+// quedó en brilloMovimientosStock: se suma a la cantidad del archivo para no
+// "revivir" piezas vendidas. Los movimientos de otras cargas no cuentan.
+
+/** Notas con que las cargas masivas anotan sus movimientos. */
+export const NOTAS_CARGA = ['Importación de Aronium', 'Carga masiva de inventario'];
+
+export const claveVariante = (productoId: string, varianteId: string) => `${productoId}__${varianteId}`;
+
+/** Neto (+ entra, − sale) por producto y variante. */
+export function netoMovimientos(movs: { productoId: string; varianteId: string; cantidad: number; nota?: string }[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const x of movs) {
+    if (x.nota && NOTAS_CARGA.includes(x.nota)) continue;
+    const n = Number(x.cantidad) || 0;
+    if (!n) continue;
+    const k = claveVariante(x.productoId, x.varianteId);
+    m.set(k, (m.get(k) ?? 0) + n);
+  }
+  return m;
+}
+
+/** La fila con su existencia ya ajustada por lo que se movió después (solo productos de una variante). */
+export function ajustarFila(fila: FilaAronium, producto: Producto | null, netos: Map<string, number> | null): FilaAronium {
+  if (!netos || !producto || producto.servicio || producto.variantes.length !== 1) return fila;
+  const neto = netos.get(claveVariante(producto.id, producto.variantes[0].id)) ?? 0;
+  if (!neto) return fila;
+  return { ...fila, cantidad: Math.max(0, fila.cantidad + neto), descontado: neto };
+}
+
+/** El plan con las existencias ajustadas (y reclasificado: puede quedar "igual"). */
+export function ajustarPlan(plan: PlanImportacion, netos: Map<string, number> | null): PlanImportacion {
+  if (!netos) return plan;
+  const acciones = plan.acciones.map((a): Accion => {
+    if (a.tipo !== 'actualizar' && a.tipo !== 'igual') return a;
+    const fila = ajustarFila(a.fila, a.producto, netos);
+    if (fila === a.fila) return a;
+    const cambios = cambiosDe(fila, a.producto);
+    return cambios.length ? { tipo: 'actualizar', fila, producto: a.producto, cambios } : { tipo: 'igual', fila, producto: a.producto };
+  });
+  return { ...plan, acciones };
 }

@@ -22,7 +22,12 @@ export interface Espacio {
   /** Etiqueta libre (Exhibidor, Bolsas de regalo, Anillos…). */
   etiqueta?: string;
   fila: number;
+  /** Lado del mueble (Mueble Morado: izquierdo y derecho; la parte de arriba es de los dos). */
+  lado?: Lado;
 }
+
+export type Lado = 'izq' | 'der';
+export const NOMBRE_LADO: Record<Lado, string> = { izq: 'Lado izquierdo', der: 'Lado derecho' };
 
 /** Lugar del mueble en el plano del local (como el diagrama de referencia). */
 export type LugarMueble =
@@ -76,17 +81,24 @@ export function interiorVitrina(prefijo: string): Espacio[] {
   return [...charolas, ...cajas];
 }
 
-/** Mueble Morado: espacio arriba y 3 repisas de 3; sin cajas abajo. */
+/** Mueble Morado: parte de arriba (de los dos lados) y, en cada lado, 3 repisas de 3; sin cajas abajo. */
 export function interiorMuebleMorado(prefijo: string): Espacio[] {
   const arriba: Espacio = { id: `${prefijo}-arriba`, nombre: 'Parte de arriba', tipo: 'zona', fila: FILA_ARRIBA };
   const comp: Espacio[] = [];
-  for (let f = 0; f < 3; f++) for (let c = 0; c < 3; c++) comp.push({ id: `${prefijo}-e${f * 3 + c + 1}`, nombre: `Espacio ${f * 3 + c + 1}`, tipo: 'compartimento', fila: f });
+  for (const lado of ['izq', 'der'] as const) {
+    const base = lado === 'izq' ? 'Izquierda' : 'Derecha';
+    for (let f = 0; f < 3; f++) for (let c = 0; c < 3; c++) {
+      const n = f * 3 + c + 1;
+      comp.push({ id: `${prefijo}-${lado}${n}`, nombre: `${base} ${n}`, tipo: 'compartimento', fila: f, lado });
+    }
+  }
   return [arriba, ...comp];
 }
 
 /** El local como el diagrama: 10 vitrinas alrededor y el Mueble Morado al centro. */
 export function planoInicial(): Plano {
-  const lugares: LugarMueble[] = ['izq-1', 'izq-2', 'izq-3', 'izq-4', 'arriba-izq', 'arriba-der', 'der-1', 'der-2', 'der-3', 'der-4'];
+  // Vitrinas 1–4 a la izquierda de abajo hacia arriba, 5–6 arriba y 7–10 a la derecha de arriba hacia abajo.
+  const lugares: LugarMueble[] = ['izq-4', 'izq-3', 'izq-2', 'izq-1', 'arriba-izq', 'arriba-der', 'der-1', 'der-2', 'der-3', 'der-4'];
   const vitrinas: Mueble[] = lugares.map((lugar, i) => ({ id: `v${i + 1}`, nombre: `Vitrina ${i + 1}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(`v${i + 1}`) }));
   const morado: Mueble = { id: 'morado', nombre: 'Mueble Morado', tipo: 'mueble', lugar: 'centro', espacios: interiorMuebleMorado('morado') };
   return { muebles: [...vitrinas, morado], conteo: {} };
@@ -102,18 +114,23 @@ export function normalizarPlano(crudo: unknown): Plano | null {
     lugar: (String(m.lugar ?? 'extra') as LugarMueble),
     espacios: (Array.isArray(m.espacios) ? (m.espacios as Record<string, unknown>[]) : []).map(e => ({
       id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
-      ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0
+      ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0,
+      ...(e.lado === 'izq' || e.lado === 'der' ? { lado: e.lado as Lado } : {})
     }))
   }));
   const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
   return { muebles, conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
 }
 
-/** Repisas del mueble en orden: arriba, filas, abajo. */
-export function filasDe(m: Mueble): { fila: number; espacios: Espacio[] }[] {
-  const filas = [...new Set(m.espacios.map(e => e.fila))].sort((a, b) => a - b);
-  return filas.map(fila => ({ fila, espacios: m.espacios.filter(e => e.fila === fila) }));
+/** Repisas del mueble en orden: arriba, filas, abajo (de un lado, si se pide). */
+export function filasDe(m: Mueble, lado?: Lado): { fila: number; espacios: Espacio[] }[] {
+  const es = lado ? m.espacios.filter(e => e.lado === lado) : m.espacios;
+  const filas = [...new Set(es.map(e => e.fila))].sort((a, b) => a - b);
+  return filas.map(fila => ({ fila, espacios: es.filter(e => e.fila === fila) }));
 }
+
+/** ¿El mueble está dividido en lado izquierdo y derecho? */
+export const conLados = (m: Mueble) => m.espacios.some(e => e.lado);
 
 export const piezasEnMueble = (p: Plano, m: Mueble) => m.espacios.reduce((s, e) => s + (p.conteo[e.id] ?? 0), 0);
 
@@ -125,10 +142,10 @@ export function buscarEspacio(p: Plano, espacioId: string): { mueble: Mueble; es
   return null;
 }
 
-/** Nombre para el siguiente espacio de ese tipo en el mueble ("Charola 13"). */
-export function siguienteNombre(m: Mueble, tipo: TipoEspacio): string {
-  const base = NOMBRE_TIPO[tipo];
-  const usados = m.espacios.filter(e => e.tipo === tipo).map(e => Number(e.nombre.replace(base, '').trim())).filter(n => Number.isFinite(n));
+/** Nombre para el siguiente espacio de ese tipo en el mueble ("Charola 13", "Izquierda 10"). */
+export function siguienteNombre(m: Mueble, tipo: TipoEspacio, lado?: Lado): string {
+  const base = lado && tipo !== 'zona' ? (lado === 'izq' ? 'Izquierda' : 'Derecha') : NOMBRE_TIPO[tipo];
+  const usados = m.espacios.filter(e => (lado && tipo !== 'zona' ? e.lado === lado : e.tipo === tipo)).map(e => Number(e.nombre.replace(base, '').trim())).filter(n => Number.isFinite(n));
   return `${base} ${Math.max(0, ...usados) + 1}`;
 }
 

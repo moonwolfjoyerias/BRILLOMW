@@ -1717,3 +1717,9 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
   .mueble-svg, .mueble-extra, .espacio { transition: none; }
   .mueble-svg.eligiendo, .mueble-extra.eligiendo, .espacio.seleccionado { transform: none; }
 }
+.lados { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+.lado { display: grid; gap: 10px; align-content: start; padding: 0 10px; min-width: 0; }
+.lado:first-child { padding-left: 0; border-right: 4px solid var(--mw-purple); }
+.lado:last-child { padding-right: 0; }
+.lado-titulo { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mw-purple); text-align: center; }
+@media (max-width: 560px) { .lados { grid-template-columns: minmax(0, 1fr); gap: 14px; } .lado { padding: 0; } .lado:first-child { border-right: 0; border-bottom: 4px solid var(--mw-purple); padding-bottom: 12px; } }

@@ -1,4 +1,4 @@
-// Escribe la importación de Aronium en lotes: productos nuevos y
+// Escribe la carga masiva de inventario en lotes: productos nuevos y
 // actualizados, su movimiento de existencia, el resumen del catálogo de la
 // página (una escritura por parte en cada lote) y un registro en Actividad.
 import { collection, doc, getDocs, setDoc, writeBatch, type Firestore } from '../datos/firestore';
@@ -32,7 +32,7 @@ export async function aplicarImportacion(
 ): Promise<{ ok: true; nuevos: number; actualizados: number } | { ok: false; error: string; hechos: number }> {
   const ahora = new Date();
   const fecha = ahora.toISOString();
-  const origen = `BRILLO (${equipo}) · importación Aronium`;
+  const origen = `BRILLO (${equipo}) · carga masiva`;
   const partes = await partesResumen(db);
 
   // El resumen actual (pocas lecturas) para escribir cada producto completo.
@@ -59,7 +59,7 @@ export async function aplicarImportacion(
       const d = productoNuevo(id, `v-${reloj}-${Math.random().toString(36).slice(2, 6)}`, fila, fecha, perfil.nombre, origen);
       const v = (d.variantes as Record<string, unknown>[])[0];
       const mov = fila.cantidad > 0 && !d.servicio
-        ? nuevoMovimiento({ productoId: id, varianteId: String(v.id), producto: fila.nombre, variante: '', codigo: fila.codigo, tipo: 'entrada', cantidad: fila.cantidad, antes: 0, despues: fila.cantidad, nota: 'Importación de Aronium', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
+        ? nuevoMovimiento({ productoId: id, varianteId: String(v.id), producto: fila.nombre, variante: '', codigo: fila.codigo, tipo: 'entrada', cantidad: fila.cantidad, antes: 0, despues: fila.cantidad, nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
         : null;
       return { id, nuevo: true, doc: d, resumen: productoLigero(d), mov };
     }
@@ -67,7 +67,7 @@ export async function aplicarImportacion(
     const cambio = cambiosProducto(actual, fila, fecha, perfil.nombre, origen);
     const antes = producto.variantes.length === 1 ? producto.variantes[0].stock : null;
     const mov = cambio.variantes && antes !== null && antes !== fila.cantidad
-      ? nuevoMovimiento({ productoId: producto.id, varianteId: producto.variantes[0].id, producto: producto.nombre, variante: '', codigo: producto.codigo, tipo: 'ajuste', cantidad: fila.cantidad - antes, antes, despues: fila.cantidad, motivo: 'Conteo físico', nota: 'Importación de Aronium', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
+      ? nuevoMovimiento({ productoId: producto.id, varianteId: producto.variantes[0].id, producto: producto.nombre, variante: '', codigo: producto.codigo, tipo: 'ajuste', cantidad: fila.cantidad - antes, antes, despues: fila.cantidad, motivo: 'Conteo físico', nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
       : null;
     return { id: producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: producto.id }), mov };
   });
@@ -117,7 +117,7 @@ export async function aplicarImportacion(
   // Todo lo importado ya está en el resumen: la página no necesita volver a
   // leer estos productos uno por uno (solo lo cambiado DESPUÉS de esta hora).
   if (partes) await setDoc(doc(db, 'catalogoMeta', 'resumen'), { generadoEn: fecha }, { merge: true }).catch(() => {});
-  const reg = nuevoRegistroActividad(perfil, 'stock', 'importar_aronium', conOrigen(`Importación de inventario de Aronium: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
+  const reg = nuevoRegistroActividad(perfil, 'stock', 'importar_aronium', conOrigen(`Carga masiva de inventario: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
   await setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
   return { ok: true, nuevos, actualizados };
 }
