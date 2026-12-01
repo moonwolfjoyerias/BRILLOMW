@@ -1,4 +1,5 @@
 import { TIENDA } from './tienda';
+import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
 import { fechaTicket, renglonCantidad, renglonPieza } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
@@ -111,6 +112,11 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
       )}
       <div className="t-linea" />
       <div>Cantidad de artículos: {v.totales.piezas}</div>
+      {(() => {
+        // Un certificado por pieza de oro laminado (menos las que regresó en cambio físico).
+        const cert = certificadosAEntregar(v.lineas, v.cambioFisico?.piezas ?? []);
+        return cert.certificados > 0 ? <div className="t-fuerte">Certificados de garantía: {cert.certificados}</div> : null;
+      })()}
       <div className="t-linea" />
       <Fila izq="Subtotal" der={MXN.format(v.totales.baseSinIva)} />
       <Fila izq="Impuestos 16%:" der={MXN.format(v.totales.iva)} />

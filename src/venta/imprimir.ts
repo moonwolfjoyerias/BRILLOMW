@@ -29,9 +29,11 @@ export function guardarAncho(a: AnchoTicket) {
 
 // Ajuste del ticket de 80 mm (por equipo): tamaño de letra y margen a los lados.
 // Algunas impresoras de 80 mm encogen la hoja; con esto se calibra desde la caja.
-const CLAVE_AJUSTE = 'brillo.ajusteTicket80';
+// v2: el margen anterior (2 mm) cortaba la primera letra en algunas impresoras.
+const CLAVE_AJUSTE = 'brillo.ajusteTicket80.v2';
 export interface Ajuste80 { letra: number; margen: number }
-export const AJUSTE_80_INICIAL: Ajuste80 = { letra: 125, margen: 2 };
+// 80 mm de papel con 72 mm de área impresa: 4 mm a cada lado.
+export const AJUSTE_80_INICIAL: Ajuste80 = { letra: 125, margen: 4 };
 export function ajusteGuardado(): Ajuste80 {
   try {
     const a = JSON.parse(localStorage.getItem(CLAVE_AJUSTE) || 'null');
