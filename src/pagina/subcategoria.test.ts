@@ -22,7 +22,7 @@ describe('subcategorías de Dijes', () => {
     expect([subcategoriaParaGuardar('Dijes', 'religiosos'), subcategoriaParaGuardar('Anillos', 'cruces'), subcategoriaParaGuardar('Dijes', 'otra')]).toEqual(['religiosos', '', '']);
   });
   it('se lee de la página y se conserva al editar', () => {
-    const p = normalizarProducto('p1', { nombre: 'Cruz', categoria: 'Dijes', subcategoria: 'cruces', codigo: 'C1', descripcion: 'd', material: 'oro-laminado', precioEtiqueta: 100, descuento: 60, variantes: [{ id: 'v1', stock: 1 }] });
+    const p = normalizarProducto('p1', { nombre: 'Cruz', nombreNoem: 'DJ CR 1', categoria: 'Dijes', subcategoria: 'cruces', codigo: 'C1', descripcion: 'd', material: 'oro-laminado', precioEtiqueta: 100, descuento: 60, variantes: [{ id: 'v1', stock: 1 }] });
     expect(p.subcategoria).toBe('cruces');
     const r = validarBorrador(borradorDesde(p));
     expect(r.ok && r.datos.subcategoria).toBe('cruces');

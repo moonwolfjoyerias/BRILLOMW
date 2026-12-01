@@ -197,8 +197,13 @@ export function ProductoForm({
         <h3>Datos</h3>
         <div className="rejilla-form">
           <label className="campo ancho-2">
-            <span>Nombre *</span>
-            <input value={b.nombre} onChange={e => set('nombre', e.target.value)} />
+            <span>Nombre público * <span className="muted small">(el que ven las clientas)</span></span>
+            <input value={b.nombre} onChange={e => set('nombre', e.target.value)} placeholder="Ej. Anillo de corazón" />
+            {producto?.nombrePublicoPendiente && <span className="chip pendiente">Viene de Aronium: revisa que sea el nombre para clientas</span>}
+          </label>
+          <label className="campo ancho-2">
+            <span>Nombre NOEM * <span className="muted small">(interno, no lo ven las clientas)</span></span>
+            <input value={b.nombreNoem} onChange={e => set('nombreNoem', e.target.value)} placeholder="Ej. AA AM 27 MZ" />
           </label>
           <label className="campo">
             <span>Código *</span>

@@ -2,6 +2,7 @@
 // caja abierta + existencias reales + referencias no usadas → descuenta
 // existencias en `productos` (la colección de la página), asigna folio y
 // guarda la venta. Si algo falla, no se guarda nada.
+import { nuevoAviso } from '../pagina/avisos';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
@@ -130,9 +131,12 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
  */
 export function descontarExistencias(
   actuales: Map<string, Record<string, unknown> | undefined>,
-  lineas: LineaVendida[]
-): { ok: true; cambios: Map<string, Record<string, unknown>[]> } | { ok: false; error: string } {
+  lineas: LineaVendida[],
+  /** Encargado: se vende aunque no haya existencia (queda en negativo y se avisa a Admin). */
+  permitirNegativo = false
+): { ok: true; cambios: Map<string, Record<string, unknown>[]>; negativos: { descripcion: string; codigo: string; faltan: number }[] } | { ok: false; error: string } {
   const cambios = new Map<string, Record<string, unknown>[]>();
+  const negativos: { descripcion: string; codigo: string; faltan: number }[] = [];
   for (const l of lineas) {
     if (l.esServicio || !l.productoId || !l.varianteId) continue;
     const doc = actuales.get(l.productoId);
@@ -141,7 +145,9 @@ export function descontarExistencias(
     const v = variantes.find(x => x.id === l.varianteId);
     if (!v) return { ok: false, error: `La variante de "${l.descripcion}" ya no existe.` };
     const stock = Number(v.stock) || 0;
-    if (stock < l.cantidad) {
+    if (stock < l.cantidad && permitirNegativo) {
+      negativos.push({ descripcion: l.descripcion, codigo: l.codigo, faltan: l.cantidad - Math.max(0, stock) });
+    } else if (stock < l.cantidad) {
       return {
         ok: false,
         error: stock > 0
@@ -152,7 +158,7 @@ export function descontarExistencias(
     v.stock = stock - l.cantidad;
     cambios.set(l.productoId, variantes);
   }
-  return { ok: true, cambios };
+  return { ok: true, cambios, negativos };
 }
 
 class ErrorVenta extends Error {}
@@ -262,7 +268,7 @@ export async function registrarVenta(
       }
       if (pagos.some(p => !(Number(p.monto) > 0))) throw new ErrorVenta('Hay un pago en cero o negativo. Cierra el cobro y vuelve a abrirlo.');
       if (usadas.length) throw new ErrorVenta(`Esa referencia ya se registró antes: ${usadas.join(', ')}. Revisa el comprobante.`);
-      const r = descontarExistencias(actuales, lineas);
+      const r = descontarExistencias(actuales, lineas, perfil.rol === 'encargado');
       if (!r.ok) throw new ErrorVenta(r.error);
       for (const l of lineasGarantia) {
         const err = validarCambio(l.garantia!.numero, garantias.get(l.garantia!.folio) ?? null, l.garantia!.regresada.codigo);
@@ -348,6 +354,16 @@ export async function registrarVenta(
         tx.set(doc(db, 'auditoria', reg.id), reg);
       }
       tx.set(doc(db, COLECCION_VENTAS, folio), { ...v, fecha: serverTimestamp() });
+      // Se vendió sin existencia (Encargado): aviso a Administración.
+      if (r.negativos.length) {
+        const n = nuevoAviso({
+          texto: `${perfil.nombre} vendió sin existencia en el ticket ${folio}: ${r.negativos.map(x => `${x.descripcion}${x.codigo ? ` (${x.codigo})` : ''} — faltaban ${x.faltan}`).join('; ')}. El stock quedó en negativo: revisa el inventario.`,
+          link: 'inventario', paraId: null, rolDestino: 'admin', origen: 'encargado'
+        }, new Date(), 7);
+        tx.set(doc(db, 'notificaciones', n.id), n);
+        const reg = nuevoRegistroActividad(perfil, 'caja', 'venta_sin_existencia', conOrigen(`Ticket ${folio}: vendido sin existencia — ${r.negativos.map(x => x.descripcion).join(', ')}`, datos.equipo), datos.equipo, new Date());
+        tx.set(doc(db, 'auditoria', `${reg.id}-neg`), reg);
+      }
       // Venta a una emprendedora o líder: cuenta como su compra (comisiones,
       // rango, constancia, rifa) desde ya; la página la lee de comprasBrillo.
       const compra = compraDeVenta(v);

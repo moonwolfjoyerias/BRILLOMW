@@ -20,6 +20,8 @@ import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { fechaTicket } from '../venta/ticketFormato';
 import { devolucionesCancelacion } from '../venta/devolucion';
 import { EnviarTicketWhatsapp } from './EnviarTicketWhatsapp';
+import { EditarTicket } from './EditarTicket';
+import { puedeEditarVentas } from '../venta/editarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
@@ -160,6 +162,9 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
   const [error, setError] = useState<string | null>(null);
   const regresables = venta.cambioFisico ? piezasPorRegresar(venta.cambioFisico).length : 0;
   const [regresar, setRegresar] = useState(false);
+  const [editando, setEditando] = useState(false);
+  const [editado, setEditado] = useState(false);
+  const ediciones = (venta as VentaRegistrada & { ediciones?: { por: string; en: string; motivo: string; cambios: string[] }[] }).ediciones ?? [];
   const recargar = async () => { const v = await leerVenta(db, venta.folio); if (v) onCambio(v); };
 
   return (
@@ -171,6 +176,14 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
         </div>
         {devolver && <div className="aviso-ok" role="status"><strong>Venta cancelada. No olvides:</strong><ul>{devolver.map(t => <li key={t}>{t}</li>)}</ul></div>}
         {venta.estado === 'cancelada' && venta.cancelada && <p className="error">Cancelada por {venta.cancelada.por} ({fechaTicket(venta.cancelada.en)}): {venta.cancelada.motivo}</p>}
+        {editado && <div className="aviso-ok" role="status">Ticket actualizado. Puedes reimprimirlo.</div>}
+        {ediciones.length > 0 && (
+          <details className="ediciones-ticket">
+            <summary>Editado {ediciones.length} {ediciones.length === 1 ? 'vez' : 'veces'} (último: {ediciones[ediciones.length - 1].por}, {fechaTicket(ediciones[ediciones.length - 1].en)})</summary>
+            <ul>{ediciones.map((ed, i) => <li key={i}><strong>{ed.por}</strong> · {fechaTicket(ed.en)} — {ed.motivo}<ul>{ed.cambios.map(c => <li key={c} className="small">{c}</li>)}</ul></li>)}</ul>
+          </details>
+        )}
+        {editando && <EditarTicket venta={venta} perfil={perfil} onCerrar={() => setEditando(false)} onListo={v => { setEditando(false); setEditado(true); onCambio(v); }} />}
         <div className="ticket-vista" ref={ticketRef}><Ticket venta={venta} ancho={ancho} /></div>
         {error && <p className="error">{error}</p>}
         {regresar && <RegresarInventarioModal perfil={perfil} folio={venta.folio} onCerrar={() => setRegresar(false)} onListo={() => void recargar()} />}
@@ -200,6 +213,9 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
           <div className="acciones">
             {venta.estado === 'completada' && regresables > 0 && (
               <button className="btn" disabled={enviando} onClick={() => setRegresar(true)}>Regresar al inventario ({regresables})</button>
+            )}
+            {venta.estado === 'completada' && puedeEditarVentas(perfil.rol) && (
+              <button className="btn" onClick={() => { setEditado(false); setEditando(true); }}>Editar ticket</button>
             )}
             {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && venta.fechaDia === hoy && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>

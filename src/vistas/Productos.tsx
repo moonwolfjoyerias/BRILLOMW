@@ -9,7 +9,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { completoEnCatalogo, faltantesCatalogo, NOMBRE_MATERIAL, nombreMaterial, stockTotal, type Producto } from '../pagina/producto';
+import { completoEnCatalogo, faltaNombre, faltantesCatalogo, NOMBRE_MATERIAL, nombreMaterial, stockTotal, type Producto } from '../pagina/producto';
 import { CATEGORIAS } from '../pagina/opciones';
 import { enCategoriaFiltro, etiquetaCategoria, opcionesFiltroCategoria } from '../pagina/subcategoria';
 import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
@@ -37,6 +37,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
   const [categoria, setCategoria] = useState('');
   const [enCatalogo, setEnCatalogo] = useState<'' | 'si' | 'no'>('');
   const [existencia, setExistencia] = useState<'' | 'con' | 'sin'>('');
+  const [nombres, setNombres] = useState<'' | 'falta'>('');
   /** "Catálogo" (en catálogo y completo) o "Inventario e incompletos" (solo tienda, importado o le falta algo). */
   const [vista, setVista] = useState<'catalogo' | 'inventario'>('catalogo');
   const [editando, setEditando] = useState<string | null | undefined>(undefined);
@@ -63,16 +64,18 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
   const filtrados = useMemo(() => {
     const t = normal(q);
     return productos.filter(p =>
-      (!t || normal(`${p.nombre} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(t)) &&
+      (!t || normal(`${p.nombre} ${p.nombreNoem} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(t)) &&
       (!material || p.material === material) &&
       enCategoriaFiltro(p, categoria) &&
       (!enCatalogo || (enCatalogo === 'si') === p.mostrarEnCatalogo) &&
-      (!existencia || (existencia === 'con') === stockTotal(p) > 0)
+      (!existencia || (existencia === 'con') === stockTotal(p) > 0) &&
+      (!nombres || faltaNombre(p))
     );
-  }, [productos, q, material, categoria, enCatalogo, existencia]);
+  }, [productos, q, material, categoria, enCatalogo, existencia, nombres]);
+  const sinNombre = useMemo(() => productos.filter(faltaNombre).length, [productos]);
   const enVista = useMemo(() => filtrados.filter(p => completoEnCatalogo(p) === (vista === 'catalogo')), [filtrados, vista]);
   const cuantosCatalogo = useMemo(() => filtrados.filter(completoEnCatalogo).length, [filtrados]);
-  const pag = usePaginas(enVista, [q, material, categoria, enCatalogo, existencia, vista].join('|'));
+  const pag = usePaginas(enVista, [q, material, categoria, enCatalogo, existencia, nombres, vista].join('|'));
 
   async function alternar(p: Producto) {
     setGuardando(p.id);
@@ -107,7 +110,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       <div className="filtros-productos">
         <div className="en-linea">
-          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por nombre, código o categoría" aria-label="Buscar" />
+          <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por nombre, NOEM, código o categoría" aria-label="Buscar" />
           <BotonCamara titulo="Buscar por etiqueta" onCodigo={t => setQ(limpiarCodigo(t))} />
         </div>
         <select value={material} onChange={e => setMaterial(e.target.value)} aria-label="Material">
@@ -127,6 +130,10 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
           <option value="">Con y sin existencia</option>
           <option value="con">Con existencia</option>
           <option value="sin">Agotados</option>
+        </select>
+        <select value={nombres} onChange={e => setNombres(e.target.value as '' | 'falta')} aria-label="Nombres">
+          <option value="">Todos los nombres</option>
+          <option value="falta">Les falta nombre público o NOEM ({sinNombre.toLocaleString('es-MX')})</option>
         </select>
       </div>
       <div className="pestanas" role="tablist" aria-label="Vista">
@@ -151,7 +158,9 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
                     <td><Miniatura producto={p} className="miniatura" ampliable sinCargar={stockTotal(p) <= 0 && !p.servicio} /></td>
                     <td className="mono">{p.codigo}{vista === 'inventario' && faltantesCatalogo(p).length > 0 && <span className="chip pendiente bloque">Falta: {faltantesCatalogo(p).join(', ')}</span>}</td>
                     <td>
-                      <strong>{p.nombre}</strong>
+                      <strong>{p.nombre || <span className="muted">Sin nombre público</span>}</strong>
+                      <span className="mono small bloque">{p.nombreNoem ? `NOEM: ${p.nombreNoem}` : ''}</span>
+                      {faltaNombre(p) && <span className="chip pendiente bloque">{!p.nombreNoem.trim() ? 'Falta NOEM' : !p.nombre.trim() ? 'Falta nombre público' : 'Revisar nombre público'}</span>}
                       <span className="muted small bloque">{nombreMaterial(p.material)}{p.categoria ? ` · ${etiquetaCategoria(p)}` : ''} · {p.variantes.length} {p.variantes.length === 1 ? 'variante' : 'variantes'}</span>
                     </td>
                     <td className="num">{MXN.format(p.precioEtiqueta)}</td>

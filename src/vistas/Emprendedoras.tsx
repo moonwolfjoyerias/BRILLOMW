@@ -4,9 +4,10 @@
 // (si es Líder) Equipo y rango; editar, cambiar de líder, reactivar,
 // convertir Emprendedora ↔ Líder (reasignando su equipo), confirmar o
 // rechazar cambios de rama, armar el equipo y limpiar el historial de compras.
+import { asignarSinLider, guardarLiderPorOmision, sinLider, useLiderPorOmision } from '../personas/liderPorOmision';
 import { BorrarCuenta } from './BorrarCuenta';
 import { HistorialComprasPersona } from './HistorialComprasPersona';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { collection, getDocs } from '../datos/firestore';
 import { COL_SALDOS } from '../venta/cambios';
 import type { ClienteVenta } from '../venta/carrito';
@@ -130,6 +131,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           </div>
         )}
       </div>
+      {perfil.rol === 'admin' && <LiderPorOmision personas={personas} perfil={perfil} />}
       <div className="filtros-personas">
         <input type="search" placeholder="Nombre, usuario, código MW o teléfono…" value={f.texto} onChange={e => set('texto', e.target.value)} aria-label="Buscar" />
         <select value={f.tipo} onChange={e => set('tipo', e.target.value)} aria-label="Tipo">
@@ -780,5 +782,46 @@ function Equipo({ p, personas, perfil }: { p: PersonaAdmin; personas: PersonaAdm
       {error && <p className="error">{error}</p>}
       <p className="muted small">Sus comisiones por nivel se ven en la pestaña Comisiones, y sus requisitos de rango en Plan MW.</p>
     </>
+  );
+}
+
+/** Admin: líder por omisión. Al abrir esta pantalla, quien no tenga líder queda debajo de ella. */
+function LiderPorOmision({ personas, perfil }: { personas: PersonaAdmin[]; perfil: PerfilUsuario }) {
+  const actual = useLiderPorOmision(db);
+  const [editando, setEditando] = useState(false);
+  const [eleccion, setEleccion] = useState('');
+  const [aviso, setAviso] = useState<string | null>(null);
+  const corrio = useRef(false);
+  const lider = actual ? personas.find(p => p.id === actual) : undefined;
+  const pendientes = actual ? sinLider(personas, actual).length : 0;
+  useEffect(() => {
+    if (!actual || corrio.current || !pendientes) return;
+    corrio.current = true;
+    void asignarSinLider(db, personas, actual, perfil, equipoActual()).then(n => n && setAviso(`${n} persona(s) sin líder quedaron debajo de ${lider ? nombreCompletoPersona(lider) : 'la líder por omisión'}.`));
+  }, [actual, pendientes, personas, perfil, lider]);
+  if (actual === undefined) return null;
+  return (
+    <div className="lider-omision">
+      <span>Líder por omisión: <strong>{lider ? nombreCompletoPersona(lider) : 'sin elegir'}</strong> <span className="muted small">— quien no tenga líder queda debajo de ella.</span></span>
+      {!editando ? (
+        <button className="btn mini" onClick={() => { setEditando(true); setEleccion(actual ?? ''); }}>{actual ? 'Cambiar' : 'Elegir'}</button>
+      ) : (
+        <span className="en-linea">
+          <select value={eleccion} onChange={e => setEleccion(e.target.value)} aria-label="Líder por omisión">
+            <option value="">Elige una líder…</option>
+            {lideresDisponibles(personas).map(l => <option key={l.id} value={l.id}>{nombreCompletoPersona(l)}{l.usuario ? ` · ${l.usuario}` : ''}</option>)}
+          </select>
+          <button className="btn mini primario" disabled={!eleccion} onClick={async () => {
+            const err = await guardarLiderPorOmision(db, eleccion, perfil);
+            if (err) return setAviso(err);
+            setEditando(false);
+            corrio.current = false;
+          }}>Guardar</button>
+          <button className="btn mini" onClick={() => setEditando(false)}>Cancelar</button>
+        </span>
+      )}
+      {!actual && <span className="error small">Elige una para que nadie quede sin líder.</span>}
+      {aviso && <span className="muted small">{aviso}</span>}
+    </div>
   );
 }
