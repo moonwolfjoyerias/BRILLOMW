@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codigoComparable, datosDeGrupo, leerCsv, leerInventario, planear } from './aronium';
+import { ajustarPlan, codigoComparable, datosDeGrupo, leerCsv, leerInventario, netoMovimientos, planear } from './aronium';
 import { normalizarProducto } from '../pagina/producto';
 
 const CAB = 'Name,ProductGroup,SKU,Barcode,MeasurementUnit,Markup,Price,Tax,IsTaxInclusivePrice,IsPriceChangeAllowed,IsUsingDefaultQuantity,IsService,IsEnabled,Description,Quantity,Supplier,ReorderPoint,PreferredQuantity,LowStockWarning,WarningQuantity,';
@@ -38,5 +38,18 @@ describe('importar Aronium', () => {
     expect(plan.repetidos.map(x => x.renglon)).toEqual([5]);
     // Parecido ya confirmado: se reconoce por su código de Aronium.
     expect(planear([f('c-1', 1, 1)], [prod('pc', 'C1', 1, { codigoAronium: 'c-1' })]).acciones[0].tipo).toBe('igual');
+  });
+  it('carga masiva: descuenta lo que BRILLO movió después del archivo', () => {
+    const f = (codigo: string, cantidad: number, renglon: number) => ({ renglon, nombre: 'N' + codigo, grupo: '', codigo, precio: 100, cantidad, cantidadOriginal: cantidad, stockMinimo: null, descripcion: '', servicio: false });
+    const netos = netoMovimientos([
+      { productoId: 'pa', varianteId: 'v', cantidad: -2 },           // venta
+      { productoId: 'pa', varianteId: 'v', cantidad: 1 },            // regresó por cambio físico
+      { productoId: 'pb', varianteId: 'v', cantidad: -9 },           // vendió más de lo que había
+      { productoId: 'pc', varianteId: 'v', cantidad: 7, nota: 'Carga masiva de inventario' } // otra carga: no cuenta
+    ]);
+    // Hoy BRILLO tiene pa=4 (5−2+1), pb=0 y pc=3.
+    const plan = ajustarPlan(planear([f('A1', 5, 1), f('B1', 3, 2), f('C1', 3, 3)], [prod('pa', 'A1', 4), prod('pb', 'B1', 0), prod('pc', 'C1', 3)]), netos);
+    expect(plan.acciones.map(a => [a.tipo, a.fila.cantidad])).toEqual([['igual', 4], ['igual', 0], ['igual', 3]]);
+    expect(plan.acciones[0].fila.descontado).toBe(-1);
   });
 });

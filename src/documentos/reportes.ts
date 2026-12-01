@@ -110,7 +110,7 @@ export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = 
     porUsuario: agrupar(ventas, v => v.cobradoPor?.nombre || 'Sin nombre'),
     porCaja: agrupar(ventas, v => v.caja),
     descuentos: { tickets: ticketsDesc, monto: r2(montoDesc), porMotivo: [...motivos].map(([motivo, n]) => ({ motivo, piezas: n })).sort((a, b) => b.piezas - a.piezas) },
-    masVendidas: [...piezas.values()].sort((a, b) => b.piezas - a.piezas || b.importe - a.importe).slice(0, 20),
+    masVendidas: [...piezas.values()].sort((a, b) => b.piezas - a.piezas || b.importe - a.importe),
     movimientos: turnos.flatMap(t => (t.movimientos ?? []).map(m => ({ fecha: t.fecha, caja: t.caja, tipo: m.tipo, monto: m.monto, motivo: m.motivo, por: m.por?.nombre ?? '' })))
       .sort((a, b) => a.fecha.localeCompare(b.fecha)),
     sinAlta: relacionSinAlta(ventas)

@@ -10,7 +10,11 @@ describe('plano del local', () => {
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'caja')).toHaveLength(4);
     const morado = p.muebles.find(m => m.nombre === 'Mueble Morado')!;
     expect(morado.espacios.filter(e => e.tipo === 'caja')).toHaveLength(0);
-    expect(filasDe(morado).map(f => f.espacios.length)).toEqual([1, 3, 3, 3]);
+    expect(filasDe(morado).map(f => f.espacios.length)).toEqual([1, 6, 6, 6]);
+    expect(filasDe(morado, 'izq').map(f => f.espacios.map(e => e.nombre))).toEqual([['Izquierda 1', 'Izquierda 2', 'Izquierda 3'], ['Izquierda 4', 'Izquierda 5', 'Izquierda 6'], ['Izquierda 7', 'Izquierda 8', 'Izquierda 9']]);
+    expect(siguienteNombre(morado, 'compartimento', 'der')).toBe('Derecha 10');
+    // Vitrinas 1–4 de abajo hacia arriba en el lado izquierdo.
+    expect(p.muebles.slice(0, 4).map(m => m.lugar)).toEqual(['izq-4', 'izq-3', 'izq-2', 'izq-1']);
     expect(new Set(p.muebles.flatMap(m => m.espacios.map(e => e.id))).size).toBe(p.muebles.reduce((s, m) => s + m.espacios.length, 0));
   });
   it('siguiente nombre por tipo', () => {
