@@ -177,3 +177,29 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
     return mensaje(e);
   }
 }
+
+/** Productos ubicados en cada espacio de un mueble, en vivo (para enseñar sus fotos). */
+export function usePiezasDeMueble(db: Firestore, espacioIds: string[]): Map<string, string[]> {
+  const clave = espacioIds.join('|');
+  const [mapa, setMapa] = useState<Map<string, string[]>>(new Map());
+  useEffect(() => {
+    const ids = clave ? clave.split('|') : [];
+    const dentro = new Set(ids);
+    const trozos: string[][] = [];
+    for (let i = 0; i < ids.length; i += 30) trozos.push(ids.slice(i, i + 30));
+    const partes = new Map<number, UbicacionPieza[]>();
+    const armar = () => {
+      const m = new Map<string, string[]>();
+      partes.forEach(lista => lista.forEach(u => Object.entries(u.lugares ?? {}).forEach(([e, n]) => {
+        if (!dentro.has(e) || !(Number(n) > 0)) return;
+        const ya = m.get(e) ?? [];
+        if (!ya.includes(u.productoId)) m.set(e, [...ya, u.productoId]);
+      })));
+      setMapa(m);
+    };
+    const fin = trozos.map((t, i) => onSnapshot(query(collection(db, COL_UBICACION), where('espacios', 'array-contains-any', t)),
+      s => { partes.set(i, s.docs.map(d => d.data() as UbicacionPieza)); armar(); }, () => {}));
+    return () => fin.forEach(f => f());
+  }, [db, clave]);
+  return mapa;
+}

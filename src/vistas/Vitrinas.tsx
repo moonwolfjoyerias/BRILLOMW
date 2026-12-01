@@ -10,6 +10,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, textoCodigos, type Producto } from '../pagina/producto';
 import { Miniatura } from './Miniatura';
+import { LUGARES, PlanoIso } from './PlanoIso';
 import { MarcoModal } from './Modal';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
@@ -17,29 +18,10 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, conLados, nuevoId, piezasEnMueble, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const pz = (n: number) => `${n} pieza${n === 1 ? '' : 's'}`;
-
-// Formas del plano, con las proporciones del diagrama del local.
-const FORMAS: Record<Exclude<LugarMueble, 'extra'>, string> = {
-  'arriba-izq': '135,135 660,135 660,340 340,340',
-  'arriba-der': '660,135 1185,135 980,340 660,340',
-  'izq-1': '135,135 340,340 340,513 135,513',
-  'izq-2': '135,513 340,513 340,897 135,897',
-  'izq-3': '135,897 340,897 340,1286 135,1286',
-  'izq-4': '135,1286 340,1286 340,1665 135,1665',
-  'der-1': '1185,135 1185,513 980,513 980,340',
-  'der-2': '980,513 1185,513 1185,897 980,897',
-  'der-3': '980,897 1185,897 1185,1286 980,1286',
-  'der-4': '980,1286 1185,1286 1185,1665 980,1665',
-  centro: '557,940 763,940 763,1665 557,1665'
-};
-const centro = (puntos: string) => {
-  const p = puntos.split(' ').map(x => x.split(',').map(Number));
-  return [p.reduce((s, x) => s + x[0], 0) / p.length, p.reduce((s, x) => s + x[1], 0) / p.length];
-};
 
 export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
   const plano = usePlano(db);
@@ -94,7 +76,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
         <div className={`nivel nivel-mueble${ubic ? ' con-panel' : ''}`} key={mueble.id}>
           <InteriorMueble plano={plano} mueble={mueble} editar={editar} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
             onElegir={id => setEspacioId(id === espacioId ? null : id)} onEditar={editarP} perfil={perfil}
-            onBorrado={() => { setMuebleId(null); setEspacioId(null); }} />
+            onBorrado={() => { setMuebleId(null); setEspacioId(null); }} porId={porId} />
           {ubic && (
             <PanelEspacio key={ubic.espacio.id} plano={plano} mueble={ubic.mueble} espacio={ubic.espacio} perfil={perfil} porId={porId} productos={productos}
               onCerrar={() => setEspacioId(null)} onEditar={editarP} onBorrado={() => setEspacioId(null)} />
@@ -110,38 +92,10 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
 function PlanoLocal({ plano, eligiendo, resaltar, onAbrir, editar, onAgregar }: {
   plano: Plano; eligiendo: string | null; resaltar: Set<string> | null; onAbrir: (id: string) => void; editar: boolean; onAgregar: (lugar: LugarMueble) => void;
 }) {
-  const ocupados = new Set(plano.muebles.map(m => m.lugar));
-  const libres = (Object.keys(FORMAS) as Exclude<LugarMueble, 'extra'>[]).filter(l => !ocupados.has(l));
-  const extras = plano.muebles.filter(m => m.lugar === 'extra' || !(m.lugar in FORMAS));
-  const teclas = (id: string) => (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(id); } };
+  const extras = plano.muebles.filter(m => !LUGARES.includes(m.lugar as never));
   return (
-    <div className="plano-local">
-      <svg viewBox="110 110 1100 1580" className="plano-svg" role="group" aria-label="Plano del local">
-        {plano.muebles.filter(m => m.lugar in FORMAS).map(m => {
-          const pts = FORMAS[m.lugar as keyof typeof FORMAS];
-          const [cx, cy] = centro(pts);
-          const n = piezasEnMueble(plano, m);
-          const vertical = m.lugar.startsWith('izq') || m.lugar.startsWith('der') || m.lugar === 'centro';
-          return (
-            <g key={m.id} className={`mueble-svg${eligiendo === m.id ? ' eligiendo' : ''}${resaltar?.has(m.id) ? ' resaltado' : ''}${resaltar && !resaltar.has(m.id) ? ' atenuado' : ''}`}
-              role="button" tabIndex={0} aria-label={`${m.nombre}, ${pz(n)}`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
-              <polygon points={pts} />
-              {m.lugar === 'centro' && <line x1="660" y1="940" x2="660" y2="1665" className="divisor" />}
-              <text x={cx} y={cy - 8} textAnchor="middle" className="mueble-nombre" transform={vertical && m.lugar !== 'izq-1' && m.lugar !== 'der-1' ? `rotate(-90 ${cx} ${cy})` : undefined}>{m.nombre}</text>
-              {n > 0 && <text x={cx} y={cy + 34} textAnchor="middle" className="mueble-piezas" transform={vertical && m.lugar !== 'izq-1' && m.lugar !== 'der-1' ? `rotate(-90 ${cx} ${cy})` : undefined}>{pz(n)}</text>}
-            </g>
-          );
-        })}
-        {editar && libres.map(l => {
-          const [cx, cy] = centro(FORMAS[l]);
-          return (
-            <g key={l} className="hueco-svg" role="button" tabIndex={0} aria-label="Agregar una vitrina aquí" onClick={() => onAgregar(l)}>
-              <polygon points={FORMAS[l]} />
-              <text x={cx} y={cy} textAnchor="middle">+ Vitrina</text>
-            </g>
-          );
-        })}
-      </svg>
+    <div className="plano-local escena">
+      <PlanoIso plano={plano} eligiendo={eligiendo} resaltar={resaltar} onAbrir={onAbrir} editar={editar} onAgregar={onAgregar} />
       {(extras.length > 0 || editar) && (
         <div className="muebles-extra">
           <span className="muted small">Otros muebles</span>
@@ -203,8 +157,8 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
 
 // ------------------------------------------------------------ nivel 2
 
-function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado }: {
-  plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void;
+function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado, porId }: {
+  plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void; porId: Map<string, Producto>;
   onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; perfil: PerfilUsuario; onBorrado: () => void;
 }) {
   const [nombre, setNombre] = useState(mueble.nombre);
@@ -215,7 +169,11 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
   const agregar = (tipo: TipoEspacio, fila: number, lado?: Lado) => void onEditar(p => cambiarMueble(p, mueble.id, m => ({
     ...m, espacios: [...m.espacios, { id: nuevoId('e'), nombre: siguienteNombre(m, tipo, lado), tipo, fila, ...(lado ? { lado } : {}) }]
   })), `${NOMBRE_TIPO[tipo].toLowerCase()} nueva en ${mueble.nombre}${lado ? ` (${NOMBRE_LADO[lado].toLowerCase()})` : ''}`);
-  const boton = (e: Espacio) => <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)} />;
+  const enEspacios = usePiezasDeMueble(db, mueble.espacios.map(e => e.id));
+  const boton = (e: Espacio) => (
+    <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)}
+      fotos={(enEspacios.get(e.id) ?? []).flatMap(id => { const p = porId.get(id); return p ? [p] : []; })} />
+  );
   /** Repisas de todo el mueble o de un lado (Mueble Morado). */
   const repisasDe = (lado?: Lado) => {
     const repisas = filasDe(mueble, lado).filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
@@ -284,11 +242,20 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
   );
 }
 
-function BotonEspacio({ e, n, sel, res, onClick }: { e: Espacio; n: number; sel: boolean; res?: boolean; onClick: () => void }) {
+function BotonEspacio({ e, n, sel, res, fotos, onClick }: { e: Espacio; n: number; sel: boolean; res?: boolean; fotos: Producto[]; onClick: () => void }) {
+  // Charola de terciopelo, cajón de madera, hueco del Mueble Morado o vidrio de arriba, con las fotos de lo que hay.
+  const piezas = fotos.slice(0, e.tipo === 'caja' ? 0 : 3);
   return (
     <button className={`espacio ${e.tipo}${n > 0 ? ' lleno' : ' vacio'}${sel ? ' seleccionado' : ''}${res ? ' resaltado' : ''}`} onClick={onClick} aria-pressed={sel} aria-label={`${e.nombre}${e.etiqueta ? ` (${e.etiqueta})` : ''}, ${n ? pz(n) : 'vacío'}`}>
-      <span className="espacio-forma" aria-hidden="true" />
-      <span className="espacio-texto">
+      <span className="espacio-cosa" aria-hidden="true">
+        <span className="espacio-fondo">
+          {piezas.map(p => <Miniatura key={p.id} producto={p} className="pieza-mini" />)}
+          {fotos.length > piezas.length && e.tipo !== 'caja' && <span className="pieza-mas">+{fotos.length - piezas.length}</span>}
+        </span>
+        {e.tipo === 'caja' && <span className="jaladera" />}
+        <span className={`estado-punto${n > 0 ? ' si' : ''}`} />
+      </span>
+      <span className="espacio-rotulo">
         <strong>{e.nombre}</strong>
         {e.etiqueta && <span className="espacio-etiqueta">{e.etiqueta}</span>}
         <span className="espacio-cuenta">{n ? pz(n) : 'vacío'}</span>
