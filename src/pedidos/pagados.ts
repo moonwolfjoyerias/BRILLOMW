@@ -176,7 +176,7 @@ export function compraDePedido(lineas: LineaVendida[]): { normal: number; souven
   return { normal: r2(normal), souvenir: r2(souvenir) };
 }
 
-export const puedeConfirmarPagos = (perfil: PerfilUsuario) => perfil.rol === 'encargado' || perfil.rol === 'admin';
+export const puedeConfirmarPagos = (perfil: PerfilUsuario) => perfil.rol === 'staff' || perfil.rol === 'encargado' || perfil.rol === 'admin';
 
 // ------------------------------------------------------------ desde un apartado liquidado
 
@@ -246,7 +246,7 @@ export async function confirmarPago(
   /** Lo que de verdad depositó (si pagó de más, lo que sobra va a su saldo a favor). */
   montoRecibido?: number
 ): Promise<{ ok: true; folio: string; excedente: number } | { ok: false; error: string }> {
-  if (!puedeConfirmarPagos(perfil)) return { ok: false, error: 'Solo Encargado y Administración confirman pagos (registran la venta).' };
+  if (!puedeConfirmarPagos(perfil)) return { ok: false, error: 'Solo el equipo de la tienda confirma pagos (registran la venta).' };
   const refNorm = referencia.replace(/\s+/g, '').toUpperCase();
   // Sin referencia no se puede saber si esa transferencia ya se registró antes.
   if (refNorm.length < 4) return { ok: false, error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };

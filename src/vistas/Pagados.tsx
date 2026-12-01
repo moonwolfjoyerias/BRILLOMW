@@ -28,7 +28,7 @@ function FotoPieza({ productoId, alt, onAmpliar }: { productoId: string | null; 
   );
 }
 import {
-  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, confirmarPago, esForanea, leerComprobante, pasosDisponibles,
+  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, confirmarPago, esForanea, pasosDisponibles,
   puedeConfirmarPagos, rechazarPago, rechazoVencido, usePedidosPagados, vencerPedido,
   type EstadoPagado, type PedidoPagado
 } from '../pedidos/pagados';
@@ -78,7 +78,7 @@ const FILTROS: Record<string, { texto: string; f: (p: PedidoPagado) => boolean }
 const pesos = (n: number) => `$${Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 const tonoChip = { aviso: 'chip pendiente', error: 'chip agotado', ok: 'chip ok', neutro: 'chip neutro' } as const;
 
-type Modal = { tipo: 'confirmar' | 'rechazar' | 'enviar' | 'ver'; p: PedidoPagado } | null;
+type Modal = { tipo: 'confirmar' | 'rechazar' | 'enviar'; p: PedidoPagado } | null;
 
 export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: PerfilUsuario }) {
   const [filtro, setFiltro] = useState('activos');
@@ -251,31 +251,17 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                 {pasosDisponibles(p).map(paso => (
                   <button key={paso.estado} className={paso.estado === 'entregado' ? 'btn' : 'btn primario'} disabled={ocupado === p.id} onClick={() => void avanzar(p, paso.estado)}>{paso.boton}</button>
                 ))}
-                {p.origen === 'carrito' && !['por_confirmar', 'esperando_bolsita', 'pago_disponible'].includes(p.estado) && <button className="btn" onClick={() => setModal({ tipo: 'ver', p })}>Ver comprobante</button>}
               </div>
             </article>
           );
         })}
       </div>
-      {!puedeConfirmarPagos(perfil) && <p className="small muted">Confirmar un pago registra la venta en la Caja en línea: lo hacen Encargado o Administración. Tú puedes preparar, enviar y entregar.</p>}
 
       {modal?.tipo === 'confirmar' && <ConfirmarPago p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
       {modal?.tipo === 'rechazar' && <RechazarPago p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
       {modal?.tipo === 'enviar' && <MarcarEnviado p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
-      {modal?.tipo === 'ver' && (
-        <MarcoModal titulo={`Comprobante de ${modal.p.personaNombre}`} onCerrar={() => setModal(null)}>
-          <Comprobante id={modal.p.id} />
-        </MarcoModal>
-      )}
     </div>
   );
-}
-
-function Comprobante({ id }: { id: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => { let vivo = true; void leerComprobante(db, id).then(u => vivo && setUrl(u)); return () => { vivo = false; }; }, [id]);
-  if (url === null) return <p className="muted">Cargando comprobante…</p>;
-  return url ? <img className="comprobante-img" src={url} alt="Comprobante de pago" /> : <p className="muted">No se encontró la foto del comprobante.</p>;
 }
 
 function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
@@ -296,7 +282,7 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
   return (
     <MarcoModal titulo={`Confirmar pago de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
       <p>Total: <strong>{pesos(p.total)}</strong>{Number(p.envio) > 0 ? ` (incluye envío ${pesos(p.envio)})` : ''} · {p.piezas.length} pieza{p.piezas.length === 1 ? '' : 's'}</p>
-      <Comprobante id={p.id} />
+      <p className="small muted">Revisa el comprobante que te mandó por WhatsApp.</p>
       <label className="campo">Referencia de la transferencia (obligatoria)
         <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
       </label>
