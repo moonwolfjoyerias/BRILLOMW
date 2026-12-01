@@ -147,7 +147,8 @@ export function validarBorrador(
     talla: v.talla.trim(),
     stock: Number(v.stock.trim()),
     // Si se quitó la foto que tenía asignada, la variante vuelve a usar la principal.
-    fotoId: v.fotoId && idsFotos.has(v.fotoId) ? v.fotoId : null
+    // 'propia' = la variante tiene su propia foto (productosFotosVariantes), aparte de la galería.
+    fotoId: v.fotoId === 'propia' ? 'propia' : v.fotoId && idsFotos.has(v.fotoId) ? v.fotoId : null
   }));
 
   return {

@@ -8,7 +8,7 @@
 // siempre puede todo. Se guarda en users/{uid}.permisosBrillo.
 import type { Rol } from './perfil';
 
-export type Accion = 'cobrar' | 'editarProductos' | 'moverStock' | 'editarClientes' | 'abonarSaldo' | 'editarPromociones';
+export type Accion = 'cobrar' | 'editarProductos' | 'moverStock' | 'editarClientes' | 'abonarSaldo' | 'editarPromociones' | 'cambiarPrecio' | 'altaDesdeCaja';
 
 export const ACCIONES: { id: Accion; nombre: string; /** Roles que pueden tenerla (reglas de Firebase). */ roles: Rol[]; /** Roles que la tienen sin configurar nada. */ porOmision: Rol[] }[] = [
   { id: 'cobrar', nombre: 'Abrir caja y cobrar', roles: ['encargado'], porOmision: ['encargado'] },
@@ -16,7 +16,9 @@ export const ACCIONES: { id: Accion; nombre: string; /** Roles que pueden tenerl
   { id: 'moverStock', nombre: 'Entradas de mercancía y ajustes de stock', roles: ['encargado', 'staff'], porOmision: ['encargado'] },
   { id: 'editarClientes', nombre: 'Editar datos de clientes', roles: ['encargado', 'staff'], porOmision: ['encargado'] },
   { id: 'abonarSaldo', nombre: 'Agregar saldo a favor', roles: ['encargado', 'staff'], porOmision: ['encargado', 'staff'] },
-  { id: 'editarPromociones', nombre: 'Crear y cambiar promociones', roles: ['encargado', 'staff'], porOmision: ['encargado'] }
+  { id: 'editarPromociones', nombre: 'Crear y cambiar promociones', roles: ['encargado', 'staff'], porOmision: ['encargado'] },
+  { id: 'cambiarPrecio', nombre: 'Cambiar el precio de una pieza en la caja (solo en esa venta)', roles: ['encargado'], porOmision: [] },
+  { id: 'altaDesdeCaja', nombre: 'Dar de alta artículos y tallas nuevas desde la caja', roles: ['encargado'], porOmision: [] }
 ];
 
 /** Módulos del menú que se pueden ocultar por persona (Inicio y Mi cuenta siempre se ven). */

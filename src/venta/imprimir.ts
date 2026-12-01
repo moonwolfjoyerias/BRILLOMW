@@ -27,6 +27,26 @@ export function guardarAncho(a: AnchoTicket) {
   }
 }
 
+// Ajuste del ticket de 80 mm (por equipo): tamaño de letra y margen a los lados.
+// Algunas impresoras de 80 mm encogen la hoja; con esto se calibra desde la caja.
+const CLAVE_AJUSTE = 'brillo.ajusteTicket80';
+export interface Ajuste80 { letra: number; margen: number }
+export const AJUSTE_80_INICIAL: Ajuste80 = { letra: 125, margen: 2 };
+export function ajusteGuardado(): Ajuste80 {
+  try {
+    const a = JSON.parse(localStorage.getItem(CLAVE_AJUSTE) || 'null');
+    if (a && Number.isFinite(a.letra) && Number.isFinite(a.margen)) return { letra: Math.min(200, Math.max(80, a.letra)), margen: Math.min(10, Math.max(0, a.margen)) };
+  } catch { /* noop */ }
+  return AJUSTE_80_INICIAL;
+}
+function guardarAjuste(a: Ajuste80) {
+  try { localStorage.setItem(CLAVE_AJUSTE, JSON.stringify(a)); } catch { /* noop */ }
+}
+/** CSS del ticket de 80 mm con el ajuste (ancho = papel menos márgenes). */
+export function cssAjuste80(a: Ajuste80): string {
+  return `.ticket:not(.t58) { width: ${80 - 2 * a.margen}mm !important; padding: 0 !important; margin: 0 ${a.margen}mm !important; font-size: ${(14 * a.letra / 100).toFixed(1)}px !important; }`;
+}
+
 const PX_A_MM = 25.4 / 96;
 
 /** Alto de la hoja (mm) para un ticket de `altoPx` pixeles CSS, con un pequeño margen para el corte. */
@@ -62,9 +82,33 @@ export function preguntarAncho(): Promise<AnchoTicket | null> {
           <button type="button" class="btn" data-ancho="58"><strong>58 mm</strong><span>Impresora angosta</span></button>
           <button type="button" class="btn" data-ancho="80"><strong>80 mm</strong><span>Impresora ancha</span></button>
         </div>
+        <details class="ajuste-80">
+          <summary>Ajustar el ticket de 80 mm (letra y margen)</summary>
+          <p class="muted small">Si sale chiquito o con mucho margen, sube la letra y baja el margen. Se guarda en este equipo.</p>
+          <div class="fila-ajuste"><span>Letra</span><button type="button" class="btn mini" data-ajuste="letra:-10">A−</button><strong data-valor="letra"></strong><button type="button" class="btn mini" data-ajuste="letra:10">A+</button></div>
+          <div class="fila-ajuste"><span>Margen a los lados</span><button type="button" class="btn mini" data-ajuste="margen:-1">−</button><strong data-valor="margen"></strong><button type="button" class="btn mini" data-ajuste="margen:1">+</button></div>
+          <button type="button" class="btn mini" data-ajuste="reiniciar">Volver a lo normal</button>
+        </details>
         <div class="acciones"><button type="button" class="btn" data-cancelar>Cancelar</button></div>
       </div>`;
     const ultimo = anchoGuardado();
+    let ajuste = ajusteGuardado();
+    const pintar = () => {
+      const l = fondo.querySelector('[data-valor="letra"]'); if (l) l.textContent = `${ajuste.letra}%`;
+      const m = fondo.querySelector('[data-valor="margen"]'); if (m) m.textContent = `${ajuste.margen} mm`;
+    };
+    fondo.querySelectorAll<HTMLButtonElement>('[data-ajuste]').forEach(b => b.addEventListener('click', () => {
+      const v = b.dataset.ajuste!;
+      if (v === 'reiniciar') ajuste = AJUSTE_80_INICIAL;
+      else {
+        const [k, d] = v.split(':') as ['letra' | 'margen', string];
+        const n = ajuste[k] + Number(d);
+        ajuste = { ...ajuste, [k]: k === 'letra' ? Math.min(200, Math.max(80, n)) : Math.min(10, Math.max(0, n)) };
+      }
+      guardarAjuste(ajuste);
+      pintar();
+    }));
+    pintar();
     const fin = (a: AnchoTicket | null) => {
       window.removeEventListener('keydown', tecla, true);
       fondo.remove();
@@ -131,6 +175,8 @@ function imprimirEn(ancho: AnchoTicket, html: string) {
   void cargadas(doc).then(() => {
     const ticket = doc.querySelector<HTMLElement>('.ticket');
     doc.querySelectorAll('.ticket').forEach(t => t.classList.toggle('t58', ancho === 58));
+    const hoja0 = doc.getElementById('hoja-ticket');
+    if (hoja0 && ancho === 80) hoja0.textContent += `\n  ${cssAjuste80(ajusteGuardado())}`;
     const alto = ticket ? ticket.getBoundingClientRect().height : 0;
     const hoja = doc.getElementById('hoja-ticket');
     if (hoja) {

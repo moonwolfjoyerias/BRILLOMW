@@ -48,11 +48,14 @@ function mensajeDeError(e: unknown): string {
   return 'No se pudo abrir la cámara.';
 }
 
-export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar }: {
+export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, conEntrada = false }: {
   titulo?: string;
   onCodigo: (texto: string) => void;
   onCerrar: () => void;
+  /** Debajo de la cámara, una entrada para escanear con el lector (pistola) o escribir el código. */
+  conEntrada?: boolean;
 }) {
+  const [texto, setTexto] = useState('');
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [listo, setListo] = useState(false);
@@ -142,6 +145,12 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar }: 
             <p className="muted small centro">{listo ? 'Acerca el QR de la etiqueta al recuadro.' : 'Abriendo la cámara…'}</p>
           </>
         )}
+        {conEntrada && (
+          <form className="campo entrada-lector" onSubmit={e => { e.preventDefault(); if (texto.trim()) alCodigo.current(texto.trim()); }}>
+            <span>O escanéala con el lector (o escribe el código)</span>
+            <input value={texto} onChange={e => setTexto(e.target.value)} autoFocus placeholder="Escanea aquí y presiona Enter" aria-label="Código de la tarjeta" />
+          </form>
+        )}
       </div>
     </div>,
     document.body
@@ -149,11 +158,12 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar }: 
 }
 
 /** Botón con cámara que abre el escáner y entrega lo leído. */
-export function BotonCamara({ onCodigo, titulo, etiqueta = 'Escanear con la cámara', className = 'btn' }: {
+export function BotonCamara({ onCodigo, titulo, etiqueta = 'Escanear con la cámara', className = 'btn', conEntrada = false }: {
   onCodigo: (texto: string) => void;
   titulo?: string;
   etiqueta?: string;
   className?: string;
+  conEntrada?: boolean;
 }) {
   const [abierto, setAbierto] = useState(false);
   return (
@@ -167,6 +177,7 @@ export function BotonCamara({ onCodigo, titulo, etiqueta = 'Escanear con la cám
       {abierto && (
         <EscanerQR
           titulo={titulo}
+          conEntrada={conEntrada}
           onCerrar={() => setAbierto(false)}
           onCodigo={t => {
             setAbierto(false);
