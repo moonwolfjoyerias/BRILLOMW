@@ -12,6 +12,21 @@ import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta'
 import { piezasPorRegresar, type PiezaCambio } from '../venta/cambios';
 import { regresarAlInventario } from '../venta/accionesVenta';
 import { MarcoModal } from './Modal';
+import { useCatalogo } from '../pagina/useCatalogo';
+import { cargarMiniatura } from '../pagina/fotosProducto';
+import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
+import type { Producto } from '../pagina/producto';
+import { ProductoForm } from './ProductoForm';
+
+/**
+ * ¿Se le pide foto/catálogo a esta pieza? A todo, menos al oro laminado que
+ * no es XP (esas piezas no se fotografían ni se suben al catálogo).
+ */
+export function revisarAlRegresar(p: Pick<Producto, 'material' | 'codigo'>): boolean {
+  return !(p.material === 'oro-laminado' && !p.codigo.trim().toUpperCase().endsWith('XP'));
+}
+
+interface PorRevisar { producto: Producto; sinFoto: boolean; fueraCatalogo: boolean }
 
 export interface PorRegresar {
   folio: string;
@@ -63,6 +78,36 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const catalogo = useCatalogo();
+  const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
+  // Piezas recién regresadas sin foto o fuera del catálogo.
+  const [revisar, setRevisar] = useState<PorRevisar[]>([]);
+  const [editando, setEditando] = useState<Producto | null>(null);
+  const [ocupado, setOcupado] = useState<string | null>(null);
+
+  async function prepararRevision(ids: string[]) {
+    const vistos = new Set<string>();
+    const out: PorRevisar[] = [];
+    for (const id of ids) {
+      if (vistos.has(id)) continue;
+      vistos.add(id);
+      const prod = productos.find(x => x.id === id);
+      if (!prod || prod.servicio || !revisarAlRegresar(prod)) continue;
+      const sinFoto = !(await cargarMiniatura(prod).catch(() => ''));
+      if (sinFoto || !prod.mostrarEnCatalogo) out.push({ producto: prod, sinFoto, fueraCatalogo: !prod.mostrarEnCatalogo });
+    }
+    setRevisar(out);
+  }
+
+  async function alCatalogo(r: PorRevisar) {
+    if (r.sinFoto) { setEditando(r.producto); return; }
+    setOcupado(r.producto.id);
+    const err = await cambiarMostrarEnCatalogo(db, r.producto, true, perfil, equipoActual());
+    setOcupado(null);
+    if (err) { setError(err); return; }
+    setRevisar(rs => rs.filter(x => x.producto.id !== r.producto.id));
+    setAviso(`${r.producto.nombre} ya se muestra en el catálogo.`);
+  }
 
   // Lo que ya no está en la lista (otra persona lo regresó) deja de estar elegido.
   useEffect(() => {
@@ -80,10 +125,14 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
     setError(null);
     let n = 0;
     const errores: string[] = [];
+    const regresados: string[] = [];
     for (const [f, claves] of porVenta) {
       const err = await regresarAlInventario(db, f, perfil, equipoActual(), claves);
       if (err) errores.push(`Ticket ${f}: ${err}`);
-      else n += claves.length;
+      else {
+        n += claves.length;
+        lista.filter(x => x.folio === f && claves.includes(x.pieza.clave) && x.pieza.productoId).forEach(x => regresados.push(x.pieza.productoId!));
+      }
     }
     setEnviando(false);
     setElegidas(new Set());
@@ -91,6 +140,7 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
     if (n) {
       setAviso(`${n} pieza${n === 1 ? '' : 's'} regresaron al inventario y ya están a la venta.`);
       onListo?.(n);
+      await prepararRevision(regresados);
     }
   }
 
@@ -98,6 +148,50 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
     <MarcoModal titulo="Regresar al inventario" onCerrar={onCerrar} enviando={enviando} clase="modal-amplio">
       <p className="muted small">Piezas que dejaron en cambio físico. Marca las que ya revisaste y van de regreso a la venta.</p>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
+      {revisar.length > 0 && (
+        <div className="revisar-regreso">
+          <h3>Antes de terminar</h3>
+          <p className="muted small">Estas piezas ya están a la venta, pero les falta foto o no salen en el catálogo.</p>
+          <ul className="regresar-lista">
+            {revisar.map(r => (
+              <li key={r.producto.id} className="revisar-fila">
+                <span className="regresar-pieza">
+                  <strong>{r.producto.nombre}</strong>
+                  <span className="muted small">{r.producto.codigo}</span>
+                  <span>
+                    {r.sinFoto && <span className="chip pendiente">Sin foto</span>} {r.fueraCatalogo && <span className="chip neutro">No está en el catálogo</span>}
+                  </span>
+                </span>
+                <span className="acciones-fila">
+                  {r.sinFoto && <button className="btn primario mini" onClick={() => setEditando(r.producto)}>Tomar foto</button>}
+                  {r.fueraCatalogo && (
+                    <button className="btn mini" disabled={ocupado === r.producto.id} onClick={() => void alCatalogo(r)} title={r.sinFoto ? 'Primero necesita foto' : undefined}>
+                      {r.sinFoto ? 'Tomar foto y agregar al catálogo' : '¿Agregar al catálogo?'}
+                    </button>
+                  )}
+                  <button className="btn mini" onClick={() => setRevisar(rs => rs.filter(x => x.producto.id !== r.producto.id))}>Ahora no</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {editando && (
+        <ProductoForm
+          producto={productos.find(x => x.id === editando.id) ?? editando}
+          catalogo={productos}
+          perfil={perfil}
+          onCerrar={guardado => {
+            const id = editando.id;
+            setEditando(null);
+            if (guardado) {
+              // Se vuelve a revisar con lo recién guardado (foto y "mostrar en catálogo").
+              setRevisar(rs => rs.filter(x => x.producto.id !== id));
+              setAviso('Producto guardado.');
+            }
+          }}
+        />
+      )}
       {todas === null ? (
         <p className="muted">Cargando…</p>
       ) : !lista.length ? (

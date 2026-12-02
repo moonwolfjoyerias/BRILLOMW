@@ -95,3 +95,40 @@ export async function abonarSaldo(
     return 'No se pudo guardar el saldo a favor. No se cambió nada; inténtalo de nuevo.';
   }
 }
+
+/** Solo Administración quita saldo a favor (todo o una parte), con motivo. */
+export const puedeQuitarSaldo = (p: Pick<PerfilUsuario, 'rol'>) => p.rol === 'admin';
+
+export async function quitarSaldo(
+  db: Firestore,
+  datos: { personaId: string; nombre: string; monto: number; motivo: string },
+  perfil: PerfilUsuario,
+  equipo: string,
+  ahora = new Date()
+): Promise<string | null> {
+  if (!puedeQuitarSaldo(perfil)) return 'Solo Administración puede quitar saldo a favor.';
+  const monto = Math.round(datos.monto * 100) / 100;
+  if (!(monto > 0)) return 'Escribe un monto mayor a 0.';
+  if (!datos.motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const ref = doc(db, COL_SALDOS, datos.personaId);
+      const s = await tx.get(ref);
+      const actual = Number(s.exists() ? s.data().saldo : 0) || 0;
+      if (monto > actual + 0.001) throw new Error(`SOLO:${actual}`);
+      const fecha = ahora.toISOString();
+      tx.set(ref, { personaId: datos.personaId, personaNombre: datos.nombre, saldo: Math.max(0, Math.round((actual - monto) * 100) / 100), actualizadoEn: fecha }, { merge: true });
+      tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `quitado__${datos.personaId}__${ahora.getTime()}`), {
+        personaId: datos.personaId, tipo: 'quitado', monto, nota: datos.motivo.trim(), fecha, por: perfil.nombre
+      });
+      const registro = nuevoRegistroActividad(perfil, 'caja', 'quitar_saldo_favor',
+        conOrigen(`Quitó $${monto} de saldo a favor a ${datos.nombre} (tenía $${actual}). Motivo: ${datos.motivo.trim()}`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', registro.id), registro);
+    });
+    return null;
+  } catch (e) {
+    const m = e instanceof Error ? e.message : '';
+    if (m.startsWith('SOLO:')) return `Solo tiene $${m.slice(5)} de saldo a favor.`;
+    return 'No se pudo quitar el saldo. No se cambió nada; inténtalo de nuevo.';
+  }
+}

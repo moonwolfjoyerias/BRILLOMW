@@ -4,6 +4,8 @@
 import { Miniatura } from './Miniatura';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { db } from '../firebase';
+import { doc, onSnapshot } from '../datos/firestore';
+import { COL_SALDOS } from '../venta/cambios';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
@@ -519,6 +521,7 @@ function FilaVentana({
               <span className="small ok-texto">✓ Todas en bolsita</span>
             ))}
           {v.cambioClienteSinRevisar && <span className="small marca-revisar">⚠ {v.cambioClienteSinRevisar.texto} — sin revisar</span>}
+          {solicitudSaldo(v) && <span className="small marca-revisar">💳 Pidió usar {dinero(solicitudSaldo(v)!.monto)} de su saldo a favor ({solicitudSaldo(v)!.para === 'deposito' ? 'depósito' : 'liquidar'}) — elige "Saldo a favor" como método</span>}
         </button>
         <div className="ventana-datos">
           <span className="chip neutro">{cat.etiqueta}</span>
@@ -851,11 +854,26 @@ function NuevaVentana({
 
 // ------------------------------------------------------------ depósito
 
-function CamposPago({ metodo, setMetodo, referencia, setReferencia }: {
+/** Lo que la e/l pidió desde la página: usar su saldo a favor en el depósito o al liquidar. */
+function solicitudSaldo(v: Ventana): { monto: number; para: 'deposito' | 'liquidar' } | null {
+  const s = (v as Ventana & { solicitudSaldo?: { monto?: number; para?: string } | null }).solicitudSaldo;
+  return s && Number(s.monto) > 0 ? { monto: Number(s.monto), para: s.para === 'deposito' ? 'deposito' : 'liquidar' } : null;
+}
+
+/** Saldo a favor de la persona, en vivo. */
+function useSaldoPersona(personaId: string): number {
+  const [saldo, setSaldo] = useState(0);
+  useEffect(() => (personaId ? onSnapshot(doc(db, COL_SALDOS, personaId), s => setSaldo(Number(s.exists() ? s.data().saldo : 0) || 0), () => setSaldo(0)) : undefined), [personaId]);
+  return saldo;
+}
+
+function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo = 0 }: {
   metodo: MetodoApartado;
   setMetodo: (m: MetodoApartado) => void;
   referencia: string;
   setReferencia: (r: string) => void;
+  /** Saldo a favor disponible (si hay, se puede pagar con él). */
+  saldo?: number;
 }) {
   return (
     <div className="rejilla-form dos">
@@ -864,6 +882,7 @@ function CamposPago({ metodo, setMetodo, referencia, setReferencia }: {
         <select value={metodo} onChange={e => setMetodo(e.target.value as MetodoApartado)}>
           <option value="transferencia">Transferencia</option>
           <option value="local">Pago en local</option>
+          {(saldo > 0 || metodo === 'saldo_favor') && <option value="saldo_favor">Saldo a favor ({dinero(saldo)})</option>}
         </select>
       </label>
       {metodo === 'transferencia' && (
@@ -881,7 +900,9 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
   const minimo = depositoFaltante(v);
   const credito = Number(v.depositoApartadoDisponible || 0);
   const [monto, setMonto] = useState(String(minimo || ''));
-  const [metodo, setMetodo] = useState<MetodoApartado>('transferencia');
+  const saldo = useSaldoPersona(v.usuarioId);
+  const pidio = solicitudSaldo(v);
+  const [metodo, setMetodo] = useState<MetodoApartado>(pidio?.para === 'deposito' ? 'saldo_favor' : 'transferencia');
   const [referencia, setReferencia] = useState('');
   const { enviando, error, setError, enviar } = useEnvio();
 
@@ -889,6 +910,7 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
     e.preventDefault();
     const m = leerMonto(monto);
     if (m === null || m <= 0 || m < minimo) return setError(`El monto mínimo del depósito es $${minimo} MXN.`);
+    if (metodo === 'saldo_favor' && m > saldo) return setError(`Su saldo a favor es de ${dinero(saldo)}.`);
     const ref = metodo === 'transferencia' ? referencia.trim() : '';
     if (metodo === 'transferencia' && !ref) return setError('La referencia es obligatoria para una transferencia.');
     if (ref && referenciaUsada(ventanas, ref)) return setError('Ese número de referencia ya se usó en otro apartado.');
@@ -897,6 +919,7 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
         {
           ventanaId: v.id,
           referencia: ref ? { metodo: 'transferencia', referencia: ref, monto: m } : undefined,
+          usarSaldo: metodo === 'saldo_favor' ? { personaId: v.usuarioId, nombre: v.usuarioNombre, monto: m } : undefined,
           accion: a => (a ? confirmarDeposito(a, { monto: m, metodo, referencia: ref || null }, perfil.nombre) : { ok: false, error: 'Ese apartado ya no existe.' })
         },
         `Depósito de ${dinero(m)} confirmado.`
@@ -916,7 +939,7 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
         <span>Monto del depósito</span>
         <input value={monto} onChange={e => setMonto(e.target.value)} inputMode="decimal" autoFocus />
       </label>
-      <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} />
+      <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />
       {error && <p className="error" role="alert">{error}</p>}
       <div className="acciones">
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Confirmar depósito'}</button>
@@ -1016,7 +1039,7 @@ function FechasApartado({ v, onCerrar }: { v: Ventana; onCerrar: () => void }) {
                   key={i}
                   titulo={NOMBRE_PAGO[x.tipo] ?? 'Pago'}
                   valor={cuando(x.fecha)}
-                  extra={`${dinero(Number(x.monto))}${x.metodo ? ` · ${x.metodo === 'transferencia' ? 'transferencia' : x.metodo === 'local' ? 'en local' : x.metodo}` : ''}${x.referencia ? ` · ref. ${x.referencia}` : ''}`}
+                  extra={`${dinero(Number(x.monto))}${x.metodo ? ` · ${x.metodo === 'transferencia' ? 'transferencia' : x.metodo === 'local' ? 'en local' : x.metodo === 'saldo_favor' ? 'saldo a favor' : x.metodo}` : ''}${x.referencia ? ` · ref. ${x.referencia}` : ''}`}
                 />
               ))}
               {p.estado === 'activa' && !p.liquidada && <Fila titulo="Pago" valor="Pendiente" />}
@@ -1036,7 +1059,8 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
   const declaradas = new Set(Array.isArray(v.piezasDeclaradasPago) ? v.piezasDeclaradasPago : []);
   const [elegidas, setElegidas] = useState<string[]>(() => activas.filter(p => !declaradas.size || declaradas.has(p.id)).map(p => p.id));
   const [decision, setDecision] = useState<'aplicar' | 'credito'>('aplicar');
-  const [metodo, setMetodo] = useState<MetodoApartado>('local');
+  const saldo = useSaldoPersona(v.usuarioId);
+  const [metodo, setMetodo] = useState<MetodoApartado>(solicitudSaldo(v)?.para === 'liquidar' ? 'saldo_favor' : 'local');
   const [referencia, setReferencia] = useState('');
   const { enviando, error, setError, enviar } = useEnvio();
   const calc = calcularLiquidar(v, elegidas, decision);
@@ -1052,12 +1076,14 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
     const ref = cobra && metodo === 'transferencia' ? referencia.trim() : '';
     if (cobra && metodo === 'transferencia' && !ref) return setError('La referencia es obligatoria para una transferencia.');
     if (ref && referenciaUsada(ventanas, ref)) return setError('Ese número de referencia ya se usó en otro apartado.');
+    if (cobra && metodo === 'saldo_favor' && calc.monto > saldo) return setError(`Su saldo a favor es de ${dinero(saldo)}: no alcanza para ${dinero(calc.monto)}.`);
     const ids = [...elegidas];
     void enviar(() =>
       correr(
         {
           ventanaId: v.id,
           referencia: ref ? { metodo: 'transferencia', referencia: ref, monto: calc.monto } : undefined,
+          usarSaldo: cobra && metodo === 'saldo_favor' ? { personaId: v.usuarioId, nombre: v.usuarioNombre, monto: calc.monto } : undefined,
           accion: a =>
             a
               ? liquidar(a, ids, { metodo: cobra ? metodo : null, referencia: ref || null }, calcularLiquidar(a, ids, decision).hayDeposito ? decision : null, perfil.nombre)
@@ -1095,7 +1121,7 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
         </fieldset>
       )}
       <p className="resumen-cobro">Monto a cobrar: {dinero(calc.monto)}</p>
-      {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} />}
+      {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="acciones">
         <button type="submit" className="btn primario" disabled={enviando || !elegidas.length}>{enviando ? 'Guardando…' : 'Confirmar liquidación'}</button>

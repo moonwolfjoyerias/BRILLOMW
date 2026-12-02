@@ -32,7 +32,9 @@ export function regla(categoria: string) {
 export type EstadoVentana = 'pendiente_deposito' | 'pendiente_aprobacion' | 'activa' | 'vencida' | 'cerrada';
 export type EstadoPieza = 'activa' | 'liquidada' | 'cancelada';
 /** Igual que la página: transferencia o pago en local. */
-export type MetodoApartado = 'transferencia' | 'local';
+export type MetodoApartado = 'transferencia' | 'local' | 'saldo_favor';
+/** Cómo se nombra cada método en el historial. */
+export const NOMBRE_METODO: Record<string, string> = { transferencia: 'transferencia', local: 'pago en local', saldo_favor: 'saldo a favor' };
 
 export interface PagoPieza {
   monto: number;
@@ -334,7 +336,7 @@ export function agregarExcedente(
   if (d.metodo === 'transferencia' && !d.referencia) return { ok: false, error: 'La referencia es obligatoria para una transferencia.' };
   const v = copia(ventana);
   fijarDeposito(v, Number(v.depositoApartadoDisponible || 0) + m);
-  v.auditoria.push(historial(`Excedente de depósito agregado: $${m} (${d.metodo === 'transferencia' ? 'transferencia' : 'pago en local'}${d.referencia ? ` — referencia ${d.referencia}` : ''})`, usuario, ahora));
+  v.auditoria.push(historial(`Excedente de depósito agregado: $${m} (${NOMBRE_METODO[d.metodo] ?? d.metodo}${d.referencia ? ` — referencia ${d.referencia}` : ''})`, usuario, ahora));
   return {
     ok: true,
     ventana: v,
