@@ -3,6 +3,7 @@ import { sonar } from '../caja/sonidos';
 import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
 import { puedeAltaDesdeCaja, puedeCambiarPrecio } from '../venta/altaCaja';
 import { MarcoModal } from './Modal';
+import { TicketsDeHoy } from './TicketsDeHoy';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -99,7 +100,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const [cobrando, setCobrando] = useState(false);
   const [ticket, setTicket] = useState<VentaRegistrada | null>(null);
   // Venta de la que salió el ticket: al terminar se cierra esa pestaña.
-  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro'>(null);
+  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro' | 'tickets'>(null);
   /** Descuento manual abierto: a una pieza (su clave) o a todo el ticket. */
   const [descuentoDe, setDescuentoDe] = useState<string | 'todas' | null>(null);
   const daDescuentos = perfil.rol === 'admin' || perfil.rol === 'encargado';
@@ -373,6 +374,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                 <Icono d="M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3" /> <span>Regresar al inventario</span>{porRegresar?.length ? <small>{porRegresar.length}</small> : null}
               </button>
               <span className="titulo-grupo">Caja y ticket</span>
+              <button className="btn-mosaico" onClick={() => setExtra('tickets')}>
+                <Icono d="M7 3h10v18l-2-1-2 1-2-1-2 1-2-1zM10 8h4M10 12h4M10 16h2" /> <span>Tickets de hoy</span>{ventasDia.estado === 'listo' && ventasDia.ventas.length ? <small>{ventasDia.ventas.filter(v => v.estado !== 'cancelada').length}</small> : null}
+              </button>
               {daDescuentos && (
                 <button className="btn-mosaico" disabled={!carrito.some(l => !l.garantia)} onClick={() => setDescuentoDe('todas')}>
                   <Icono d="M19 5L5 19M7 7h.01M17 17h.01" /> <span>Descuento al ticket</span>
@@ -494,6 +498,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         />
       )}
       {extra === 'regresar' && <RegresarInventarioModal perfil={perfil} onCerrar={() => setExtra(null)} />}
+      {extra === 'tickets' && (
+        <TicketsDeHoy ventas={ventasDia.estado === 'listo' ? ventasDia.ventas : ventasDia.estado === 'error' ? [] : null} caja={caja} hoy={hoy} perfil={perfil} onCerrar={() => setExtra(null)} />
+      )}
       {extra === 'retiro' && !pideRetiro && (
         <Movimiento caja={caja} fecha={hoy} perfil={perfil} soloRetiro onCerrar={() => setExtra(null)} onListo={m => { setExtra(null); setAviso(m); }} />
       )}
