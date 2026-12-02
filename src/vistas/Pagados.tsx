@@ -2,6 +2,7 @@
 // transferencia desde su carrito en la página y los apartados ya
 // liquidados (src/pedidos/pagados.ts). Misma pantalla que Pedidos →
 // Pagados de la página (js/pedidos-pagados-panel.js).
+import { CAJAS, nombreCaja } from '../caja/turno';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -28,7 +29,7 @@ function FotoPieza({ productoId, alt, onAmpliar }: { productoId: string | null; 
   );
 }
 import {
-  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, confirmarPago, esForanea, pasosDisponibles,
+  ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, mandarACaja, esForanea, pasosDisponibles,
   puedeConfirmarPagos, rechazarPago, rechazoVencido, usePedidosPagados, vencerPedido,
   type EstadoPagado, type PedidoPagado
 } from '../pedidos/pagados';
@@ -68,6 +69,7 @@ const FILTROS: Record<string, { texto: string; f: (p: PedidoPagado) => boolean }
   activos: { texto: 'En curso', f: p => !TERMINADOS.includes(p.estado) },
   esperando_bolsita: { texto: 'Esperando bolsita', f: p => p.estado === 'esperando_bolsita' },
   por_confirmar: { texto: 'Por confirmar pago', f: p => p.estado === 'por_confirmar' || p.estado === 'rechazado' },
+  en_caja: { texto: 'En caja (falta ticket)', f: p => p.estado === 'en_caja' },
   por_preparar: { texto: 'Por preparar', f: p => p.estado === 'confirmado' || p.estado === 'empaquetado' },
   en_bolsita: { texto: 'En caja de pagados', f: p => p.estado === 'en_bolsita' },
   enviado: { texto: 'Enviados', f: p => p.estado === 'enviado' },
@@ -112,6 +114,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
   const resumen: [string, number, string][] = [
     ['Esperando bolsita', cuenta(p => p.estado === 'esperando_bolsita'), 'esperando_bolsita'],
     ['Por confirmar pago', cuenta(p => p.estado === 'por_confirmar'), 'por_confirmar'],
+    ['En caja (falta ticket)', cuenta(p => p.estado === 'en_caja'), 'en_caja'],
     ['Por preparar', cuenta(p => p.estado === 'confirmado' || p.estado === 'empaquetado'), 'por_preparar'],
     ['En caja de pagados', cuenta(p => p.estado === 'en_bolsita'), 'en_bolsita'],
     ['Enviados', cuenta(p => p.estado === 'enviado'), 'enviado']
@@ -239,13 +242,14 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
               {p.envioInfo && <p className="small">Guía {p.envioInfo.paqueteria} <strong>{p.envioInfo.guia}</strong></p>}
               {p.estado === 'esperando_bolsita' && <p className="small muted">Confirma cada pieza en su bolsita, o márcala "No la tenemos" (sale del pedido y se ajusta el total). Al revisar todas, a ella le aparece el monto para pagar.</p>}
               {p.estado === 'pago_disponible' && <p className="small muted">Ya puede pagar: falta que suba su comprobante.</p>}
+              {p.estado === 'en_caja' && <p className="small"><strong>En {nombreCaja(p.enCaja?.caja ?? '')}:</strong> el cajero termina la venta y el ticket. Llévale las piezas.</p>}
               <div className="acciones-pagado">
                 {p.estado === 'esperando_bolsita' && (
                   p.piezas.filter(x => !x.bolsita).length > 1 && <button className="btn" disabled={ocupado === p.id} onClick={() => void confirmarBolsita(p)}>Confirmar las {p.piezas.filter(x => !x.bolsita).length} que faltan</button>
                 )}
                 {p.estado === 'por_confirmar' && (
                   <>
-                    <button className="btn primario" disabled={!puedeConfirmarPagos(perfil)} title={puedeConfirmarPagos(perfil) ? undefined : 'Lo confirma Encargado o Administración'} onClick={() => setModal({ tipo: 'confirmar', p })}>Revisar y confirmar pago</button>
+                    <button className="btn primario" disabled={!puedeConfirmarPagos(perfil)} title={puedeConfirmarPagos(perfil) ? undefined : 'Lo confirma Encargado o Administración'} onClick={() => setModal({ tipo: 'confirmar', p })}>Revisar y mandar a caja</button>
                     <button className="btn peligro" onClick={() => setModal({ tipo: 'rechazar', p })}>Rechazar comprobante</button>
                   </>
                 )}
@@ -275,16 +279,16 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
   const [error, setError] = useState<string | null>(null);
   const recibido = porTransferir > 0 ? leerMonto(monto) : 0;
   const deMas = recibido != null ? Math.round((recibido - porTransferir) * 100) / 100 : 0;
-  const enviar = async () => {
+  const enviar = async (caja: string) => {
     if (recibido == null) { setError('Escribe el monto que depositó, como 1250 o 1,250.50.'); return; }
     setEnviando(true);
-    const r = await confirmarPago(db, p, ref, perfil, equipoActual(), new Date(), recibido);
+    const err = await mandarACaja(db, p, caja, ref, perfil, equipoActual(), new Date(), recibido);
     setEnviando(false);
-    if (!r.ok) { setError(r.error); return; }
-    onListo(`Pago confirmado · venta ${r.folio} en Caja en línea.${r.excedente > 0 ? ` ${pesos(r.excedente)} de más quedaron como su saldo a favor.` : ''} Se le avisó a ${p.personaNombre}.`);
+    if (err) { setError(err); return; }
+    onListo(`Pago confirmado y mandado a ${nombreCaja(caja)}: ahí el cajero genera el ticket. Llévale las piezas. Se le avisó a ${p.personaNombre}.`);
   };
   return (
-    <MarcoModal titulo={`Confirmar pago de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
+    <MarcoModal titulo={`Confirmar pago de ${p.personaNombre} y mandarlo a caja`} onCerrar={onCerrar} enviando={enviando}>
       <p>Total: <strong>{pesos(p.total)}</strong>{Number(p.envio) > 0 ? ` (incluye envío ${pesos(p.envio)})` : ''} · {p.piezas.length} pieza{p.piezas.length === 1 ? '' : 's'}</p>
       {conSaldo > 0 && (
         <p className="nota-apartado small">
@@ -305,11 +309,13 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
           {deMas < 0 && <p className="error small">Depositó menos de lo que faltaba (faltan {pesos(-deMas)}). Si falta dinero, rechaza el comprobante.</p>}
         </>
       )}
-      <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al confirmar se registra la venta en la <strong>Caja en línea</strong> y cuenta como su compra.</p>
+      <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al mandarlo a una caja, el cajero termina la venta y el ticket (ahí puede corregir la referencia). Solo ahí se registra la compra, una vez.</p>
       {error && <p className="error">{error}</p>}
       <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button className="btn primario" onClick={() => void enviar()} disabled={enviando}>{enviando ? 'Registrando…' : 'Confirmar pago'}</button>
+        {CAJAS.map(c => (
+          <button key={c.id} className="btn primario" onClick={() => void enviar(c.id)} disabled={enviando}>{enviando ? 'Mandando…' : `Mandar a ${c.nombre}`}</button>
+        ))}
       </AccionesModal>
     </MarcoModal>
   );

@@ -1,8 +1,9 @@
 import { Miniatura } from './Miniatura';
+import { pagosEnCaja, terminarPagoEnCaja, usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import { sonar } from '../caja/sonidos';
 import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
 import { puedeAltaDesdeCaja, puedeCambiarPrecio } from '../venta/altaCaja';
-import { AccionesModal, MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { TicketsDeHoy } from './TicketsDeHoy';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { db } from '../firebase';
@@ -120,6 +121,19 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
 
   const turno = turnos.estado === 'listo' ? turnos.turnos.find(t => t.caja === caja) : undefined;
   const cajaAbierta = turno?.estado === 'abierta';
+  // Pagos de la página que el equipo mandó a esta caja: el cajero termina la venta y el ticket.
+  const pedidosPagados = usePedidosPagados(db);
+  const pagosPagina = pedidosPagados.estado === 'listo' ? pagosEnCaja(pedidosPagados.pedidos, caja) : [];
+  const [pagoAbierto, setPagoAbierto] = useState<string | null>(null);
+  const [pospuestos, setPospuestos] = useState<Set<string>>(new Set());
+  const [ticketPagina, setTicketPagina] = useState<VentaRegistrada | null>(null);
+  const pagoActual = pagosPagina.find(p => p.id === pagoAbierto) ?? null;
+  // En cuanto llega uno, se abre solo (salvo que el cajero lo haya dejado para después).
+  useEffect(() => {
+    if (!cajaAbierta || pagoAbierto || ticketPagina || cobrando) return;
+    const nuevo = pagosPagina.find(p => !pospuestos.has(p.id));
+    if (nuevo) setPagoAbierto(nuevo.id);
+  }, [cajaAbierta, pagoAbierto, ticketPagina, cobrando, pagosPagina, pospuestos]);
   // Efectivo que debería haber en esta caja; si pasa del límite, se pide un retiro (obligatorio).
   const efectivoEsperado = useMemo(
     () => (turno && cajaAbierta && ventasDia.estado === 'listo' ? calcularCorte(turno, ventasDia.ventas.filter(v => v.caja === caja), ventasDia.ajustes.filter(a => a.caja === caja)).efectivoEsperado : 0),
@@ -408,6 +422,11 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <strong>{nombreCaja(caja)}</strong>
               {PILOTO && <span className="chip-piloto">PILOTO</span>}
               <span className="muted small">abierta por {turno!.abiertaPor.nombre} · {perfil.nombre}</span>
+              {pagosPagina.length > 0 && (
+                <button className="btn primario mini" onClick={() => setPagoAbierto(pagosPagina[0].id)}>
+                  Pagos de la página ({pagosPagina.length})
+                </button>
+              )}
             </div>
             <AccionesModal>
               <button className="btn" onClick={pantallaNavegador} title="Pantalla completa del navegador (F11)">⛶</button>
@@ -486,6 +505,18 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         />
       )}
       {ticket && <VentaTerminada venta={ticket} perfil={perfil} onNueva={terminarVenta} />}
+      {pagoActual && !ticketPagina && (
+        <TerminarPagoPagina
+          p={pagoActual}
+          caja={caja}
+          perfil={perfil}
+          otros={pagosPagina.filter(x => x.id !== pagoActual.id)}
+          onOtro={id => setPagoAbierto(id)}
+          onDespues={() => { setPospuestos(x => new Set([...x, pagoActual.id])); setPagoAbierto(null); }}
+          onListo={v => { setPagoAbierto(null); setTicketPagina(v); }}
+        />
+      )}
+      {ticketPagina && <VentaTerminada venta={ticketPagina} perfil={perfil} textoListo="Listo" onNueva={() => setTicketPagina(null)} />}
       {extra === 'cambio' && (
         <CambioFisicoModal
           cliente={cliente}
@@ -1122,7 +1153,53 @@ function Cobro({
 
 // ------------------------------------------------------------ ticket
 
-function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegistrada; perfil: PerfilUsuario; onNueva: () => void }) {
+/** Pago de la página mandado a esta caja: últimos pasos (transferencia con su referencia, editable) o dejarlo para después. */
+function TerminarPagoPagina({ p, caja, perfil, otros, onOtro, onDespues, onListo }: {
+  p: PedidoPagado; caja: IdCaja; perfil: PerfilUsuario; otros: PedidoPagado[];
+  onOtro: (id: string) => void; onDespues: () => void; onListo: (v: VentaRegistrada) => void;
+}) {
+  const [ref, setRef] = useState(p.enCaja?.referencia ?? '');
+  const { enviando, error, enviar } = useEnvio();
+  const conSaldo = Math.min(p.total, Number(p.comprobante?.saldoSolicitado) || 0);
+  const transferencia = p.enCaja?.monto ?? 0;
+  const terminar = () => void enviar(async () => {
+    const r = await terminarPagoEnCaja(db, p, caja, ref, perfil, equipoActual());
+    if (!r.ok) return r.error;
+    onListo(r.venta);
+    return null;
+  });
+  return (
+    <MarcoModal titulo={`Pago de la página · ${p.personaNombre}`} onCerrar={onDespues} enviando={enviando} sinConfirmar>
+      <p className="muted small">Mandado por {p.enCaja?.por ?? 'el equipo'}{p.enCaja?.en ? ` a las ${new Date(p.enCaja.en).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })}` : ''}. Ya está pagado: solo falta generar el ticket.</p>
+      <ul className="lista-simple">
+        {p.piezas.map(x => <li key={x.id}>{x.producto}{x.variante && x.variante !== 'Única' ? ` · ${x.variante}` : ''} <strong>{dinero(x.total)}</strong></li>)}
+        {Number(p.envio) > 0 && <li>Envío <strong>{dinero(p.envio)}</strong></li>}
+      </ul>
+      <dl className="totales">
+        <dt className="total">Total</dt><dd className="total">{dinero(p.total)}</dd>
+        {conSaldo > 0 && <><dt>Saldo a favor</dt><dd>{dinero(conSaldo)}</dd></>}
+        {transferencia > 0 && <><dt>Transferencia</dt><dd>{dinero(transferencia)}</dd></>}
+      </dl>
+      {transferencia > 0 && (
+        <label className="campo">Referencia de la transferencia
+          <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} data-sin-confirmar />
+        </label>
+      )}
+      {otros.length > 0 && (
+        <p className="small">También esperan: {otros.map(o => (
+          <button key={o.id} type="button" className="btn mini" onClick={() => onOtro(o.id)}>{o.personaNombre}</button>
+        ))}</p>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="button" className="btn" onClick={onDespues} disabled={enviando}>Después</button>
+        <button type="button" className="btn primario" onClick={terminar} disabled={enviando}>{enviando ? 'Generando…' : 'Terminar y generar ticket'}</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva venta' }: { venta: VentaRegistrada; perfil: PerfilUsuario; onNueva: () => void; textoListo?: string }) {
   const [venta, setVenta] = useState(inicial);
   const [ancho, setAncho] = useState<AnchoTicket>(anchoGuardado);
   const [regresar, setRegresar] = useState(false);
@@ -1160,7 +1237,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
         <AccionesModal>
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
           <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />
-          <button className="btn primario" onClick={onNueva} autoFocus>Nueva venta</button>
+          <button className="btn primario" onClick={onNueva} autoFocus>{textoListo}</button>
         </AccionesModal>
       </div>
       <div className="ticket-impresion" aria-hidden="true">

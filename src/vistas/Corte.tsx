@@ -2,6 +2,7 @@
 // corte parcial en vivo; al cerrarla se cuenta el efectivo y queda el corte
 // final (esperado contra contado). También aquí se registran las entradas y
 // salidas de efectivo durante el día.
+import { pagosEnCaja, usePedidosPagados } from '../pedidos/pagados';
 import { hayConteo, limpiarConteo, textoConteo, totalConteo, type Conteo } from '../caja/denominaciones';
 import { Denominaciones } from './Denominaciones';
 import { useState, type FormEvent } from 'react';
@@ -242,12 +243,15 @@ export function CerrarCaja({ caja, fecha, turno, ventas, ajustes, perfil, onList
   const { enviando, error, setError, enviar } = useEnvio();
   const propios = ventas.filter(v => v.caja === caja);
   const propiosAjustes = ajustes.filter(a => a.caja === caja);
+  const pedidosPagados = usePedidosPagados(db);
+  const pagosSinTerminar = pedidosPagados.estado === 'listo' ? pagosEnCaja(pedidosPagados.pedidos, caja) : [];
   const resumen = calcularCorte(turno, propios, propiosAjustes);
   const monto = leerMonto(contado);
   const dif = monto === null || contado.trim() === '' ? null : diferenciaCierre(monto, resumen.efectivoEsperado);
 
   function continuar(e: FormEvent) {
     e.preventDefault();
+    if (pagosSinTerminar.length) return setError(`Antes de cerrar, termina ${pagosSinTerminar.length === 1 ? 'el pago' : `los ${pagosSinTerminar.length} pagos`} de la página que mandaron a esta caja (${pagosSinTerminar.map(p => p.personaNombre).join(', ')}): botón "Pagos de la página" en la caja.`);
     if (contado.trim() === '' || monto === null) return setError('Escribe el efectivo que contaste, por ejemplo 1,250.50.');
     if (hayConteo(conteo) && totalConteo(conteo) !== monto) return setError(`Los billetes y monedas suman ${$(totalConteo(conteo))}, pero escribiste ${$(monto)}. Revisa el conteo.`);
     if (dif !== 0 && !nota.trim()) return setError('No cuadra: escribe una nota que explique la diferencia.');
