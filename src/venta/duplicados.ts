@@ -30,7 +30,13 @@ import { useEffect, useState } from 'react';
 
 const DIAS = 45;
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const clave = (l: { productoId: string | null; varianteId: string | null }) => (l.productoId && l.varianteId ? `${l.productoId}|${l.varianteId}` : null);
+const simple = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+/** La misma pieza: por producto y variante; si falta, por código; si no, por descripción. */
+const clave = (l: { productoId: string | null; varianteId: string | null; codigo?: string; descripcion?: string; esServicio?: boolean }) =>
+  l.esServicio ? null
+    : l.productoId && l.varianteId ? `${l.productoId}|${l.varianteId}`
+    : l.codigo ? `codigo:${simple(l.codigo)}`
+    : l.descripcion ? `desc:${simple(l.descripcion)}` : null;
 const dias = (a: string, b: string) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000;
 
 export interface Repetida { clave: string; descripcion: string; cantidad: number }
@@ -44,7 +50,8 @@ const revisados = (v: VentaRegistrada) => ((v as unknown as { noDuplicadoDe?: st
 export function buscarDuplicados(ventas: VentaRegistrada[]): ParDuplicado[] {
   const validas = ventas.filter(v => v.estado === 'completada' && v.cliente.tipo !== 'publico' && v.cliente.personaId);
   const enLinea = validas.filter(esDeCajaEnLinea).sort((a, b) => a.folio.localeCompare(b.folio));
-  const deCaja = validas.filter(v => !esDeCajaEnLinea(v) && v.origen === 'pos').sort((a, b) => a.folio.localeCompare(b.folio));
+  // Tickets de Caja 1/2 (los de "Mandar a Caja X" llevan origen en_linea y no son dobles).
+  const deCaja = validas.filter(v => !esDeCajaEnLinea(v) && (v.origen as string) !== 'en_linea').sort((a, b) => a.folio.localeCompare(b.folio));
   // Lo que cada ticket de la Caja en línea todavía puede "explicar" (para no usar la misma pieza dos veces).
   const restante = new Map(enLinea.map(v => {
     const m = new Map<string, number>();
@@ -58,7 +65,8 @@ export function buscarDuplicados(ventas: VentaRegistrada[]): ParDuplicado[] {
       if (l.cliente.tipo === 'publico' || l.cliente.personaId !== persona) continue;
       if (revisados(c).includes(l.folio)) continue;
       const d = dias(l.fechaDia, c.fechaDia);
-      if (d < 0 || d > DIAS) continue;
+      // Antes o después de confirmar el pago (a veces se cobró en la caja antes de confirmarlo).
+      if (Math.abs(d) > DIAS) continue;
       const quedan = restante.get(l.folio)!;
       const repetidas: Repetida[] = [];
       c.lineas.forEach(x => {
@@ -107,8 +115,10 @@ export function planFusion(v: VentaRegistrada, repetidas: Repetida[]): { carrito
 export const bloqueoFusion = (v: VentaRegistrada) => soloComentarios(v);
 
 /** Pares por revisar (solo Administración puede leerlos todos). */
-export function useDuplicados(db: Firestore, activo: boolean): { pares: ParDuplicado[] | null; recargar: () => void } {
+export function useDuplicados(db: Firestore, activo: boolean): { pares: ParDuplicado[] | null; error: string | null; revisadas: number; recargar: () => void } {
   const [pares, setPares] = useState<ParDuplicado[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [revisadas, setRevisadas] = useState(0);
   const [vuelta, setVuelta] = useState(0);
   useEffect(() => {
     if (!activo) return;
@@ -122,11 +132,14 @@ export function useDuplicados(db: Firestore, activo: boolean): { pares: ParDupli
         const s = await getDocs(query(collection(db, COLECCION_VENTAS), where('cliente.personaId', 'in', personas.slice(i, i + 10))));
         s.docs.forEach(d => otras.push(d.data() as VentaRegistrada));
       }
-      if (vivo) setPares(buscarDuplicados([...ventasLinea, ...otras.filter(v => !esDeCajaEnLinea(v))]));
-    })().catch(() => vivo && setPares([]));
+      if (!vivo) return;
+      setRevisadas(ventasLinea.length);
+      setError(null);
+      setPares(buscarDuplicados([...ventasLinea, ...otras.filter(v => !esDeCajaEnLinea(v))]));
+    })().catch(e => { if (vivo) { setPares([]); setError(`No se pudieron revisar los tickets (${(e as { code?: string })?.code ?? 'sin conexión'}).`); } });
     return () => { vivo = false; };
   }, [db, activo, vuelta]);
-  return { pares, recargar: () => setVuelta(n => n + 1) };
+  return { pares, error, revisadas, recargar: () => setVuelta(n => n + 1) };
 }
 
 /** No es doble: no se vuelve a sugerir este par. */

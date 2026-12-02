@@ -237,9 +237,11 @@ const pesosMx = (n: number) => n.toLocaleString('es-MX', { style: 'currency', cu
 
 /** Administración: tickets dobles de pagos de la página (Caja en línea + Caja 1/2). */
 function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
-  const { pares, recargar } = useDuplicados(db, true);
+  const { pares, error, revisadas, recargar } = useDuplicados(db, true);
   const [abierto, setAbierto] = useState(false);
-  if (!pares?.length) return null;
+  if (error) return <p className="error small">{error}</p>;
+  if (!pares) return <p className="muted small">Revisando tickets dobles de pagos de la página…</p>;
+  if (!pares.length) return <p className="muted small">Sin tickets dobles: revisé {revisadas} ticket{revisadas === 1 ? '' : 's'} de la Caja en línea contra los de Caja 1 y 2.</p>;
   return (
     <>
       <div className="aviso-pendiente" role="status">
