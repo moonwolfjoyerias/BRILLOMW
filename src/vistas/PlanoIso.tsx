@@ -30,7 +30,9 @@ const BASE = 100;
 const ALTO = 200;
 const PISO = { x0: 95, y0: 95, x1: 1225, y1: 1705, grueso: 34 };
 
-const iso = (x: number, y: number, z = 0): P2 => [(x - y) * 0.866, (x + y) * 0.5 - z];
+// Vista de frente y desde arriba (la entrada hacia quien ve, las Vitrinas 5 y 6 al fondo):
+// el fondo se acorta un poco y la altura se ve sin mucha profundidad.
+const iso = (x: number, y: number, z = 0): P2 => [x, y * 0.62 - z * 0.7];
 const pts = (ps: P2[]) => ps.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
 const area = (p: P2[]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
 
@@ -44,8 +46,8 @@ function lados(planta: P2[], z0: number, z1: number): Cara[] {
     const nx = sentido * dy, ny = -sentido * dx;
     return {
       pts: pts([iso(a[0], a[1], z0), iso(b[0], b[1], z0), iso(b[0], b[1], z1), iso(a[0], a[1], z1)]),
-      luz: Math.abs(nx) >= Math.abs(ny) ? 'der' : 'izq',
-      visible: nx + ny > 0.01
+      luz: Math.abs(nx) > Math.abs(ny) ? 'der' : 'izq',
+      visible: ny > 0.01
     };
   });
 }
@@ -76,14 +78,17 @@ function Vitrina({ plantas, morado }: { plantas: P2[][]; morado?: boolean }) {
   );
 }
 
+const LADOS = [{ lado: 'izq' as const, texto: 'Izq.', nombre: 'lado izquierdo' }, { lado: 'der' as const, texto: 'Der.', nombre: 'lado derecho' }];
+
 export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgregar }: {
-  plano: Plano; eligiendo: string | null; resaltar: Set<string> | null; onAbrir: (id: string) => void; editar: boolean; onAgregar: (lugar: LugarMueble) => void;
+  plano: Plano; eligiendo: string | null; resaltar: Set<string> | null; onAbrir: (id: string, lado?: 'izq' | 'der') => void; editar: boolean; onAgregar: (lugar: LugarMueble) => void;
 }) {
   const enPlano = plano.muebles.filter(m => esLugar(m.lugar));
   const ocupados = new Set(enPlano.map(m => m.lugar));
   const libres = LUGARES.filter(l => !ocupados.has(l));
-  // De atrás hacia adelante (los de menor x+y se pintan primero).
-  const orden = [...enPlano].sort((a, b) => { const ca = centroDe(PLANTA[a.lugar as Lugar]), cb = centroDe(PLANTA[b.lugar as Lugar]); return ca[0] + ca[1] - (cb[0] + cb[1]); });
+  // De atrás hacia adelante (el fondo se pinta primero).
+  const fondo = (m: { lugar: string }) => Math.max(...PLANTA[m.lugar as Lugar].flat().map(p => p[1]));
+  const orden = [...enPlano].sort((a, b) => fondo(a) - fondo(b));
   const esquinas = [iso(PISO.x0, PISO.y0), iso(PISO.x1, PISO.y0), iso(PISO.x1, PISO.y1), iso(PISO.x0, PISO.y1)];
   const minX = Math.min(...esquinas.map(p => p[0])) - 40, maxX = Math.max(...esquinas.map(p => p[0])) + 40;
   const minY = Math.min(...esquinas.map(p => p[1])) - ALTO - 120, maxY = Math.max(...esquinas.map(p => p[1])) + PISO.grueso + 40;
@@ -93,7 +98,7 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
     <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} className="plano-iso" role="group" aria-label="Plano del local">
       {/* Piso */}
       <polygon className="iso-piso-lado izq" points={pts([iso(PISO.x0, PISO.y1), iso(PISO.x1, PISO.y1), iso(PISO.x1, PISO.y1, -PISO.grueso), iso(PISO.x0, PISO.y1, -PISO.grueso)])} />
-      <polygon className="iso-piso-lado der" points={pts([iso(PISO.x1, PISO.y0), iso(PISO.x1, PISO.y1), iso(PISO.x1, PISO.y1, -PISO.grueso), iso(PISO.x1, PISO.y0, -PISO.grueso)])} />
+      <text className="iso-entrada" x={(PISO.x0 + PISO.x1) / 2} y={iso(0, PISO.y1, -PISO.grueso)[1] + 34} textAnchor="middle">Entrada</text>
       <polygon className="iso-piso" points={pts(esquinas)} />
 
       {editar && libres.map(l => {
@@ -109,10 +114,19 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
 
       {orden.map(m => {
         const plantas = PLANTA[m.lugar as Lugar];
-        const clase = ['iso-mueble', eligiendo === m.id && 'eligiendo', resaltar?.has(m.id) && 'resaltado', resaltar && !resaltar.has(m.id) && 'atenuado'].filter(Boolean).join(' ');
+        const clase = (clave: string) => ['iso-mueble', eligiendo === clave && 'eligiendo', resaltar?.has(clave) && 'resaltado', resaltar && !resaltar.has(clave) && 'atenuado'].filter(Boolean).join(' ');
+        if (m.lugar === 'centro') {
+          // Dos lados: cada mitad abre su lado (la parte de arriba es de los dos).
+          return LADOS.map((l, i) => (
+            <g key={`${m.id}-${l.lado}`} className={clase(`${m.id}:${l.lado}`)} role="button" tabIndex={0} aria-label={`${m.nombre}, ${l.nombre}`}
+              onClick={() => onAbrir(m.id, l.lado)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(m.id, l.lado); } }}>
+              <Vitrina plantas={[plantas[i]]} morado />
+            </g>
+          ));
+        }
         return (
-          <g key={m.id} className={clase} role="button" tabIndex={0} aria-label={`${m.nombre}, ${piezasEnMueble(plano, m)} piezas`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
-            <Vitrina plantas={plantas} morado={m.lugar === 'centro'} />
+          <g key={m.id} className={clase(m.id)} role="button" tabIndex={0} aria-label={`${m.nombre}, ${piezasEnMueble(plano, m)} piezas`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
+            <Vitrina plantas={plantas} />
           </g>
         );
       })}
@@ -131,6 +145,17 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
           </g>
         );
       })}
+      {/* Mueble Morado: letrero de cada lado */}
+      {orden.filter(m => m.lugar === 'centro').flatMap(m => LADOS.map((l, i) => {
+        const c = centroDe([PLANTA.centro[i]]);
+        const [x, y] = iso(c[0], c[1] + 260, ALTO);
+        return (
+          <g key={`ll-${l.lado}`} className="iso-letrero lado" transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`} onClick={() => onAbrir(m.id, l.lado)} aria-hidden="true">
+            <rect x={-44} y={-24} width={88} height={40} rx={12} />
+            <text y={6} textAnchor="middle" className="lado-texto">{l.texto}</text>
+          </g>
+        );
+      }))}
     </svg>
   );
 }

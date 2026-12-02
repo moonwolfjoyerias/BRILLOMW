@@ -29,6 +29,8 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const porId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
   const [muebleId, setMuebleId] = useState<string | null>(null);
+  /** Lado elegido del Mueble Morado (la parte de arriba se ve en los dos). */
+  const [lado, setLado] = useState<Lado | null>(null);
   const [espacioId, setEspacioId] = useState<string | null>(null);
   const [eligiendo, setEligiendo] = useState<string | null>(null);
   const [editar, setEditar] = useState(false);
@@ -40,10 +42,11 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
   const mueble = plano.muebles.find(m => m.id === muebleId) ?? null;
   const ubic = espacioId ? buscarEspacio(plano, espacioId) : null;
 
-  const abrir = (id: string) => {
-    setEligiendo(id);
-    setTimeout(() => { setMuebleId(id); setEspacioId(null); setEligiendo(null); }, 230);
+  const abrir = (id: string, l?: Lado) => {
+    setEligiendo(l ? `${id}:${l}` : id);
+    setTimeout(() => { setMuebleId(id); setLado(l ?? null); setEspacioId(null); setEligiendo(null); }, 230);
   };
+  const ladoVisto: Lado | null = mueble && conLados(mueble) ? (lado ?? 'izq') : null;
   const editarP = async (f: (p: Plano) => Plano | string, desc: string) => {
     const e = await editarPlano(db, f, perfil, equipoActual(), desc);
     setAviso(e);
@@ -55,7 +58,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
       <div className="vitrinas-barra">
         <nav className="migas" aria-label="Ubicación">
           <button className="miga" onClick={() => { setMuebleId(null); setEspacioId(null); }} disabled={!mueble}>Inventario</button>
-          {mueble && <><span aria-hidden="true">›</span><button className="miga" onClick={() => setEspacioId(null)} disabled={!ubic}>{mueble.nombre}</button></>}
+          {mueble && <><span aria-hidden="true">›</span><button className="miga" onClick={() => setEspacioId(null)} disabled={!ubic}>{mueble.nombre}{ladoVisto ? ` · ${NOMBRE_LADO[ladoVisto].toLowerCase()}` : ''}</button></>}
           {ubic && <><span aria-hidden="true">›</span><span className="miga actual">{ubic.espacio.nombre}</span></>}
         </nav>
         <label className="check interruptor-editar"><input type="checkbox" checked={editar} onChange={e => setEditar(e.target.checked)} /> Editar distribución</label>
@@ -64,7 +67,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
 
       {!mueble ? (
         <div className="nivel nivel-local" key="local">
-          <DondeEsta productos={productos} plano={plano} onResaltar={setResaltar} onIr={(m, e) => { setMuebleId(m); setEspacioId(e); }} />
+          <DondeEsta productos={productos} plano={plano} onResaltar={setResaltar} onIr={(m, e) => { setMuebleId(m); setLado(buscarEspacio(plano, e)?.espacio.lado ?? null); setEspacioId(e); }} />
           <PlanoLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} editar={editar}
             onAgregar={lugar => void editarP(p => {
               const n = p.muebles.filter(m => m.tipo === 'vitrina').length + 1;
@@ -74,7 +77,14 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
         </div>
       ) : (
         <div className={`nivel nivel-mueble${ubic ? ' con-panel' : ''}`} key={mueble.id}>
-          <InteriorMueble plano={plano} mueble={mueble} editar={editar} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
+          {ladoVisto && (
+            <div className="cambiar-lado" role="group" aria-label="Lado del mueble">
+              {(['izq', 'der'] as const).map(l => (
+                <button key={l} className={ladoVisto === l ? 'nav-boton activo' : 'nav-boton'} aria-pressed={ladoVisto === l} onClick={() => { setLado(l); setEspacioId(null); }}>{NOMBRE_LADO[l]}</button>
+              ))}
+            </div>
+          )}
+          <InteriorMueble lado={ladoVisto ?? undefined} plano={plano} mueble={mueble} editar={editar} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
             onElegir={id => setEspacioId(id === espacioId ? null : id)} onEditar={editarP} perfil={perfil}
             onBorrado={() => { setMuebleId(null); setEspacioId(null); }} porId={porId} />
           {ubic && (
@@ -130,7 +140,10 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
     const us = await ubicacionesDeProducto(db, p.id);
     const ls = us.flatMap(u => Object.entries(u.lugares).map(([espacio, n]) => ({ espacio, varianteId: u.varianteId, n: Number(n) || 0 }))).filter(x => x.n > 0 && buscarEspacio(plano, x.espacio));
     setLugares(ls);
-    onResaltar({ muebles: new Set(ls.map(x => buscarEspacio(plano, x.espacio)!.mueble.id)), espacios: new Set(ls.map(x => x.espacio)) });
+    onResaltar({
+      muebles: new Set(ls.flatMap(x => { const b = buscarEspacio(plano, x.espacio)!; return b.espacio.lado ? [b.mueble.id, `${b.mueble.id}:${b.espacio.lado}`] : b.espacio.tipo === 'zona' && conLados(b.mueble) ? [b.mueble.id, `${b.mueble.id}:izq`, `${b.mueble.id}:der`] : [b.mueble.id]; })),
+      espacios: new Set(ls.map(x => x.espacio))
+    });
   }
   const limpiar = () => { setQ(''); setElegido(null); setLugares(null); onResaltar(null); };
   return (
@@ -157,8 +170,8 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
 
 // ------------------------------------------------------------ nivel 2
 
-function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado, porId }: {
-  plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void; porId: Map<string, Producto>;
+function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado, porId, lado: ladoVisto }: {
+  lado?: Lado; plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void; porId: Map<string, Producto>;
   onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; perfil: PerfilUsuario; onBorrado: () => void;
 }) {
   const [nombre, setNombre] = useState(mueble.nombre);
@@ -174,17 +187,28 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
     <BotonEspacio key={e.id} e={e} n={plano.conteo[e.id] ?? 0} sel={seleccionado === e.id} res={resaltar?.has(e.id)} onClick={() => onElegir(e.id)}
       fotos={(enEspacios.get(e.id) ?? []).flatMap(id => { const p = porId.get(id); return p ? [p] : []; })} />
   );
+  const piezasVistas = ladoVisto ? mueble.espacios.filter(e => !e.lado || e.lado === ladoVisto).reduce((s, e) => s + (plano.conteo[e.id] ?? 0), 0) : null;
   /** Repisas de todo el mueble o de un lado (Mueble Morado). */
   const repisasDe = (lado?: Lado) => {
     const repisas = filasDe(mueble, lado).filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
     return (
       <>
-        {repisas.map(f => (
-          <div key={f.fila} className="repisa" style={{ gridTemplateColumns: `repeat(${f.espacios.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
-            {f.espacios.map(boton)}
-            {editar && <button className="agregar-espacio" onClick={() => agregar(f.espacios[0]?.tipo ?? tipoRepisa, f.fila, lado)} aria-label="Agregar espacio a esta repisa">+</button>}
-          </div>
-        ))}
+        {repisas.map(f => {
+          // En las vitrinas, cada piso de vidrio también es un lugar (con o sin charolas encima).
+          const vidrio = f.espacios.find(e => e.tipo === 'vidrio');
+          const encima = f.espacios.filter(e => e.tipo !== 'vidrio');
+          return (
+            <div key={f.fila} className={`piso${vidrio ? ' de-vidrio' : ''}${encima.length ? '' : ' sin-charolas'}`}>
+              {(encima.length > 0 || editar) && (
+                <div className="repisa" style={{ gridTemplateColumns: `repeat(${encima.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
+                  {encima.map(boton)}
+                  {editar && <button className="agregar-espacio" onClick={() => agregar(encima[0]?.tipo ?? tipoRepisa, f.fila, lado)} aria-label="Agregar una charola a este piso">+</button>}
+                </div>
+              )}
+              {vidrio && boton(vidrio)}
+            </div>
+          );
+        })}
         {editar && <button className="agregar-espacio repisa-nueva" onClick={() => agregar(tipoRepisa, Math.max(-1, ...repisas.map(r => r.fila)) + 1, lado)}>+ Repisa</button>}
       </>
     );
@@ -199,7 +223,7 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
             <button className="btn mini" type="submit">Renombrar</button>
             <button className="btn mini peligro" type="button" onClick={() => setBorrar(true)}>Quitar mueble</button>
           </form>
-        ) : <h2>{mueble.nombre} <span className="muted small">· {pz(piezas)}</span></h2>}
+        ) : <h2>{mueble.nombre}{ladoVisto ? ` · ${NOMBRE_LADO[ladoVisto].toLowerCase()}` : ''} <span className="muted small">· {pz(piezasVistas ?? piezas)}</span></h2>}
         <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
       </div>
 
@@ -211,13 +235,9 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
           </div>
         )}
         {conLados(mueble) ? (
-          <div className="lados">
-            {(['izq', 'der'] as const).map(l => (
-              <div key={l} className="lado" role="group" aria-label={NOMBRE_LADO[l]}>
-                <span className="lado-titulo">{NOMBRE_LADO[l]}</span>
-                {repisasDe(l)}
-              </div>
-            ))}
+          <div className="lado" role="group" aria-label={NOMBRE_LADO[ladoVisto ?? 'izq']}>
+            <span className="lado-titulo">{NOMBRE_LADO[ladoVisto ?? 'izq']}</span>
+            {repisasDe(ladoVisto ?? 'izq')}
           </div>
         ) : repisasDe()}
         {(filas.some(f => f.fila === FILA_ABAJO) || (editar && mueble.tipo === 'vitrina')) && (
@@ -227,7 +247,7 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
           </div>
         )}
       </div>
-      {!seleccionado && <p className="muted small centro">Toca una charola, caja o espacio para ver sus artículos.</p>}
+      {!seleccionado && <p className="muted small centro">Toca una charola, el vidrio de un piso, una caja o un espacio para ver sus artículos.</p>}
       {borrar && (
         <Reasignar plano={plano} titulo={`Quitar ${mueble.nombre}`} quitar={mueble.espacios.map(e => e.id)} perfil={perfil}
           texto={`Se quita ${mueble.nombre} del plano. Los artículos NO se borran del inventario.`}
@@ -244,7 +264,7 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
 
 function BotonEspacio({ e, n, sel, res, fotos, onClick }: { e: Espacio; n: number; sel: boolean; res?: boolean; fotos: Producto[]; onClick: () => void }) {
   // Charola de terciopelo, cajón de madera, hueco del Mueble Morado o vidrio de arriba, con las fotos de lo que hay.
-  const piezas = fotos.slice(0, e.tipo === 'caja' ? 0 : 3);
+  const piezas = fotos.slice(0, e.tipo === 'caja' ? 0 : e.tipo === 'vidrio' ? 6 : 3);
   return (
     <button className={`espacio ${e.tipo}${n > 0 ? ' lleno' : ' vacio'}${sel ? ' seleccionado' : ''}${res ? ' resaltado' : ''}`} onClick={onClick} aria-pressed={sel} aria-label={`${e.nombre}${e.etiqueta ? ` (${e.etiqueta})` : ''}, ${n ? pz(n) : 'vacío'}`}>
       <span className="espacio-cosa" aria-hidden="true">

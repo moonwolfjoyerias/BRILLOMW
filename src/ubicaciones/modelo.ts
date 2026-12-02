@@ -10,7 +10,7 @@
 //   producto, su foto y su existencia salen del inventario de siempre.
 //   Lo que no está en ningún espacio es "sin ubicar".
 
-export type TipoEspacio = 'charola' | 'caja' | 'compartimento' | 'zona';
+export type TipoEspacio = 'charola' | 'caja' | 'compartimento' | 'zona' | 'vidrio';
 /** Fila del espacio: -1 = parte de arriba, 0.. = repisas, 99 = cajas de abajo. */
 export const FILA_ARRIBA = -1;
 export const FILA_ABAJO = 99;
@@ -68,17 +68,31 @@ export const idUbicacion = (productoId: string, varianteId: string) => `${produc
 
 export const nuevoId = (prefijo: string) => `${prefijo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-export const NOMBRE_TIPO: Record<TipoEspacio, string> = { charola: 'Charola', caja: 'Caja', compartimento: 'Compartimento', zona: 'Zona' };
+export const NOMBRE_TIPO: Record<TipoEspacio, string> = { charola: 'Charola', caja: 'Caja', compartimento: 'Compartimento', zona: 'Zona', vidrio: 'Vidrio del piso' };
 
 /** Etiquetas sugeridas (se puede escribir cualquier otra). */
 export const ETIQUETAS_SUGERIDAS = ['Anillos', 'Aretes', 'Cadenas', 'Dijes', 'Pulseras', 'Exhibidor', 'Bolsas de regalo', 'Cajas de regalo', 'Apartados', 'Garantías', 'Otro'];
 
-/** Interior de una vitrina como el diagrama: 4 repisas de 3 charolas y 4 cajas abajo. */
+/** El vidrio de un piso de la vitrina: también es un lugar para poner joyería (tenga o no charolas). */
+export const idVidrio = (muebleId: string, fila: number) => `${muebleId}-vd-f${fila}`;
+const vidrioDe = (muebleId: string, fila: number, n: number): Espacio => ({ id: idVidrio(muebleId, fila), nombre: `Vidrio piso ${n}`, tipo: 'vidrio', fila });
+
+/** Interior de una vitrina como el diagrama: 4 pisos de vidrio con 3 charolas cada uno y 4 cajas abajo. */
 export function interiorVitrina(prefijo: string): Espacio[] {
   const charolas: Espacio[] = [];
   for (let f = 0; f < 4; f++) for (let c = 0; c < 3; c++) charolas.push({ id: `${prefijo}-ch${f * 3 + c + 1}`, nombre: `Charola ${f * 3 + c + 1}`, tipo: 'charola', fila: f });
+  const vidrios = [0, 1, 2, 3].map(f => vidrioDe(prefijo, f, f + 1));
   const cajas: Espacio[] = [1, 2, 3, 4].map(n => ({ id: `${prefijo}-cj${n}`, nombre: `Caja ${n}`, tipo: 'caja', fila: FILA_ABAJO }));
-  return [...charolas, ...cajas];
+  return [...charolas, ...vidrios, ...cajas];
+}
+
+/** Cada piso de una vitrina tiene su vidrio (los planos guardados antes no lo traían). */
+export function conVidrios(m: Mueble): Mueble {
+  if (m.tipo !== 'vitrina') return m;
+  const pisos = [...new Set(m.espacios.filter(e => e.fila !== FILA_ARRIBA && e.fila !== FILA_ABAJO).map(e => e.fila))].sort((a, b) => a - b);
+  const faltan = pisos.filter(f => !m.espacios.some(e => e.tipo === 'vidrio' && e.fila === f));
+  if (!faltan.length) return m;
+  return { ...m, espacios: [...m.espacios, ...faltan.map(f => vidrioDe(m.id, f, pisos.indexOf(f) + 1))] };
 }
 
 /** Mueble Morado: parte de arriba (de los dos lados) y, en cada lado, 3 repisas de 3; sin cajas abajo. */
@@ -113,13 +127,13 @@ export function normalizarPlano(crudo: unknown): Plano | null {
     id: String(m.id), nombre: String(m.nombre ?? ''), tipo: m.tipo === 'mueble' ? 'mueble' as const : 'vitrina' as const,
     lugar: (String(m.lugar ?? 'extra') as LugarMueble),
     espacios: (Array.isArray(m.espacios) ? (m.espacios as Record<string, unknown>[]) : []).map(e => ({
-      id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
+      id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona', 'vidrio'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
       ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0,
       ...(e.lado === 'izq' || e.lado === 'der' ? { lado: e.lado as Lado } : {})
     }))
   }));
   const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
-  return { muebles, conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
+  return { muebles: muebles.map(conVidrios), conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
 }
 
 /** Repisas del mueble en orden: arriba, filas, abajo (de un lado, si se pide). */
