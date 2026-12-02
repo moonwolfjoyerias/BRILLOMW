@@ -85,7 +85,7 @@ export interface PedidoPagado {
   envioPorConfirmar?: boolean;
   total: number;
   estado: EstadoPagado;
-  comprobante?: { referencia: string; subidoEn: string };
+  comprobante?: { referencia: string; subidoEn: string; saldoSolicitado?: number };
   rechazo?: { motivo: string; por: string; en: string; plazo: string };
   venta?: { folio: string; en: string; por: string };
   envioInfo?: { paqueteria: string; guia: string; en: string; por: string };
@@ -247,17 +247,20 @@ export async function confirmarPago(
   montoRecibido?: number
 ): Promise<{ ok: true; folio: string; excedente: number } | { ok: false; error: string }> {
   if (!puedeConfirmarPagos(perfil)) return { ok: false, error: 'Solo el equipo de la tienda confirma pagos (registran la venta).' };
-  const refNorm = referencia.replace(/\s+/g, '').toUpperCase();
-  // Sin referencia no se puede saber si esa transferencia ya se registró antes.
-  if (refNorm.length < 4) return { ok: false, error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };
   const fechaDia = hoyTienda(ahora);
   const lineas = lineasVentaPedido(pedido);
   const totales = totalesVentaPedido(lineas);
-  const recibido = montoRecibido == null ? totales.total : Math.round(montoRecibido * 100) / 100;
-  if (!Number.isFinite(recibido) || recibido <= 0) return { ok: false, error: 'Escribe el monto que depositó.' };
-  if (recibido < totales.total) return { ok: false, error: `Depositó menos del total (${pesos(totales.total)}). Si falta dinero, rechaza el comprobante con el motivo.` };
-  const excedente = Math.round((recibido - totales.total) * 100) / 100;
-  const saldoRef = excedente > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
+  // Lo que pidió pagar con su saldo a favor (desde la página); el resto, por transferencia.
+  const saldoUsado = Math.min(totales.total, Math.round((Number(pedido.comprobante?.saldoSolicitado) || 0) * 100) / 100);
+  const porTransferir = Math.round((totales.total - saldoUsado) * 100) / 100;
+  const refNorm = porTransferir > 0 ? referencia.replace(/\s+/g, '').toUpperCase() : '';
+  // Sin referencia no se puede saber si esa transferencia ya se registró antes.
+  if (porTransferir > 0 && refNorm.length < 4) return { ok: false, error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };
+  const recibido = porTransferir <= 0 ? 0 : montoRecibido == null ? porTransferir : Math.round(montoRecibido * 100) / 100;
+  if (porTransferir > 0 && (!Number.isFinite(recibido) || recibido <= 0)) return { ok: false, error: 'Escribe el monto que depositó.' };
+  if (recibido < porTransferir) return { ok: false, error: `Depositó menos de lo que faltaba (${pesos(porTransferir)}). Si falta dinero, rechaza el comprobante con el motivo.` };
+  const excedente = Math.round((recibido - porTransferir) * 100) / 100;
+  const saldoRef = excedente > 0 || saldoUsado > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
   const pedidoRef = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   const recibosRef = doc(db, COLECCION_CONTADORES, 'recibos');
   const ordenesRef = doc(db, COLECCION_CONTADORES, 'ordenes');
@@ -277,14 +280,20 @@ export async function confirmarPago(
       const orden = Number(ordenes.exists() ? ordenes.data().siguiente : 1) || 1;
       const folio = formatoRecibo(fechaDia, numero);
       const en = ahora.toISOString();
-      const saldoFinal = Math.round(((Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0) + excedente) * 100) / 100;
+      const saldoAntes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
+      if (saldoUsado > saldoAntes + 0.001) throw new ErrorPagado(`Pidió pagar ${pesos(saldoUsado)} con su saldo a favor, pero ya solo tiene ${pesos(saldoAntes)}. Rechaza el pago con ese motivo.`);
+      const saldoFinal = Math.round((saldoAntes - saldoUsado + excedente) * 100) / 100;
       const v = {
         id: folio, folio, orden, caja: CAJA_EN_LINEA, turnoId: CAJA_EN_LINEA, fechaDia, fechaLocal: en,
         cliente: { tipo: pedido.tipoPersona === 'lider' ? 'lider' : 'emprendedora', personaId: pedido.personaId, nombre: pedido.personaNombre, membresia: pedido.usuario || null },
         lineas, totales,
-        pagos: [{ metodo: 'transferencia', monto: recibido, ...(refNorm ? { referencia: refNorm } : {}) }],
-        recibido, cambio: 0,
-        ...(excedente > 0 ? { excedenteASaldo: excedente, saldoAFavor: { usado: 0, guardado: excedente, saldoFinal } } : {}),
+        pagos: [
+          ...(saldoUsado > 0 ? [{ metodo: 'saldo_favor', monto: saldoUsado }] : []),
+          ...(recibido > 0 ? [{ metodo: 'transferencia', monto: recibido, ...(refNorm ? { referencia: refNorm } : {}) }] : [])
+        ],
+        recibido: Math.round((recibido + saldoUsado) * 100) / 100, cambio: 0,
+        ...(excedente > 0 ? { excedenteASaldo: excedente } : {}),
+        ...(excedente > 0 || saldoUsado > 0 ? { saldoAFavor: { usado: saldoUsado, guardado: excedente, saldoFinal } } : {}),
         cobradoPor: { uid: perfil.uid, nombre: perfil.nombre, rol: perfil.rol },
         equipo, estado: 'completada', origen: 'en_linea', pedidoId: pedido.id, comentarios: `Pedido en línea ${pedido.id}`
       } as unknown as VentaRegistrada;
@@ -301,16 +310,15 @@ export async function confirmarPago(
       const previos = (indice.exists() ? (indice.data().tickets as unknown[]) : []) ?? [];
       tx.set(indiceRef, { personaId: pedido.personaId, mes: fechaDia.slice(0, 7), tickets: [...previos, resumenTicket(v)] });
       if (refPago) tx.set(refPago, { metodo: 'transferencia', referencia: refNorm, monto: recibido, folio, fechaDia, fecha: serverTimestamp() });
-      if (saldoRef) {
-        tx.set(saldoRef, { personaId: pedido.personaId, personaNombre: pedido.personaNombre, saldo: saldoFinal, actualizadoEn: en }, { merge: true });
-        tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__excedente`), { personaId: pedido.personaId, tipo: 'abono', origen: 'excedente', monto: excedente, folio, fecha: en, por: perfil.nombre });
-      }
+      if (saldoRef) tx.set(saldoRef, { personaId: pedido.personaId, personaNombre: pedido.personaNombre, saldo: saldoFinal, actualizadoEn: en, ...(saldoUsado > 0 ? { ultimoMovimiento: `${folio}__uso` } : {}) }, { merge: true });
+      if (saldoUsado > 0) tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__uso`), { personaId: pedido.personaId, tipo: 'uso', monto: saldoUsado, folio, fecha: en, por: perfil.nombre });
+      if (excedente > 0) tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__excedente`), { personaId: pedido.personaId, tipo: 'abono', origen: 'excedente', monto: excedente, folio, fecha: en, por: perfil.nombre });
       tx.update(pedidoRef, {
         estado: 'confirmado', venta: { folio, en, por: perfil.nombre },
         historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('confirmado', perfil, en, `Venta ${folio} · Caja en línea`)],
         actualizadoEn: en
       });
-      avisoPersona(tx, db, pedido, `¡Tu pago de ${pesos(pedido.total)} quedó confirmado! Ticket ${folio}. ${excedente > 0 ? `Depositaste ${pesos(excedente)} de más: quedaron como tu saldo a favor. ` : ''}${esForanea(pedido) ? 'Te avisamos cuando tu paquete vaya en camino.' : 'Te avisamos cuando esté en tu bolsita, en la caja de pagados.'}`, ahora);
+      avisoPersona(tx, db, pedido, `¡Tu pago de ${pesos(pedido.total)} quedó confirmado! Ticket ${folio}. ${saldoUsado > 0 ? `Se usaron ${pesos(saldoUsado)} de tu saldo a favor. ` : ''}${excedente > 0 ? `Depositaste ${pesos(excedente)} de más: quedaron como tu saldo a favor. ` : ''}${esForanea(pedido) ? 'Te avisamos cuando tu paquete vaya en camino.' : 'Te avisamos cuando esté en tu bolsita, en la caja de pagados.'}`, ahora);
       const reg = nuevoRegistroActividad(perfil, 'apartados', 'confirmar_pago_pedido', conOrigen(`Pago confirmado de ${pedido.personaNombre} (${pesos(pedido.total)}) · venta ${folio} en Caja en línea${excedente > 0 ? ` · ${pesos(excedente)} de más a saldo a favor` : ''}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
       return folio;

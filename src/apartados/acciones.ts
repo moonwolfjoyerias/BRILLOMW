@@ -4,6 +4,7 @@
 // ./modelo y guarda junto la ventana, el crédito, las existencias, la
 // Actividad y los avisos. Si algo cambió o falla, no se guarda nada.
 import { avisarCompra } from '../compras/avisoCompra';
+import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from '../venta/cambios';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
 import {
@@ -71,6 +72,8 @@ interface Opciones {
   descontar?: { productoId: string; varianteId: string };
   /** Mensaje si no hay existencia de lo que se descuenta (por omisión, el de apartar). */
   sinExistencia?: string;
+  /** Pagar con el saldo a favor de la e/l: se descuenta en la misma transacción. */
+  usarSaldo?: { personaId: string; nombre: string; monto: number };
   /** Referencia de pago a registrar como usada (transferencias). */
   referencia?: { metodo: string; referencia: string; monto: number };
   /** Regla a aplicar sobre la versión ACTUAL del servidor. */
@@ -121,6 +124,12 @@ export async function ejecutarAccion(
         if (s.exists()) throw new ErrorAccion(`Ese número de referencia ya existe (folio ${String(s.data().folio ?? s.data().documento ?? '?')}).`);
       }
 
+      const refSaldo = op.usarSaldo ? doc(db, COL_SALDOS, op.usarSaldo.personaId) : null;
+      const saldoActual = refSaldo ? Number((await tx.get(refSaldo)).data()?.saldo ?? 0) || 0 : 0;
+      if (op.usarSaldo && op.usarSaldo.monto > saldoActual + 0.001) {
+        throw new ErrorAccion(`Su saldo a favor es de $${saldoActual}: no alcanza para $${op.usarSaldo.monto}.`);
+      }
+
       // 2) Regla de negocio sobre la versión actual.
       const r = op.accion(actual, u => Number(creditos[u] || 0));
       if (!r.ok) throw new ErrorAccion(r.error);
@@ -145,6 +154,16 @@ export async function ejecutarAccion(
 
       // 4) Escrituras.
       const ahora = new Date();
+      if (op.usarSaldo && refSaldo) {
+        const monto = Math.round(op.usarSaldo.monto * 100) / 100;
+        // Ya se atendió lo que pidió desde la página.
+        (nueva as Ventana & { solicitudSaldo?: unknown }).solicitudSaldo = null;
+        const idMov = `apartado__${nueva.id}__${ahora.getTime()}`;
+        tx.set(refSaldo, { personaId: op.usarSaldo.personaId, personaNombre: op.usarSaldo.nombre, saldo: Math.max(0, Math.round((saldoActual - monto) * 100) / 100), actualizadoEn: ahora.toISOString(), ultimoMovimiento: idMov }, { merge: true });
+        tx.set(doc(db, COL_SALDO_MOVIMIENTOS, idMov), {
+          personaId: op.usarSaldo.personaId, tipo: 'uso', monto, referencia: nueva.id, nota: 'Apartado', fecha: ahora.toISOString(), por: perfil.nombre
+        });
+      }
       tx.set(doc(db, COL_VENTANAS, nueva.id), nueva);
       // Lo que se liquida en BRILLO cuenta como compra al momento (lo de la
       // página espera a que Encargado o Administración lo confirme).

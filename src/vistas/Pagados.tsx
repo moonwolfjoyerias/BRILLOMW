@@ -234,6 +234,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                 <li className="total-pagado"><span>Total a pagar</span><strong>{pesos(p.total)}</strong></li>
               </ul>
               {p.comprobante?.referencia && <p className="small muted">Referencia: <strong>{p.comprobante.referencia}</strong></p>}
+              {Number(p.comprobante?.saldoSolicitado) > 0 && <p className="small"><strong>Usa {pesos(Math.min(p.total, Number(p.comprobante?.saldoSolicitado)))} de su saldo a favor</strong></p>}
               {p.estado === 'rechazado' && <p className="small muted">Rechazado: {p.rechazo?.motivo}. Puede mandar otro comprobante hoy; si no, las piezas regresan al catálogo.</p>}
               {p.envioInfo && <p className="small">Guía {p.envioInfo.paqueteria} <strong>{p.envioInfo.guia}</strong></p>}
               {p.estado === 'esperando_bolsita' && <p className="small muted">Confirma cada pieza en su bolsita, o márcala "No la tenemos" (sale del pedido y se ajusta el total). Al revisar todas, a ella le aparece el monto para pagar.</p>}
@@ -265,12 +266,15 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
 }
 
 function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
+  // Si pidió pagar con su saldo a favor, solo se transfiere lo que falta.
+  const conSaldo = Math.min(p.total, Number(p.comprobante?.saldoSolicitado) || 0);
+  const porTransferir = Math.round((p.total - conSaldo) * 100) / 100;
   const [ref, setRef] = useState(p.comprobante?.referencia ?? '');
-  const [monto, setMonto] = useState(String(p.total));
+  const [monto, setMonto] = useState(String(porTransferir));
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const recibido = leerMonto(monto);
-  const deMas = recibido != null ? Math.round((recibido - p.total) * 100) / 100 : 0;
+  const recibido = porTransferir > 0 ? leerMonto(monto) : 0;
+  const deMas = recibido != null ? Math.round((recibido - porTransferir) * 100) / 100 : 0;
   const enviar = async () => {
     if (recibido == null) { setError('Escribe el monto que depositó, como 1250 o 1,250.50.'); return; }
     setEnviando(true);
@@ -282,15 +286,25 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
   return (
     <MarcoModal titulo={`Confirmar pago de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
       <p>Total: <strong>{pesos(p.total)}</strong>{Number(p.envio) > 0 ? ` (incluye envío ${pesos(p.envio)})` : ''} · {p.piezas.length} pieza{p.piezas.length === 1 ? '' : 's'}</p>
-      <p className="small muted">Revisa el comprobante que te mandó por WhatsApp.</p>
-      <label className="campo">Referencia de la transferencia (obligatoria)
-        <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
-      </label>
-      <label className="campo">Monto que depositó
-        <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} aria-label="Monto que depositó" />
-      </label>
-      {deMas > 0 && <p className="nota-apartado small">Depositó <strong>{pesos(deMas)}</strong> de más: se guardan como su <strong>saldo a favor</strong>.</p>}
-      {deMas < 0 && <p className="error small">Depositó menos del total (faltan {pesos(-deMas)}). Si falta dinero, rechaza el comprobante.</p>}
+      {conSaldo > 0 && (
+        <p className="nota-apartado small">
+          Pidió pagar <strong>{pesos(conSaldo)}</strong> con su <strong>saldo a favor</strong>: se le descuenta al confirmar.
+          {porTransferir > 0 ? <> Por transferencia: <strong>{pesos(porTransferir)}</strong>.</> : ' Su saldo cubre todo: no hay transferencia que revisar.'}
+        </p>
+      )}
+      {porTransferir > 0 && (
+        <>
+          <p className="small muted">Revisa el comprobante que te mandó.</p>
+          <label className="campo">Referencia de la transferencia (obligatoria)
+            <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
+          </label>
+          <label className="campo">Monto que depositó
+            <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} aria-label="Monto que depositó" />
+          </label>
+          {deMas > 0 && <p className="nota-apartado small">Depositó <strong>{pesos(deMas)}</strong> de más: se guardan como su <strong>saldo a favor</strong>.</p>}
+          {deMas < 0 && <p className="error small">Depositó menos de lo que faltaba (faltan {pesos(-deMas)}). Si falta dinero, rechaza el comprobante.</p>}
+        </>
+      )}
       <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al confirmar se registra la venta en la <strong>Caja en línea</strong> y cuenta como su compra.</p>
       {error && <p className="error">{error}</p>}
       <div className="acciones-modal">

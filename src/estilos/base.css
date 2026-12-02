@@ -1767,3 +1767,9 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
   .iso-mueble, .mueble-extra, .espacio { transition: none; }
   .iso-mueble.eligiendo, .mueble-extra.eligiendo, .espacio.seleccionado { transform: none; }
 }
+
+/* Regresar al inventario: piezas sin foto o fuera del catálogo */
+.revisar-regreso { border: 1px solid var(--mw-gold); background: var(--mw-gold-soft); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.revisar-regreso h3 { margin: 0 0 4px; }
+.revisar-fila { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.acciones-fila { display: flex; flex-wrap: wrap; gap: 6px; }

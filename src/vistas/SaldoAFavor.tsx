@@ -3,6 +3,8 @@
 // venta, por ejemplo una transferencia.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { db } from '../firebase';
+import { doc, onSnapshot } from '../datos/firestore';
+import { COL_SALDOS } from '../venta/cambios';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { ClienteVenta } from '../venta/carrito';
@@ -18,7 +20,8 @@ import {
   ORIGENES_SALDO,
   puedeAbonarSaldo,
   type MovimientoSaldo,
-  type OrigenSaldo
+  type OrigenSaldo,
+  quitarSaldo, puedeQuitarSaldo,
 } from '../venta/saldoAFavor';
 import { MarcoModal, useEnvio } from './Modal';
 
@@ -66,7 +69,7 @@ export function TicketSaldoAFavor({ cliente, saldo, movimientos, confirmo, ancho
   );
 }
 
-export function SaldoAFavorModal({ cliente, saldo, perfil, onImprimir, onCerrar }: {
+export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImprimir, onCerrar }: {
   cliente: ClienteVenta;
   saldo: number;
   perfil: PerfilUsuario;
@@ -76,7 +79,11 @@ export function SaldoAFavorModal({ cliente, saldo, perfil, onImprimir, onCerrar 
   const [movs, setMovs] = useState<MovimientoSaldo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [agregando, setAgregando] = useState(false);
+  const [quitando, setQuitando] = useState(false);
   const personaId = cliente.personaId!;
+  // El saldo en vivo: cambia en cuanto se agrega o se quita.
+  const [saldo, setSaldo] = useState(saldoInicial);
+  useEffect(() => onSnapshot(doc(db, COL_SALDOS, personaId), s => setSaldo(Number(s.exists() ? s.data().saldo : 0) || 0), () => {}), [personaId]);
 
   useEffect(() => {
     let vivo = true;
@@ -99,12 +106,12 @@ export function SaldoAFavorModal({ cliente, saldo, perfil, onImprimir, onCerrar 
             {ordenados.slice(0, 12).map(m => (
               <li key={m.id} className="linea">
                 <div>
-                  <strong>{m.tipo === 'abono' ? ORIGENES_SALDO[origenDe(m) ?? 'otro'] : m.tipo === 'uso' ? 'Se usó en una compra' : 'Ajuste'}</strong>
+                  <strong>{m.tipo === 'abono' ? ORIGENES_SALDO[origenDe(m) ?? 'otro'] : m.tipo === 'uso' ? 'Se usó en una compra' : m.tipo === 'quitado' ? 'Quitado por Administración' : 'Ajuste'}</strong>
                   <span className="muted small bloque">
                     {fechaTicket(m.fecha)}{m.folio ? ` · Ticket ${m.folio}` : ''}{m.referencia ? ` · Ref. ${m.referencia}` : ''} · {m.por}{m.nota ? ` · ${m.nota}` : ''}
                   </span>
                 </div>
-                <strong className="linea-importe">{m.tipo === 'uso' ? '−' : '+'}{MXN.format(m.monto)}</strong>
+                <strong className="linea-importe">{m.tipo === 'uso' || m.tipo === 'quitado' ? '−' : '+'}{MXN.format(m.monto)}</strong>
               </li>
             ))}
           </ul>
@@ -112,8 +119,11 @@ export function SaldoAFavorModal({ cliente, saldo, perfil, onImprimir, onCerrar 
       )}
       {agregando ? (
         <AgregarSaldo cliente={cliente} perfil={perfil} onListo={() => setAgregando(false)} />
+      ) : quitando ? (
+        <QuitarSaldo cliente={cliente} saldo={saldo} perfil={perfil} onListo={() => setQuitando(false)} />
       ) : (
         <div className="acciones">
+          {puedeQuitarSaldo(perfil) && saldo > 0 && <button className="btn peligro" onClick={() => setQuitando(true)}>Quitar saldo</button>}
           {puedeAbonarSaldo(perfil) && <button className="btn" onClick={() => setAgregando(true)}>+ Agregar saldo a favor</button>}
           <button
             className="btn primario"
@@ -162,6 +172,39 @@ function AgregarSaldo({ cliente, perfil, onListo }: { cliente: ClienteVenta; per
       <div className="acciones">
         <button type="button" className="btn" onClick={onListo} disabled={enviando}>Volver</button>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar saldo'}</button>
+      </div>
+    </form>
+  );
+}
+
+function QuitarSaldo({ cliente, saldo, perfil, onListo }: { cliente: ClienteVenta; saldo: number; perfil: PerfilUsuario; onListo: () => void }) {
+  const [monto, setMonto] = useState(String(saldo));
+  const [motivo, setMotivo] = useState('');
+  const { enviando, error, setError, enviar } = useEnvio();
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    const m = leerMonto(monto);
+    if (m === null || m <= 0) return setError('Escribe un monto mayor a 0.');
+    if (m > saldo) return setError(`Solo tiene ${MXN.format(saldo)}.`);
+    if (!motivo.trim()) return setError('Escribe el motivo.');
+    void enviar(async () => {
+      const err = await quitarSaldo(db, { personaId: cliente.personaId!, nombre: cliente.nombre, monto: m, motivo }, perfil, equipoActual());
+      if (!err) onListo();
+      return err;
+    });
+  }
+  return (
+    <form className="formulario-saldo" onSubmit={guardar}>
+      <h3>Quitar saldo a favor</h3>
+      <p className="muted small">Por omisión se quita todo. Queda registrado en sus movimientos y en la Bitácora.</p>
+      <div className="rejilla-form">
+        <label className="campo"><span>Monto a quitar *</span><input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} autoFocus /></label>
+        <label className="campo ancho-3"><span>Motivo *</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. se le devolvió en efectivo" /></label>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onListo} disabled={enviando}>Volver</button>
+        <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Guardando…' : 'Quitar saldo'}</button>
       </div>
     </form>
   );
