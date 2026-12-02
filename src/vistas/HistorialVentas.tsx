@@ -3,7 +3,8 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
-import { AccionesModal } from './Modal';
+import { anularDuplicado, bloqueoFusion, fusionarDuplicado, marcarNoDuplicado, planFusion, useDuplicados, type ParDuplicado } from '../venta/duplicados';
+import { AccionesModal, MarcoModal } from './Modal';
 import { useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from '../datos/firestore';
 import { db } from '../firebase';
@@ -82,6 +83,7 @@ export function HistorialVentas({ perfil }: { perfil: PerfilUsuario }) {
 
   return (
     <section className="historial-ventas">
+      {perfil.rol === 'admin' && <AvisoDobles perfil={perfil} />}
       <nav className="pestanas" aria-label="Buscar por">
         <button className={modo === 'dia' ? 'nav-boton activo' : 'nav-boton'} onClick={() => { setModo('dia'); setFilas(null); }}>Por día</button>
         <button className={modo === 'folio' ? 'nav-boton activo' : 'nav-boton'} onClick={() => { setModo('folio'); setFilas(null); }}>Por folio</button>
@@ -228,5 +230,86 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
       </div>
       <div className="ticket-impresion" aria-hidden="true"><Ticket venta={venta} ancho={ancho} /></div>
     </div>
+  );
+}
+
+const pesosMx = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
+
+/** Administración: tickets dobles de pagos de la página (Caja en línea + Caja 1/2). */
+function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
+  const { pares, recargar } = useDuplicados(db, true);
+  const [abierto, setAbierto] = useState(false);
+  if (!pares?.length) return null;
+  return (
+    <>
+      <div className="aviso-pendiente" role="status">
+        <strong>Hay {pares.length} ticket{pares.length === 1 ? '' : 's'} que parece{pares.length === 1 ? '' : 'n'} doble{pares.length === 1 ? '' : 's'}:</strong> piezas que ya se habían pagado en la página y se volvieron a cobrar en la caja.
+        {' '}<button className="btn primario mini" onClick={() => setAbierto(true)}>Revisar</button>
+      </div>
+      {abierto && <ModalDobles pares={pares} perfil={perfil} onCambio={recargar} onCerrar={() => setAbierto(false)} />}
+    </>
+  );
+}
+
+function ModalDobles({ pares, perfil, onCambio, onCerrar }: { pares: ParDuplicado[]; perfil: PerfilUsuario; onCambio: () => void; onCerrar: () => void }) {
+  const [ocupado, setOcupado] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [confirmar, setConfirmar] = useState<{ par: ParDuplicado; accion: 'fusionar' | 'anular' } | null>(null);
+  const hacer = async (par: ParDuplicado, accion: 'fusionar' | 'anular' | 'no') => {
+    setOcupado(par.caja.folio);
+    setError(null);
+    const err = accion === 'fusionar' ? await fusionarDuplicado(db, par, perfil, equipoActual())
+      : accion === 'anular' ? await anularDuplicado(db, par, perfil, equipoActual())
+      : await marcarNoDuplicado(db, par);
+    setOcupado(null);
+    setConfirmar(null);
+    if (err) return setError(err);
+    setAviso(accion === 'fusionar' ? `Listo: el ticket ${par.caja.folio} quedó sin las piezas ya pagadas.` : accion === 'anular' ? `Listo: el ticket ${par.caja.folio} quedó anulado.` : 'Listo: ese par ya no se volverá a sugerir.');
+    onCambio();
+  };
+  return (
+    <MarcoModal titulo="Tickets dobles" onCerrar={onCerrar} sinConfirmar clase="modal-amplio">
+      <p className="muted small">Cada par es el ticket de la <strong>Caja en línea</strong> (el pago real por transferencia) y el ticket de la caja donde se volvió a cobrar. Nunca se borra nada: lo anulado queda en el historial como cancelado, y el corte de hoy lleva el ajuste.</p>
+      {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {!pares.length && <p className="muted">Ya no hay tickets dobles.</p>}
+      <ul className="lista-dobles">
+        {pares.map(par => {
+          const plan = planFusion(par.caja, par.repetidas);
+          const bloqueo = plan ? bloqueoFusion(par.caja) : null;
+          return (
+            <li key={`${par.linea.folio}-${par.caja.folio}`} className="tarjeta">
+              <strong>{par.caja.cliente.nombre}</strong>
+              <p className="small">
+                Pagado en la página: ticket <strong>{par.linea.folio}</strong> ({par.linea.fechaDia}, {pesosMx(par.linea.totales.total)})<br />
+                Cobrado otra vez en {par.caja.caja === 'caja1' ? 'Caja 1' : par.caja.caja === 'caja2' ? 'Caja 2' : par.caja.caja}: ticket <strong>{par.caja.folio}</strong> ({par.caja.fechaDia}, {pesosMx(par.caja.totales.total)})
+              </p>
+              <p className="small">Piezas repetidas: {par.repetidas.map(r => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.descripcion}`).join(', ')}</p>
+              <p className="small muted">
+                {plan
+                  ? bloqueo ? `Fusionar no se puede automático (${bloqueo.toLowerCase()}): edita el ticket a mano o anúlalo.` : `Al fusionar, el ticket ${par.caja.folio} queda con lo que sí se compró en la caja: ${pesosMx(plan.total)}.`
+                  : `Todo el ticket ${par.caja.folio} estaba pagado: fusionar lo anula.`}
+              </p>
+              {confirmar?.par === par ? (
+                <div className="confirmar-peligro">
+                  <p>{confirmar.accion === 'fusionar' ? '¿Fusionar? Se quitan del ticket de la caja las piezas ya pagadas (regresan al inventario) y se ajustan compra y corte.' : `¿Anular el ticket ${par.caja.folio}? Sale de compras y ventas, sus piezas regresan al inventario y el corte de hoy lleva el ajuste.`}</p>
+                  <div className="acciones">
+                    <button className="btn" onClick={() => setConfirmar(null)} disabled={!!ocupado}>No</button>
+                    <button className="btn primario" onClick={() => void hacer(par, confirmar.accion)} disabled={!!ocupado}>{ocupado ? 'Guardando…' : 'Sí'}</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="acciones izquierda">
+                  <button className="btn primario" disabled={!!ocupado || !!bloqueo} onClick={() => setConfirmar({ par, accion: 'fusionar' })}>Fusionar</button>
+                  <button className="btn peligro" disabled={!!ocupado} onClick={() => setConfirmar({ par, accion: 'anular' })}>Anular el de la caja</button>
+                  <button className="btn" disabled={!!ocupado} onClick={() => void hacer(par, 'no')}>No es doble</button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </MarcoModal>
   );
 }

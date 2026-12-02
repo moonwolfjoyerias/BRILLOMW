@@ -39,3 +39,23 @@ describe('pedidos pagados', () => {
     expect(idPagadoDeApartado('V-1', [{ id: 'p.1' }, { id: 'p2' }])).toBe('PA-V-1-p1p2');
   });
 });
+
+describe('pagos de la página mandados a caja', () => {
+  const pedido = (d: Record<string, unknown>) => ({ id: 'x', estado: 'en_caja', piezas: [{ id: 'a', producto: 'Anillo', total: 500, precioEtiqueta: 1000, material: 'oro-laminado' }], envio: 0, total: 500, ...d }) as never;
+  it('pide referencia y un monto suficiente; lo de más va a saldo', async () => {
+    const { revisarPagoPedido } = await import('./pagados');
+    expect(revisarPagoPedido(pedido({}), '', 500)).toHaveProperty('error');
+    expect(revisarPagoPedido(pedido({}), 'abc 123', 400)).toHaveProperty('error');
+    expect(revisarPagoPedido(pedido({}), 'abc 123', 520)).toMatchObject({ refNorm: 'ABC123', recibido: 520, excedente: 20 });
+  });
+  it('cada caja ve solo los suyos, el más antiguo primero', async () => {
+    const { pagosEnCaja } = await import('./pagados');
+    const lista = [
+      pedido({ id: 'b', enCaja: { caja: 'caja1', en: '2026-12-02T10:00:00Z' } }),
+      pedido({ id: 'a', enCaja: { caja: 'caja1', en: '2026-12-02T09:00:00Z' } }),
+      pedido({ id: 'c', enCaja: { caja: 'caja2', en: '2026-12-02T08:00:00Z' } }),
+      pedido({ id: 'd', estado: 'confirmado', enCaja: { caja: 'caja1', en: '2026-12-02T07:00:00Z' } })
+    ];
+    expect(pagosEnCaja(lista, 'caja1').map((p: { id: string }) => p.id)).toEqual(['a', 'b']);
+  });
+});

@@ -2,8 +2,9 @@
 // (js/pedidos-modelo.js): `pedidosPagados/{id}` y la foto del comprobante
 // en `comprobantesPedidos/{id}`.
 //
-//   Por confirmar → Confirmar pago (Encargado/Admin: venta en la "Caja en
-//   línea", cuenta como compra) | Rechazar (otro comprobante hasta el fin
+//   Por confirmar → Mandar a Caja X (Encargado/Admin revisa el comprobante y
+//   escribe la referencia) → En caja: el cajero de esa caja termina la venta
+//   (ticket y compra, UNA sola vez) | Rechazar (otro comprobante hasta el fin
 //   del día; si no, las piezas regresan al catálogo)
 //   Confirmado → normal: En bolsita (caja de pagados) → Entregado
 //                foránea: Empaquetado → Enviado (guía) → Entregado
@@ -14,6 +15,7 @@ import {
   type Firestore, type Transaction
 } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
+import { COLECCION_TURNOS, idTurno, nombreCaja, type IdCaja } from '../caja/turno';
 import { nuevoAviso } from '../pagina/avisos';
 import { nuevoRegistroActividad, conOrigen } from '../pagina/actividad';
 import { COLECCION_CONTADORES, COLECCION_REFERENCIAS, COLECCION_VENTAS, type LineaVendida, type VentaRegistrada } from '../venta/registrarVenta';
@@ -33,12 +35,13 @@ export const COL_COMPROBANTES = 'comprobantesPedidos';
 export const CAJA_EN_LINEA = 'en_linea';
 
 export type EstadoPagado =
-  | 'esperando_bolsita' | 'pago_disponible' | 'por_confirmar' | 'rechazado' | 'confirmado' | 'en_bolsita' | 'empaquetado' | 'enviado' | 'entregado' | 'vencido' | 'cancelado';
+  | 'esperando_bolsita' | 'pago_disponible' | 'por_confirmar' | 'en_caja' | 'rechazado' | 'confirmado' | 'en_bolsita' | 'empaquetado' | 'enviado' | 'entregado' | 'vencido' | 'cancelado';
 
 export const ESTADOS_PAGADO: Record<EstadoPagado, { texto: string; tono: 'aviso' | 'error' | 'ok' | 'neutro' }> = {
   esperando_bolsita: { texto: 'Esperando confirmación en bolsita', tono: 'aviso' },
   pago_disponible: { texto: 'Listo para pagar (esperando su comprobante)', tono: 'neutro' },
   por_confirmar: { texto: 'Por confirmar pago', tono: 'aviso' },
+  en_caja: { texto: 'Pago confirmado · en la caja (falta el ticket)', tono: 'aviso' },
   rechazado: { texto: 'Comprobante rechazado', tono: 'error' },
   confirmado: { texto: 'Pago confirmado', tono: 'ok' },
   en_bolsita: { texto: 'En bolsita · caja de pagados', tono: 'ok' },
@@ -88,6 +91,8 @@ export interface PedidoPagado {
   comprobante?: { referencia: string; subidoEn: string; saldoSolicitado?: number };
   rechazo?: { motivo: string; por: string; en: string; plazo: string };
   venta?: { folio: string; en: string; por: string };
+  /** Mandado a una caja: el cajero termina la venta con estos datos (la referencia se puede corregir ahí). */
+  enCaja?: { caja: string; referencia: string; monto: number; por: string; en: string };
   envioInfo?: { paqueteria: string; guia: string; en: string; por: string };
   historial: PasoHistorial[];
   /** Piezas que no estaban al prepararlo (salieron del pedido). */
@@ -240,26 +245,74 @@ function avisoPersona(tx: Transaction, db: Firestore, p: PedidoPagado, texto: st
 
 class ErrorPagado extends Error {}
 
-/** Confirmar pago: venta en la Caja en línea (folio de la tienda), compra para Plan MW e historial de tickets. */
-export async function confirmarPago(
-  db: Firestore, pedido: PedidoPagado, referencia: string, perfil: PerfilUsuario, equipo: string, ahora = new Date(),
-  /** Lo que de verdad depositó (si pagó de más, lo que sobra va a su saldo a favor). */
-  montoRecibido?: number
-): Promise<{ ok: true; folio: string; excedente: number } | { ok: false; error: string }> {
-  if (!puedeConfirmarPagos(perfil)) return { ok: false, error: 'Solo el equipo de la tienda confirma pagos (registran la venta).' };
-  const fechaDia = hoyTienda(ahora);
-  const lineas = lineasVentaPedido(pedido);
-  const totales = totalesVentaPedido(lineas);
+/** Revisa referencia y monto de un pago de la página (al mandarlo a la caja y al terminarlo ahí). */
+export function revisarPagoPedido(pedido: PedidoPagado, referencia: string, montoRecibido?: number):
+  { error: string } | { saldoUsado: number; porTransferir: number; refNorm: string; recibido: number; excedente: number } {
+  const totales = totalesVentaPedido(lineasVentaPedido(pedido));
   // Lo que pidió pagar con su saldo a favor (desde la página); el resto, por transferencia.
   const saldoUsado = Math.min(totales.total, Math.round((Number(pedido.comprobante?.saldoSolicitado) || 0) * 100) / 100);
   const porTransferir = Math.round((totales.total - saldoUsado) * 100) / 100;
   const refNorm = porTransferir > 0 ? referencia.replace(/\s+/g, '').toUpperCase() : '';
   // Sin referencia no se puede saber si esa transferencia ya se registró antes.
-  if (porTransferir > 0 && refNorm.length < 4) return { ok: false, error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };
+  if (porTransferir > 0 && refNorm.length < 4) return { error: 'Escribe la referencia (o clave de rastreo) de la transferencia: evita registrar la misma transferencia dos veces.' };
   const recibido = porTransferir <= 0 ? 0 : montoRecibido == null ? porTransferir : Math.round(montoRecibido * 100) / 100;
-  if (porTransferir > 0 && (!Number.isFinite(recibido) || recibido <= 0)) return { ok: false, error: 'Escribe el monto que depositó.' };
-  if (recibido < porTransferir) return { ok: false, error: `Depositó menos de lo que faltaba (${pesos(porTransferir)}). Si falta dinero, rechaza el comprobante con el motivo.` };
-  const excedente = Math.round((recibido - porTransferir) * 100) / 100;
+  if (porTransferir > 0 && (!Number.isFinite(recibido) || recibido <= 0)) return { error: 'Escribe el monto que depositó.' };
+  if (recibido < porTransferir) return { error: `Depositó menos de lo que faltaba (${pesos(porTransferir)}). Si falta dinero, rechaza el comprobante con el motivo.` };
+  return { saldoUsado, porTransferir, refNorm, recibido, excedente: Math.round((recibido - porTransferir) * 100) / 100 };
+}
+
+/**
+ * Mandar a Caja X: el equipo revisó el comprobante; el pago queda esperando en
+ * esa caja. Todavía NO hay venta: el cajero la termina (ticket y compra) una sola vez.
+ */
+export async function mandarACaja(
+  db: Firestore, pedido: PedidoPagado, caja: string, referencia: string, perfil: PerfilUsuario, equipo: string, ahora = new Date(),
+  montoRecibido?: number
+): Promise<string | null> {
+  if (!puedeConfirmarPagos(perfil)) return 'Solo el equipo de la tienda confirma pagos.';
+  const r = revisarPagoPedido(pedido, referencia, montoRecibido);
+  if ('error' in r) return r.error;
+  const pedidoRef = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
+  const refPago = r.refNorm ? doc(db, COLECCION_REFERENCIAS, `transferencia_${r.refNorm}`) : null;
+  try {
+    await runTransaction(db, async tx => {
+      const actual = await tx.get(pedidoRef);
+      const usada = refPago ? await tx.get(refPago) : null;
+      if (!actual.exists() || actual.data().estado !== 'por_confirmar') throw new ErrorPagado('Este pago ya se revisó (quizá desde la página).');
+      if (usada?.exists()) throw new ErrorPagado(`Esa referencia de transferencia ya se registró antes (folio ${String(usada.data().folio ?? '?')}). Revisa el comprobante.`);
+      const en = ahora.toISOString();
+      tx.update(pedidoRef, {
+        estado: 'en_caja',
+        enCaja: { caja, referencia: r.refNorm, monto: r.recibido, por: perfil.nombre, en },
+        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('en_caja', perfil, en, `Mandado a ${nombreCaja(caja)}`)],
+        actualizadoEn: en
+      });
+      avisoPersona(tx, db, pedido, `¡Tu pago de ${pesos(pedido.total)} quedó confirmado! En un momento se genera tu ticket.`, ahora);
+      const reg = nuevoRegistroActividad(perfil, 'apartados', 'mandar_pago_a_caja', conOrigen(`Pago de ${pedido.personaNombre} (${pesos(pedido.total)}) confirmado y mandado a ${nombreCaja(caja)}`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    if (e instanceof ErrorPagado) return e.message;
+    return 'No se pudo mandar a la caja. Revisa tu conexión e inténtalo otra vez.';
+  }
+}
+
+/** Pagos de la página que esperan en una caja. */
+export const pagosEnCaja = (pedidos: PedidoPagado[], caja: string) =>
+  pedidos.filter(p => p.estado === 'en_caja' && p.enCaja?.caja === caja).sort((a, b) => (a.enCaja?.en ?? '').localeCompare(b.enCaja?.en ?? ''));
+
+/** El cajero termina un pago de la página: venta en SU caja (folio de la tienda), compra para Plan MW e historial de tickets. */
+export async function terminarPagoEnCaja(
+  db: Firestore, pedido: PedidoPagado, caja: string, referencia: string, perfil: PerfilUsuario, equipo: string, ahora = new Date()
+): Promise<{ ok: true; folio: string; excedente: number; venta: VentaRegistrada } | { ok: false; error: string }> {
+  const fechaDia = hoyTienda(ahora);
+  const lineas = lineasVentaPedido(pedido);
+  const totales = totalesVentaPedido(lineas);
+  const rev = revisarPagoPedido(pedido, referencia, pedido.enCaja?.monto);
+  if ('error' in rev) return { ok: false, error: rev.error };
+  const { saldoUsado, refNorm, recibido, excedente } = rev;
+  const turnoRef = doc(db, COLECCION_TURNOS, idTurno(fechaDia, caja as IdCaja));
   const saldoRef = excedente > 0 || saldoUsado > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
   const pedidoRef = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   const recibosRef = doc(db, COLECCION_CONTADORES, 'recibos');
@@ -267,14 +320,16 @@ export async function confirmarPago(
   const indiceRef = doc(db, COL_TICKETS_PERSONA, idIndicePersona(pedido.personaId, fechaDia));
   const refPago = refNorm ? doc(db, COLECCION_REFERENCIAS, `transferencia_${refNorm}`) : null;
   try {
-    const folio = await runTransaction(db, async tx => {
+    const venta = await runTransaction(db, async tx => {
       const actual = await tx.get(pedidoRef);
+      const turno = await tx.get(turnoRef);
       const recibos = await tx.get(recibosRef);
       const ordenes = await tx.get(ordenesRef);
       const indice = await tx.get(indiceRef);
       const usada = refPago ? await tx.get(refPago) : null;
       const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
-      if (!actual.exists() || actual.data().estado !== 'por_confirmar') throw new ErrorPagado('Este pago ya se revisó (quizá desde la página).');
+      if (!actual.exists() || actual.data().estado !== 'en_caja') throw new ErrorPagado('Este pago ya se terminó (quizá en otra caja).');
+      if (!turno.exists() || turno.data().estado !== 'abierta') throw new ErrorPagado(`${nombreCaja(caja)} no está abierta. Ábrela para terminar el pago.`);
       if (usada?.exists()) throw new ErrorPagado(`Esa referencia de transferencia ya se registró antes (folio ${String(usada.data().folio ?? '?')}). Revisa el comprobante.`);
       const numero = Number(recibos.exists() ? recibos.data().siguiente : 1) || 1;
       const orden = Number(ordenes.exists() ? ordenes.data().siguiente : 1) || 1;
@@ -284,7 +339,7 @@ export async function confirmarPago(
       if (saldoUsado > saldoAntes + 0.001) throw new ErrorPagado(`Pidió pagar ${pesos(saldoUsado)} con su saldo a favor, pero ya solo tiene ${pesos(saldoAntes)}. Rechaza el pago con ese motivo.`);
       const saldoFinal = Math.round((saldoAntes - saldoUsado + excedente) * 100) / 100;
       const v = {
-        id: folio, folio, orden, caja: CAJA_EN_LINEA, turnoId: CAJA_EN_LINEA, fechaDia, fechaLocal: en,
+        id: folio, folio, orden, caja, turnoId: turnoRef.id, fechaDia, fechaLocal: en,
         cliente: { tipo: pedido.tipoPersona === 'lider' ? 'lider' : 'emprendedora', personaId: pedido.personaId, nombre: pedido.personaNombre, membresia: pedido.usuario || null },
         lineas, totales,
         pagos: [
@@ -299,6 +354,7 @@ export async function confirmarPago(
       } as unknown as VentaRegistrada;
       tx.set(doc(db, COLECCION_VENTAS, folio), { ...v, fecha: serverTimestamp() });
       tx.set(recibosRef, { siguiente: numero + 1 }, { merge: true });
+      tx.update(turnoRef, { numVentas: (Number(turno.data().numVentas) || 0) + 1 });
       tx.set(ordenesRef, { siguiente: orden + 1 }, { merge: true });
       const compra = compraDePedido(lineas);
       if (compra.normal + compra.souvenir > 0) {
@@ -315,19 +371,19 @@ export async function confirmarPago(
       if (excedente > 0) tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__excedente`), { personaId: pedido.personaId, tipo: 'abono', origen: 'excedente', monto: excedente, folio, fecha: en, por: perfil.nombre });
       tx.update(pedidoRef, {
         estado: 'confirmado', venta: { folio, en, por: perfil.nombre },
-        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('confirmado', perfil, en, `Venta ${folio} · Caja en línea`)],
+        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('confirmado', perfil, en, `Venta ${folio} · ${nombreCaja(caja)}`)],
         actualizadoEn: en
       });
-      avisoPersona(tx, db, pedido, `¡Tu pago de ${pesos(pedido.total)} quedó confirmado! Ticket ${folio}. ${saldoUsado > 0 ? `Se usaron ${pesos(saldoUsado)} de tu saldo a favor. ` : ''}${excedente > 0 ? `Depositaste ${pesos(excedente)} de más: quedaron como tu saldo a favor. ` : ''}${esForanea(pedido) ? 'Te avisamos cuando tu paquete vaya en camino.' : 'Te avisamos cuando esté en tu bolsita, en la caja de pagados.'}`, ahora);
-      const reg = nuevoRegistroActividad(perfil, 'apartados', 'confirmar_pago_pedido', conOrigen(`Pago confirmado de ${pedido.personaNombre} (${pesos(pedido.total)}) · venta ${folio} en Caja en línea${excedente > 0 ? ` · ${pesos(excedente)} de más a saldo a favor` : ''}`, equipo), equipo, ahora);
+      avisoPersona(tx, db, pedido, `¡Listo! Tu ticket ${folio} de ${pesos(pedido.total)} ya está en tu historial. ${saldoUsado > 0 ? `Se usaron ${pesos(saldoUsado)} de tu saldo a favor. ` : ''}${excedente > 0 ? `Depositaste ${pesos(excedente)} de más: quedaron como tu saldo a favor. ` : ''}${esForanea(pedido) ? 'Te avisamos cuando tu paquete vaya en camino.' : 'Te avisamos cuando esté en tu bolsita, en la caja de pagados.'}`, ahora);
+      const reg = nuevoRegistroActividad(perfil, 'apartados', 'confirmar_pago_pedido', conOrigen(`Pago de la página de ${pedido.personaNombre} (${pesos(pedido.total)}) terminado · venta ${folio} en ${nombreCaja(caja)}${excedente > 0 ? ` · ${pesos(excedente)} de más a saldo a favor` : ''}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
-      return folio;
+      return v;
     });
     avisarCompra(pedido.personaId, ahora.toISOString());
-    return { ok: true, folio, excedente };
+    return { ok: true, folio: venta.folio, excedente, venta };
   } catch (e) {
     if (e instanceof ErrorPagado) return { ok: false, error: e.message };
-    return { ok: false, error: 'No se pudo confirmar el pago. Revisa tu conexión e inténtalo otra vez.' };
+    return { ok: false, error: 'No se pudo terminar el pago. Revisa tu conexión e inténtalo otra vez.' };
   }
 }
 
