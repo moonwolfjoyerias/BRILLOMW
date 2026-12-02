@@ -1,4 +1,5 @@
 import { useGaleria } from '../pagina/fotosProducto';
+import { AccionesModal } from './Modal';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -194,9 +195,12 @@ export function ProductoForm({
       <form className="modal modal-ancho" role="dialog" aria-modal="true" aria-label={producto ? 'Editar producto' : 'Agregar producto'} onSubmit={guardar} noValidate>
         <div className="modal-cabeza">
           <h2>{producto ? 'Editar producto' : 'Agregar producto'}</h2>
-          <button type="button" className="btn" onClick={() => onCerrar(false)} disabled={guardando}>
-            Cancelar
-          </button>
+          <div className="modal-cabeza-botones">
+            <div className="modal-ranura" />
+            <button type="button" className="btn" onClick={() => onCerrar(false)} disabled={guardando}>
+              Cancelar
+            </button>
+          </div>
         </div>
 
         <h3>Fotos</h3>
@@ -397,14 +401,14 @@ export function ProductoForm({
             {error}
           </p>
         )}
-        <div className="acciones pie-form">
+        <AccionesModal className="pie-form">
           <button type="button" className="btn" onClick={() => onCerrar(false)} disabled={guardando}>
             Cancelar
           </button>
           <button type="submit" className="btn primario" disabled={guardando || procesandoFotos || cargandoFotos}>
             {guardando ? 'Guardando…' : producto ? 'Guardar cambios' : 'Agregar al catálogo'}
           </button>
-        </div>
+        </AccionesModal>
         <p className="muted small">Se registrará en Actividad a nombre de {perfil.nombre}, desde BRILLO.</p>
       </form>
     </div>

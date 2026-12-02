@@ -13,10 +13,12 @@ import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
+import { diferenciasConCuentas, type CambioNomina } from '../nomina/cuentas';
 import {
+  aplicarCambiosNomina,
+  useCuentasEquipo,
   aplicarDesfase,
   cambiarConcepto,
-  cambiarEstadoEmpleado,
   crearSolicitud,
   guardarConcepto,
   guardarEmpleado,
@@ -99,6 +101,7 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
         <h1>Nómina</h1>
         <p className="muted">Semanal, de lunes a domingo. Lo mismo que Nómina de la página: lo que se cambie aquí o allá se ve en los dos.</p>
       </div>
+      {admin && <AlDiaConCuentas d={nomina} perfil={perfil} />}
       {!edita && (
         <p className="aviso-pendiente">Tu cuenta no tiene permiso de Nómina: puedes consultar, pero no guardar. Administración lo asigna en la página (Configuración → Cuentas).</p>
       )}
@@ -189,7 +192,7 @@ function ListaSemana({ d, semana, setSemana, onAbrir }: { d: DatosNomina; semana
         <div className="dato"><span>Esperando validación</span><strong>{porValidar}</strong></div>
       </div>
       {!d.empleados.length ? (
-        <p className="muted">Todavía no hay empleados de nómina. Se agregan en Datos (Administración) o con una solicitud de alta.</p>
+        <p className="muted">Todavía no hay empleados de nómina. Cada cuenta del equipo que Administración crea en Cuentas y permisos aparece aquí.</p>
       ) : !filas.length ? (
         <p className="muted">No se encontraron empleados con ese filtro.</p>
       ) : (
@@ -727,20 +730,13 @@ function Datos({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario; ed
 }
 
 function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario; edita: boolean }) {
-  const admin = perfil.rol === 'admin';
-  const [editando, setEditando] = useState<Empleado | 'nuevo' | null>(null);
-  const [baja, setBaja] = useState<Empleado | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [editando, setEditando] = useState<Empleado | null>(null);
   const lista = [...d.empleados].sort((a, b) => (a.estado === b.estado ? a.nombre.localeCompare(b.nombre) : a.estado === 'activo' ? -1 : 1));
   return (
     <>
       <p className="muted small">
-        {admin
-          ? 'Dar de baja nunca borra: el empleado queda inactivo y su historial de nómina se conserva.'
-          : 'Puedes ver y editar sus datos. Las altas y bajas siempre requieren aprobación de Administración.'}
+        Los empleados son las cuentas del equipo. Las altas y bajas las hace Administración en Cuentas y permisos; aquí solo se completan y editan sus datos de nómina. Una cuenta sin acceso queda inactiva aquí, con todo su historial.
       </p>
-      {edita && admin && <div className="acciones izq"><button className="btn primario" onClick={() => setEditando('nuevo')}>+ Agregar empleado</button></div>}
-      {error && <p className="error">{error}</p>}
       <div className="lista-nomina">
         {lista.map(e => (
           <div key={e.id} className="fila-nomina estatica">
@@ -748,42 +744,18 @@ function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario
               <strong>{e.nombre}</strong>
               <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo} · desde {fechaCorta(e.fechaInicio)} · {$(e.salarioBase)}/semana · hora extra {$(e.pagoHoraExtra)}</span>
             </span>
+            {e.crudo.datosPendientes === true && <span className="chip agotado">Falta completar datos</span>}
             <span className={e.estado === 'activo' ? 'chip ok' : 'chip pendiente'}>{ESTADOS_EMPLEADO[e.estado] ?? e.estado}</span>
             {edita && (
               <span className="acciones-fila">
-                <button className="btn mini" onClick={() => setEditando(e)}>Editar</button>
-                {e.estado === 'activo' ? (
-                  <button className="btn peligro mini" onClick={() => setBaja(e)}>{admin ? 'Dar de baja' : 'Solicitar baja'}</button>
-                ) : (
-                  admin && (
-                    <button className="btn mini" onClick={async () => {
-                      setError(await cambiarEstadoEmpleado(db, e.id, true, perfil, equipoActual()));
-                    }}>Reactivar</button>
-                  )
-                )}
+                <button className={e.crudo.datosPendientes === true ? 'btn primario mini' : 'btn mini'} onClick={() => setEditando(e)}>{e.crudo.datosPendientes === true ? 'Completar datos' : 'Editar'}</button>
               </span>
             )}
           </div>
         ))}
       </div>
-      {editando && <FormEmpleado e={editando === 'nuevo' ? null : editando} empleados={d.empleados} perfil={perfil} onCerrar={() => setEditando(null)} />}
-      {baja && admin && <BajaDirecta e={baja} perfil={perfil} onCerrar={() => setBaja(null)} />}
-      {baja && !admin && <SolicitudBaja e={baja} perfil={perfil} onCerrar={() => setBaja(null)} />}
+      {editando && <FormEmpleado e={editando} empleados={d.empleados} perfil={perfil} onCerrar={() => setEditando(null)} />}
     </>
-  );
-}
-
-function BajaDirecta({ e, perfil, onCerrar }: { e: Empleado; perfil: PerfilUsuario; onCerrar: () => void }) {
-  const { enviando, error, enviar } = useEnvio();
-  return (
-    <MarcoModal titulo="Dar de baja" onCerrar={onCerrar} enviando={enviando}>
-      <p>Vas a dar de baja a <strong>{e.nombre}</strong>. Su historial de nómina se conserva completo; solo deja de aparecer como activo.</p>
-      <p className="muted small">Su cuenta de acceso no cambia; si también hay que quitarle el acceso, hazlo en la página (Configuración → Cuentas).</p>
-      {error && <p className="error">{error}</p>}
-      <AccionesModal>
-        <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => { const err = await cambiarEstadoEmpleado(db, e.id, false, perfil, equipoActual()); if (!err) onCerrar(); return err; })}>Dar de baja</button>
-      </AccionesModal>
-    </MarcoModal>
   );
 }
 
@@ -928,12 +900,6 @@ function Solicitudes({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuar
           <option value="pendientes">Pendientes</option>
           <option value="todas">Todas</option>
         </select>
-        {edita && !admin && (
-          <>
-            <button className="btn primario" onClick={() => setNueva('alta')}>Solicitar alta</button>
-            <button className="btn" disabled={!activos.length} onClick={() => setNueva('baja')}>Solicitar baja</button>
-          </>
-        )}
       </div>
       {admin && <p className="muted small">Para aprobar usa Nómina de la página: al aprobar se crea (alta) o se desactiva (baja) la cuenta de acceso. Aquí puedes revisarlas y rechazarlas.</p>}
       {!lista.length ? (
@@ -1063,5 +1029,31 @@ function Rechazar({ onCerrar, onEnviar }: { onCerrar: () => void; onEnviar: (mot
       {error && <p className="error">{error}</p>}
       <AccionesModal><button className="btn peligro" type="submit" disabled={enviando}>Rechazar</button></AccionesModal>
     </MarcoModal>
+  );
+}
+
+const QUE_HACE: Record<CambioNomina['tipo'], string> = {
+  alta: 'se agrega (cuenta nueva)',
+  ligar: 'se liga a su cuenta',
+  baja: 'queda inactivo (su cuenta ya no existe o no tiene acceso)',
+  reactivar: 'vuelve a activo (su cuenta tiene acceso)'
+};
+
+/** Administración: si Nómina no coincide con Cuentas y permisos, la pone al día (con su visto bueno). */
+function AlDiaConCuentas({ d, perfil }: { d: DatosNomina; perfil: PerfilUsuario }) {
+  const cuentas = useCuentasEquipo(db, true);
+  const cambios = useMemo(() => (cuentas ? diferenciasConCuentas(cuentas, d.empleados, new Date()) : []), [cuentas, d.empleados]);
+  const { enviando, error, enviar } = useEnvio();
+  if (!cambios.length) return null;
+  return (
+    <div className="aviso-pendiente" role="status">
+      <strong>Nómina no coincide con Cuentas y permisos:</strong>
+      <ul>{cambios.map(c => <li key={`${c.tipo}-${String(c.doc.id)}`}>{c.nombre}: {QUE_HACE[c.tipo]}</li>)}</ul>
+      <p className="small">Nunca se borra nada: quien queda inactivo conserva sus semanas, pagos y comprobantes.</p>
+      {error && <p className="error">{error}</p>}
+      <button className="btn primario" disabled={enviando} onClick={() => void enviar(() => aplicarCambiosNomina(db, cambios, perfil, equipoActual()))}>
+        {enviando ? 'Actualizando…' : 'Actualizar Nómina'}
+      </button>
+    </div>
   );
 }

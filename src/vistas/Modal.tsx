@@ -26,21 +26,24 @@ let siguienteForm = 0;
  * "Cancelar" ya no hace falta arriba: lo hace "Cerrar sin guardar".
  */
 export function AccionesModal({ children, className = '' }: { children: ReactNode; className?: string }) {
-  const ranura = useContext(RanuraAcciones);
+  const deMarco = useContext(RanuraAcciones);
   const marca = useRef<HTMLElement | null>(null);
-  const [arriba, setArriba] = useState<{ form?: string } | null>(null);
+  const [arriba, setArriba] = useState<{ form?: string; ranura: HTMLElement } | null>(null);
   useLayoutEffect(() => {
     const el = marca.current;
-    if (!ranura || !el) return;
+    if (!el) return;
     const padre = el.parentElement;
     const esPrincipal = !!padre && (padre.classList.contains('modal') || (padre.tagName === 'FORM' && !!padre.parentElement?.classList.contains('modal')));
     if (!esPrincipal) return;
+    // Ventanas propias (sin MarcoModal): su cabeza trae su propia ranura.
+    const ranura = deMarco ?? el.closest('.modal')?.querySelector<HTMLElement>('.modal-cabeza .modal-ranura') ?? null;
+    if (!ranura) return;
     // Un botón de enviar fuera de su <form> lo sigue enviando con el atributo form.
     const form = padre.closest('form');
     if (form && !form.id) form.id = `form-modal-${++siguienteForm}`;
-    setArriba(a => (a && a.form === (form?.id || undefined) ? a : { form: form?.id || undefined }));
-  }, [ranura]);
-  if (!ranura || !arriba) {
+    setArriba(a => (a && a.ranura === ranura && a.form === (form?.id || undefined) ? a : { ranura, form: form?.id || undefined }));
+  }, [deMarco]);
+  if (!arriba) {
     return <div ref={n => { marca.current = n; }} className={`acciones ${className}`.trim()}>{children}</div>;
   }
   const hijos: ReactNode[] = [];
@@ -53,7 +56,7 @@ export function AccionesModal({ children, className = '' }: { children: ReactNod
   return (
     <>
       <span ref={n => { marca.current = n; }} hidden />
-      {createPortal(<div className={`acciones acciones-arriba ${className}`.trim()}>{hijos}</div>, ranura)}
+      {createPortal(<div className={`acciones acciones-arriba ${className}`.trim()}>{hijos}</div>, arriba.ranura)}
     </>
   );
 }

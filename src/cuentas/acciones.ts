@@ -8,6 +8,7 @@
 // - Restablecer contraseña: la función de servidor cambiarPasswordCuenta (la
 //   misma que usa la página); desde el navegador no se puede cambiar la
 //   contraseña de otra persona.
+import { seguirCuentaEnNomina } from '../nomina/acciones';
 import { collection, doc, getDocs, query, runTransaction, where, type Firestore } from '../datos/firestore';
 import { auth } from '../firebase';
 import { PILOTO } from '../piloto';
@@ -55,6 +56,8 @@ export async function crearCuentaInterna(db: Firestore, crearAcceso: CrearAcceso
   } catch {
     return { ok: false, error: 'Se creó el acceso pero no se pudo guardar su perfil. Vuelve a intentarlo con el mismo usuario y contraseña.' };
   }
+  // Toda cuenta del equipo aparece en Nómina (si falla, Nómina lo ofrece al abrirla).
+  await seguirCuentaEnNomina(db, uid, perfil, equipo);
   return { ok: true, usuario: datos.usuario, password: d.password, nombre: datos.nombre };
 }
 
@@ -69,6 +72,7 @@ export async function fijarAccesoInterno(db: Firestore, cuenta: { uid: string; u
       const r = actividad(perfil, equipo, activa ? 'activar_cuenta_interna' : 'desactivar_cuenta_interna', `Acceso ${activa ? 'reactivado' : 'desactivado'} para la cuenta interna ${cuenta.usuario} (${cuenta.nombre})`, ahora);
       tx.set(doc(db, 'auditoria', r.id), r);
     });
+    await seguirCuentaEnNomina(db, cuenta.uid, perfil, equipo);
     return null;
   } catch {
     return 'No se pudo guardar. Inténtalo de nuevo.';

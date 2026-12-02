@@ -1,6 +1,7 @@
 // Piezas extra de la caja: cambio físico (con su preticket), cambios
 // abiertos, garantías (primer y segundo cambio), ticket falso/presupuesto y
 // ticket de verificación. La venta misma vive en Vender.tsx.
+import { AccionesModal } from './Modal';
 import { sonar } from '../caja/sonidos';
 import { useState, type FormEvent } from 'react';
 import { db } from '../firebase';
@@ -178,7 +179,7 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
       <div className="modal" role="dialog" aria-modal="true" aria-label="Cambio físico">
         <div className="modal-cabeza">
           <h2>Cambio físico · {cliente.nombre}</h2>
-          <button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button></div>
         </div>
         <p className="muted small">Solo piezas intactas y con etiqueta. Cada pieza vale su precio de hoy con su descuento. El cambio queda abierto hasta cerrar la venta: se pueden agregar más piezas.</p>
         <CampoPieza etiqueta="Pieza que deja" productos={productos} onPieza={(p, v) => setPiezas(x => [...x, piezaDeCambio(p, v)])}
@@ -222,10 +223,10 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
         </ul>
         <dl className="totales"><dt className="total">A su favor</dt><dd className="total">{dinero(total)}</dd></dl>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn" disabled={enviando || !piezas.length} onClick={() => void guardar(false)}>Guardar</button>
           <button className="btn primario" disabled={enviando || !piezas.length} onClick={() => void guardar(true)}>{enviando ? 'Guardando…' : 'Guardar e imprimir preticket'}</button>
-        </div>
+        </AccionesModal>
       </div>
     </div>
   );
@@ -338,7 +339,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
       <div className="modal" role="dialog" aria-modal="true" aria-label="Garantía">
         <div className="modal-cabeza">
           <h2>Garantía</h2>
-          <button className="btn" onClick={onCerrar}>Cerrar</button>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar}>Cerrar</button></div>
         </div>
         <p className={cliente.tipo === 'publico' ? 'aviso-pendiente' : 'muted small'}>
           {cliente.tipo === 'publico'
@@ -407,7 +408,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
           </dl>
         )}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn primario" disabled={!linea || !normalizarFolio(folio) || (numero === 2 && !previa)} onClick={async () => {
             if (!linea) return;
             // Se vuelve a validar el folio justo antes de agregarlo.
@@ -417,7 +418,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
             const e2 = onAgregar(linea, clienteG);
             if (e2) setError(e2);
           }}>Agregar a la venta</button>
-        </div>
+        </AccionesModal>
       </div>
     </div>
   );

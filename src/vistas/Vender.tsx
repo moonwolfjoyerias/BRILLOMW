@@ -831,6 +831,7 @@ function FormServicio({ onCancelar, onAgregar }: { onCancelar: () => void; onAgr
       >
         <div className="modal-cabeza">
           <h2>Servicio o artículo libre</h2>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar}>Cerrar</button></div>
         </div>
         <p className="muted small">Grabado, reparación, ajuste… No descuenta inventario ni lleva descuento de mayoreo.</p>
         <label className="campo">
@@ -1041,7 +1042,7 @@ function Cobro({
       <form className="modal" role="dialog" aria-modal="true" aria-label="Cobrar" onSubmit={confirmar} noValidate>
         <div className="modal-cabeza">
           <h2>Cobrar {dinero(total)}</h2>
-          <button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Volver</button>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Volver</button></div>
         </div>
         <button type="button" className="btn ancho" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         {(aFavor > 0 || saldo > 0) && (
@@ -1133,6 +1134,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
         <div className="modal-cabeza">
           <h2>Venta {venta.folio}</h2>
           {venta.cambio > 0 && <span className="chip ok grande">Cambio: {dinero(venta.cambio)}</span>}
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /></div>
         </div>
         {venta.saldoAFavor && venta.saldoAFavor.guardado > 0 && (
           <p className="nota-apartado small">Se guardaron <strong>{dinero(venta.saldoAFavor.guardado)}</strong> de saldo a favor a nombre de {venta.cliente.nombre}. Su saldo: {dinero(venta.saldoAFavor.saldoFinal)}.</p>
