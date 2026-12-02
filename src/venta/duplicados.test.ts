@@ -18,7 +18,7 @@ describe('tickets dobles de pagos de la página', () => {
   it('encuentra el ticket de la caja con piezas ya pagadas en la Caja en línea', () => {
     const doble = venta('C1', { lineas: [linea('a', 500), linea('c', 200)] });
     const otraPersona = venta('C2', { lineas: [linea('a', 500)], cliente: { tipo: 'emprendedora', personaId: 'p2', nombre: 'Bety', membresia: null } } as never);
-    const antes = venta('C3', { fechaDia: '2026-11-10', lineas: [linea('b', 300)] });
+    const antes = venta('C3', { fechaDia: '2026-09-01', lineas: [linea('b', 300)] });
     const pares = buscarDuplicados([enLinea, doble, otraPersona, antes]);
     expect(pares).toHaveLength(1);
     expect(pares[0]).toMatchObject({ linea: { folio: 'L1' }, caja: { folio: 'C1' }, repetidas: [{ clave: 'a|v1', cantidad: 1 }] });
