@@ -4,7 +4,8 @@
 // Siempre se parte de la versión actual del servidor y solo se cambia lo que
 // toca la acción, para no pisar lo que la página u otro equipo hizo.
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, onSnapshot, runTransaction, type Firestore, type Transaction } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
+import { cuentaEquipoDe, diferenciasConCuentas, type CambioNomina, type CuentaEquipo } from './cuentas';
 import { useEffect, useState } from 'react';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
@@ -276,7 +277,7 @@ function normalizarKey(fechaInicio: string, masDias: number): string {
 export function guardarEmpleado(db: Firestore, id: string | null, datos: DatosEmpleado, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   return ejecutar(db, async (tx, ahora) => {
     const actual = id ? await leerEmpleado(tx, db, id) : null;
-    const nuevo = documentoEmpleado(datos, actual, ahora);
+    const nuevo: Record<string, unknown> = { ...documentoEmpleado(datos, actual, ahora), datosPendientes: false };
     tx.set(doc(db, COL.empleados, String(nuevo.id ?? id)), nuevo);
     actividad(tx, db, perfil, equipo, actual ? 'editar_empleado' : 'crear_empleado', `${actual ? 'Empleado editado' : 'Empleado creado'}: ${datos.nombre.trim()} (${datos.numeroEmpleado.trim()})`, ahora);
   });
@@ -376,4 +377,50 @@ export function rechazarSolicitud(db: Firestore, id: string, motivo: string, nom
       ahora
     );
   });
+}
+
+// ------------------------------------------------------------ cuentas → Nómina
+
+const TEXTO_CAMBIO: Record<CambioNomina['tipo'], string> = {
+  alta: 'Empleado agregado desde Cuentas',
+  ligar: 'Empleado ligado a su cuenta',
+  baja: 'Empleado inactivo (su cuenta ya no tiene acceso)',
+  reactivar: 'Empleado activo otra vez (su cuenta recuperó el acceso)'
+};
+
+/** Aplica en una transacción lo que falta para que Nómina quede igual que Cuentas. */
+export function aplicarCambiosNomina(db: Firestore, cambios: CambioNomina[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  return ejecutar(db, async (tx, ahora) => {
+    cambios.forEach((c, i) => {
+      tx.set(doc(db, COL.empleados, String(c.doc.id)), c.doc);
+      actividad(tx, db, perfil, equipo, `cuenta_${c.tipo}_empleado`, `${TEXTO_CAMBIO[c.tipo]}: ${c.nombre}`, ahora, i);
+    });
+  });
+}
+
+/** Cuentas del equipo (solo Administración puede leerlas). null mientras carga o si no se pudo. */
+export function useCuentasEquipo(db: Firestore, activo: boolean): CuentaEquipo[] | null {
+  const [cuentas, setCuentas] = useState<CuentaEquipo[] | null>(null);
+  useEffect(() => {
+    if (!activo) return;
+    return onSnapshot(
+      query(collection(db, 'users'), where('rol', 'in', ['admin', 'encargado', 'staff'])),
+      s => setCuentas(s.docs.map(d => cuentaEquipoDe(d.id, d.data())).filter((c): c is CuentaEquipo => !!c)),
+      () => setCuentas(null)
+    );
+  }, [db, activo]);
+  return cuentas;
+}
+
+/** Tras crear una cuenta o cambiar su acceso: su empleado de Nómina la sigue. */
+export async function seguirCuentaEnNomina(db: Firestore, uid: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  try {
+    const [u, s] = await Promise.all([getDoc(doc(db, 'users', uid)), getDocs(collection(db, COL.empleados))]);
+    const c = u.exists() ? cuentaEquipoDe(uid, u.data()) : null;
+    if (!c) return null;
+    const cambios = diferenciasConCuentas([c], s.docs.map(d => normalizarEmpleado(d.id, d.data())), new Date(), { huerfanos: false });
+    return cambios.length ? await aplicarCambiosNomina(db, cambios, perfil, equipo) : null;
+  } catch {
+    return 'La cuenta quedó guardada, pero no se pudo actualizar Nómina. Ábrela en Nómina para actualizarla.';
+  }
 }

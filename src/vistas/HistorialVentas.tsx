@@ -3,6 +3,7 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
+import { AccionesModal } from './Modal';
 import { useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from '../datos/firestore';
 import { db } from '../firebase';
@@ -172,7 +173,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
       <div className="modal modal-ticket" role="dialog" aria-modal="true" aria-label={`Venta ${venta.folio}`}>
         <div className="modal-cabeza">
           <h2>Venta {venta.folio}</h2>
-          <button className="btn" onClick={onCerrar}>Cerrar</button>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar}>Cerrar</button></div>
         </div>
         {devolver && <div className="aviso-ok" role="status"><strong>Venta cancelada. No olvides:</strong><ul>{devolver.map(t => <li key={t}>{t}</li>)}</ul></div>}
         {venta.estado === 'cancelada' && venta.cancelada && <p className="error">Cancelada por {venta.cancelada.por} ({fechaTicket(venta.cancelada.en)}): {venta.cancelada.motivo}</p>}
@@ -204,13 +205,13 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             </div>
             <span>¿Por qué se cancela? Las piezas regresan al inventario, sale del corte y deja de contar para el Plan MW.</span>
             <textarea rows={2} value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus />
-            <div className="acciones">
+            <AccionesModal>
               <button type="button" className="btn" onClick={() => setCancelando(false)}>Volver</button>
               <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Cancelando…' : 'Cancelar venta'}</button>
-            </div>
+            </AccionesModal>
           </form>
         ) : (
-          <div className="acciones">
+          <AccionesModal>
             {venta.estado === 'completada' && regresables > 0 && (
               <button className="btn" disabled={enviando} onClick={() => setRegresar(true)}>Regresar al inventario ({regresables})</button>
             )}
@@ -222,7 +223,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             )}
             {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />}
             <button className="btn primario" onClick={() => imprimirTicket(ancho)}>Reimprimir ticket</button>
-          </div>
+          </AccionesModal>
         )}
       </div>
       <div className="ticket-impresion" aria-hidden="true"><Ticket venta={venta} ancho={ancho} /></div>
