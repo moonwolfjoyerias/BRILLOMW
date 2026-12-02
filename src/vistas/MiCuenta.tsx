@@ -17,7 +17,7 @@ import {
   type EmpleadoNomina,
   type PeriodoNomina
 } from '../cuenta/nomina';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -105,18 +105,18 @@ function Perfil({ perfil, cuenta, empleado, avisar }: { perfil: PerfilUsuario; c
         <dd>{cuenta.correo || 'Sin registrar'} {esAdmin && <button className="btn mini" onClick={() => setEditar('correo')}>Cambiar</button>}</dd>
       </dl>
       {conFoto && (
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn" onClick={() => archivo.current?.click()} disabled={subiendo}>{subiendo ? 'Guardando…' : foto ? 'Cambiar foto' : 'Subir foto'}</button>
           {fotoNueva && <button className="btn" disabled={subiendo} onClick={async () => { setSubiendo(true); avisar((await quitarMiFoto(db, perfil)) ?? 'Foto quitada.'); setSubiendo(false); }}>Quitar foto</button>}
           <input ref={archivo} type="file" accept="image/*" hidden onChange={cambiarFoto} />
-        </div>
+        </AccionesModal>
       )}
       {esAdmin ? null : (
         <>
           <p className="muted small">Tu usuario, contraseña y datos de contacto los cambia Administración.</p>
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={olvide} disabled={pidiendo}>{pidiendo ? 'Avisando…' : 'Olvidé mi contraseña'}</button>
-          </div>
+          </AccionesModal>
         </>
       )}
       {editar && <EditarCampo campo={editar} valor={cuenta[editar]} perfil={perfil} onListo={m => { setEditar(null); avisar(m); }} onCerrar={() => setEditar(null)} />}
@@ -148,9 +148,9 @@ function EditarCampo({ campo, valor, perfil, onListo, onCerrar }: { campo: 'tele
         <input type={campo === 'telefono' ? 'tel' : 'email'} value={v} onChange={e => setV(e.target.value)} placeholder={campo === 'telefono' ? '444 000 0000' : 'correo@ejemplo.com'} autoFocus />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -205,7 +205,7 @@ function Nomina({ perfil, empleado, periodos, error, avisar }: { perfil: PerfilU
       {p.firmaEmpleado ? (
         <p className="aviso-ok">Firmaste de recibido el {fecha(p.firmaEmpleado.fecha)}.</p>
       ) : puedeFirmar(p) ? (
-        <div className="acciones"><button className="btn primario" onClick={() => setFirmando(true)}>Firmar de recibido</button></div>
+        <AccionesModal><button className="btn primario" onClick={() => setFirmando(true)}>Firmar de recibido</button></AccionesModal>
       ) : null}
       {firmando && (
         <FirmarRecibo empleadoId={empleado.id} semana={semana} perfil={perfil} onListo={() => { setFirmando(false); avisar('Firmaste de recibido tu nómina.'); }} onCerrar={() => setFirmando(false)} />
@@ -220,7 +220,7 @@ function FirmarRecibo({ empleadoId, semana, perfil, onListo, onCerrar }: { emple
     <MarcoModal titulo="Confirmar firma" onCerrar={onCerrar} enviando={enviando}>
       <p>¿Confirmas que firmas de recibido tu nómina de la semana del {rangoSemanaNomina(semana)}? Queda registrado a tu nombre y no se puede deshacer.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button
           className="btn primario"
@@ -236,7 +236,7 @@ function FirmarRecibo({ empleadoId, semana, perfil, onListo, onCerrar }: { emple
         >
           {enviando ? 'Firmando…' : 'Confirmar'}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

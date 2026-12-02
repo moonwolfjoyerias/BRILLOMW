@@ -7,7 +7,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { Apartados } from './Apartados';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { leerMonto } from '../caja/turno';
 import { moverStock } from '../stock/acciones';
 import { cargarGaleria, useMiniatura } from '../pagina/fotosProducto';
@@ -156,7 +156,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
         <MarcoModal titulo="¿Qué hacemos con su existencia?" onCerrar={() => setSinPieza(null)}>
           <p><strong>{sinPieza.producto}</strong>{sinPieza.codigo ? ` (${sinPieza.codigo})` : ''} no se encontró al preparar el pedido.</p>
           <p className="muted small">Si de verdad ya no hay, déjala en 0 para que nadie más la aparte. Si sí existe pero no la tenían a la mano, deja la existencia como está.</p>
-          <div className="acciones-modal">
+          <AccionesModal className="acciones-modal">
             <button className="btn" onClick={() => setSinPieza(null)}>Dejar la existencia como está</button>
             <button className="btn primario" onClick={async () => {
               const x = sinPieza;
@@ -164,7 +164,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
               const err = await moverStock(db, { productoId: x.productoId!, varianteId: x.varianteId!, tipo: 'ajuste', cambio: { fijar: 0 }, motivo: 'Conteo físico', nota: 'No se encontró al preparar un pedido pagado' }, perfil, equipoActual());
               setAviso(err && err !== 'La existencia no cambia.' ? err : 'Listo: la existencia quedó en 0.');
             }}>Dejar en 0</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
@@ -307,10 +307,10 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
       )}
       <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al confirmar se registra la venta en la <strong>Caja en línea</strong> y cuenta como su compra.</p>
       {error && <p className="error">{error}</p>}
-      <div className="acciones-modal">
+      <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button className="btn primario" onClick={() => void enviar()} disabled={enviando}>{enviando ? 'Registrando…' : 'Confirmar pago'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -333,10 +333,10 @@ function RechazarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfi
         <input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={200} placeholder="Ej. No se ve el monto / no ha llegado la transferencia" />
       </label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones-modal">
+      <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button className="btn peligro" onClick={() => void enviar()} disabled={enviando}>Rechazar</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -362,10 +362,10 @@ function MarcarEnviado({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
         <input value={guia} onChange={e => setGuia(e.target.value)} maxLength={60} autoComplete="off" />
       </label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones-modal">
+      <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button className="btn primario" onClick={() => void enviar()} disabled={enviando}>Marcar enviado</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

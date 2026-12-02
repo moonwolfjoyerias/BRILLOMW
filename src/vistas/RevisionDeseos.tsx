@@ -8,7 +8,7 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { COL_DESEOS, guardarDeseo, useListaDeseos } from '../deseos/acciones';
 import { cambiarEstado } from '../deseos/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 export function RevisionDeseos({
   producto,
@@ -73,10 +73,10 @@ export function RevisionDeseos({
         ))}
       </fieldset>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={() => onCerrar(0)} disabled={enviando}>Omitir</button>
         <button className="btn primario" onClick={marcar} disabled={enviando}>{enviando ? 'Guardando…' : 'Marcar como disponibles'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

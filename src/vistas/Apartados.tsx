@@ -13,7 +13,7 @@ import { etiquetaVariante, precioMayoreo, stockTotal, type Producto } from '../p
 import { buscarPersonas, nombreCompleto, usePersonas, type Persona } from '../pagina/persona';
 import { leerMonto } from '../caja/turno';
 import { ejecutarAccion, guardarSinActividad, useApartados } from '../apartados/acciones';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import {
   CATEGORIAS,
   abrirVentana,
@@ -658,7 +658,7 @@ export function Confirmar({ c, perfil, correr, onCerrar }: { c: Confirmacion; pe
     <MarcoModal titulo={c.titulo} onCerrar={onCerrar} enviando={enviando}>
       <p>{c.mensaje}</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>Volver</button>
         <button
           className={c.peligrosa ? 'btn peligro-lleno' : 'btn primario'}
@@ -668,7 +668,7 @@ export function Confirmar({ c, perfil, correr, onCerrar }: { c: Confirmacion; pe
         >
           {enviando ? 'Guardando…' : c.textoBoton}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -843,11 +843,11 @@ function NuevaVentana({
         </label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>
           {enviando ? 'Guardando…' : existente ? 'Agregar pieza' : 'Abrir ventana'}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -941,9 +941,9 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
       </label>
       <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Confirmar depósito'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -984,9 +984,9 @@ function AgregarExcedente({ v, ventanas, perfil, correr, onCerrar }: { v: Ventan
       </label>
       <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} />
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Agregar excedente'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -1123,9 +1123,9 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
       <p className="resumen-cobro">Monto a cobrar: {dinero(calc.monto)}</p>
       {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando || !elegidas.length}>{enviando ? 'Guardando…' : 'Confirmar liquidación'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -1156,9 +1156,9 @@ function QuitarPieza({ v, pieza, perfil, correr, onCerrar }: { v: Ventana; pieza
         <textarea value={motivo} onChange={e => setMotivo(e.target.value)} rows={3} placeholder="Ej. Ya no hay existencia física" autoFocus />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Guardando…' : 'Quitar pieza'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -1179,7 +1179,7 @@ function PedirComprobante({ v, perfil, correr, onCerrar }: { v: Ventana; perfil:
         <>
           <p className="nota-apartado">{mensaje}</p>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <a
               className="btn primario"
               href={`https://wa.me/${numero}?text=${encodeURIComponent(mensaje)}`}
@@ -1196,7 +1196,7 @@ function PedirComprobante({ v, perfil, correr, onCerrar }: { v: Ventana; perfil:
             >
               Abrir WhatsApp
             </a>
-          </div>
+          </AccionesModal>
         </>
       ) : (
         <p className="error">{v.usuarioNombre} no tiene un teléfono válido registrado.</p>
@@ -1215,11 +1215,11 @@ function ContactoVencida({ v, onCerrar }: { v: Ventana; onCerrar: () => void }) 
         <dt>Teléfono</dt><dd>{v.telefono || 'Sin teléfono'}</dd>
       </dl>
       {numero ? (
-        <div className="acciones">
+        <AccionesModal>
           <a className="btn primario" href={`https://wa.me/${numero}?text=${encodeURIComponent(MENSAJE_WHATSAPP_VENCIDO)}`} target="_blank" rel="noopener noreferrer">
             Abrir WhatsApp
           </a>
-        </div>
+        </AccionesModal>
       ) : (
         <p className="error">Esta persona no tiene un número de teléfono válido.</p>
       )}

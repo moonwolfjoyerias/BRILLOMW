@@ -14,7 +14,7 @@ import { nombreCompletoPersona } from '../personas/modelo';
 import { usePersonasAdmin } from '../personas/acciones';
 import { comprimirFoto } from '../pagina/fotos';
 import { fotoMostrable } from '../pagina/producto';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import {
   conteoVotos,
   fechaSorteo,
@@ -135,10 +135,10 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
                   <strong>{o.nombre}</strong>
                   {o.descripcion && <span className="muted small">{o.descripcion}</span>}
                   <span className="chip">{vs.length} {vs.length === 1 ? 'voto' : 'votos'}</span>
-                  <div className="acciones">
+                  <AccionesModal>
                     <button className="btn mini" onClick={() => setOpcion(o)}>Editar</button>
                     <button className="btn mini peligro" onClick={() => setBorrar(o)}>Eliminar</button>
-                  </div>
+                  </AccionesModal>
                 </li>
               ))}
             </ul>
@@ -231,9 +231,9 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
               </tbody>
             </table>
           </div>
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setImprimir(true)}>Imprimir boletos ({boletos.length})</button>
-          </div>
+          </AccionesModal>
           <Ganadora mesKey={mesPasado} anterior={anterior} resumen={resumen} perfil={perfil} onListo={avisar} />
         </>
       )}
@@ -299,13 +299,13 @@ function Ganadora({ mesKey, anterior, resumen, perfil, onListo }: {
         <MarcoModal titulo="Confirmar ganadora de la rifa" onCerrar={() => setConfirmar(false)} enviando={enviando}>
           <p>Vas a registrar a <strong>{persona.personaNombre}</strong> como ganadora del sorteo de {nombreMes(mesKey)}. Se le avisará que tiene 7 días para recoger su premio.</p>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn primario" disabled={enviando} onClick={() => void enviar(async () => {
               const err = await confirmarGanadora(db, mesKey, persona, perfil, equipoActual());
               if (!err) { setConfirmar(false); onListo(`${persona.personaNombre} registrada como ganadora.`); }
               return err;
             })}>{enviando ? 'Guardando…' : 'Sí, registrar'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
     </div>
@@ -361,7 +361,7 @@ function EditarOpcion({ mesKey, opcion, perfil, onCerrar, onGuardar, titulo, eti
       </label>
       {fotoMostrable(foto) && <img className="foto-referencia" src={foto} alt="" />}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -372,7 +372,7 @@ function ConfirmarBorrar({ opcion, onCerrar, onBorrar }: { opcion: OpcionRifa; o
     <MarcoModal titulo="Eliminar opción de la rifa" onCerrar={onCerrar} enviando={enviando}>
       <p>¿Eliminar "{opcion.nombre}" de las opciones de este mes? Los votos que ya tenía quedan como historial.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button className="btn peligro" disabled={enviando} onClick={() => void enviar(onBorrar)}>{enviando ? 'Eliminando…' : 'Sí, eliminar'}</button></div>
+      <AccionesModal><button className="btn peligro" disabled={enviando} onClick={() => void enviar(onBorrar)}>{enviando ? 'Eliminando…' : 'Sí, eliminar'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -404,14 +404,14 @@ function HojaBoletos({ boletos, mesKey, onCerrar }: { boletos: BoletoRifa[]; mes
     <MarcoModal titulo={`Boletos de ${nombreMes(mesKey)}`} onCerrar={onCerrar}>
       <p className="muted small">{boletos.length} boletos · 10 por hoja carta. Sorteo: {fechaSorteo(mesKey)}.</p>
       <div className="reporte-vista">{contenido}</div>
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn primario" onClick={() => {
           let estilo = document.getElementById('pagina-ticket');
           if (!estilo) { estilo = document.createElement('style'); estilo.id = 'pagina-ticket'; document.head.appendChild(estilo); }
           estilo.textContent = '@media print { @page { size: letter; margin: 10mm; } }';
           window.print();
         }}>Imprimir / guardar PDF</button>
-      </div>
+      </AccionesModal>
       {createPortal(<div className="reporte-impresion" aria-hidden="true">{contenido}</div>, document.body)}
     </MarcoModal>
   );

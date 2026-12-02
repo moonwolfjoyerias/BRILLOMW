@@ -28,7 +28,7 @@ import {
   type DatosEvento,
   type Evento
 } from '../calendario/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const fechaLarga = (iso: string) =>
   new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -191,11 +191,11 @@ function FormEvento({ evento, perfil, onListo, onCerrar }: { evento?: Evento; pe
     <MarcoModal titulo={evento ? 'Editar evento' : 'Agregar evento'} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
       <div className="foto-evento">
         {foto ? <img src={foto} alt="" /> : d.imagen ? <span className="muted small">Foto de la página (se conserva)</span> : <span className="muted small">Sin foto</span>}
-        <div className="acciones">
+        <AccionesModal>
           <button type="button" className="btn" onClick={() => archivo.current?.click()} disabled={procesando}>{procesando ? 'Procesando…' : 'Elegir foto (opcional)'}</button>
           {d.imagen && <button type="button" className="btn peligro" onClick={() => set('imagen', '')}>Quitar foto</button>}
           <input ref={archivo} type="file" accept="image/*" hidden onChange={elegirFoto} />
-        </div>
+        </AccionesModal>
       </div>
       <label className="campo"><span>Título del evento *</span><input value={d.titulo} onChange={e => set('titulo', e.target.value)} placeholder="Ej. Desayuno + Rifa" autoFocus /></label>
       <label className="campo"><span>Descripción *</span><textarea rows={3} value={d.descripcion} onChange={e => set('descripcion', e.target.value)} placeholder="Describe la actividad…" /></label>
@@ -235,9 +235,9 @@ function FormEvento({ evento, perfil, onListo, onCerrar }: { evento?: Evento; pe
       </fieldset>
       <p className="muted small">Queda registrado a nombre de {perfil.nombre} en el evento y en Actividad.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando || procesando}>{enviando ? 'Guardando…' : evento ? 'Guardar cambios' : 'Agregar al calendario'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -249,7 +249,7 @@ function Eliminar({ evento, perfil, onListo, onCerrar }: { evento: Evento; perfi
       <p>¿Eliminar <strong>{evento.titulo}</strong> del calendario? Desaparece también de la página. <strong>No se puede deshacer.</strong></p>
       {evento.asistentes.length > 0 && <p className="nota-apartado">Tiene confirmaciones de asistencia; se pierden con el evento.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>No, conservar</button>
         <button
           className="btn peligro-lleno"
@@ -265,7 +265,7 @@ function Eliminar({ evento, perfil, onListo, onCerrar }: { evento: Evento; perfi
         >
           {enviando ? 'Eliminando…' : 'Eliminar evento'}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -315,9 +315,9 @@ function Asistencia({ evento, deLaBase, onCerrar }: { evento: Evento; deLaBase: 
           ))}
         </ul>
       )}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={descargar} disabled={!asistentes.length}>Descargar lista (CSV)</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

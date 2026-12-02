@@ -6,7 +6,7 @@ import { app, db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { crearAccesoCon } from '../sesion/crearAcceso';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { usePersonasAdmin } from '../personas/acciones';
 import { aprobarEvento, aprobarInscripcion, rechazarSolicitud, useSolicitudes, type ResultadoAprobar } from '../solicitudes/acciones';
 import {
@@ -124,13 +124,13 @@ function Rechazo({ s, perfil, onListo }: { s: Solicitud; perfil: PerfilUsuario; 
     <>
       <label className="campo"><span>Motivo del rechazo</span><textarea rows={3} value={motivo} onChange={e => setMotivo(e.target.value)} /></label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => {
           const err = await rechazarSolicitud(db, s, motivo, perfil, equipoActual());
           if (!err) onListo();
           return err;
         })}>Rechazar solicitud</button>
-      </div>
+      </AccionesModal>
     </>
   );
 }
@@ -251,17 +251,17 @@ function DetalleInscripcion({ s, personas, solicitudes, perfil, onCerrar }: {
             <div className="pregunta-ascender" role="alertdialog" aria-label={`${nombreCompletoPersona(lider)} aún no es líder`}>
               <strong>{nombreCompletoPersona(lider)} aún no es líder</strong>
               <p className="muted small">¿Deseas ascenderla? Para inscribir a alguien debajo de ella, su cuenta tiene que ser de Líder.</p>
-              <div className="acciones">
+              <AccionesModal>
                 <button className="btn" onClick={() => { setPreguntaAscender(false); document.getElementById('buscar-lider-solicitud')?.focus(); }}>Poner otra líder</button>
                 <button className="btn primario" onClick={() => aprobar(true)}>Cambiar cuenta a Líder</button>
-              </div>
+              </AccionesModal>
             </div>
           )}
           {error && <p className="error">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn peligro" disabled={enviando} onClick={() => { setError(null); setModo('rechazar'); }}>Rechazar</button>
             <button className="btn primario" disabled={enviando || preguntaAscender} onClick={() => aprobar()}>{enviando ? 'Creando cuenta…' : 'Aprobar solicitud'}</button>
-          </div>
+          </AccionesModal>
         </>
       ))}
     </MarcoModal>
@@ -314,12 +314,12 @@ function Credenciales({ c, s, onCerrar }: { c: Extract<ResultadoAprobar, { ok: t
         <dt>Rol</dt><dd>Emprendedora</dd>
         <dt>Líder</dt><dd>{c.liderNombre !== undefined ? (c.liderNombre ?? 'Sin asignar') : s.origen === 'publico' ? (s.liderIndicado ? `${s.liderIndicado} (sin verificar — asígnala desde Emprendedoras/Líderes)` : 'Sin asignar') : s.solicitanteNombre}</dd>
       </dl>
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={() => copiar(c.usuario, 'usuario')}>{copiado === 'usuario' ? 'Copiado' : 'Copiar usuario'}</button>
         <button className="btn" onClick={() => copiar(c.passwordTemporal, 'contraseña')}>{copiado === 'contraseña' ? 'Copiada' : 'Copiar contraseña'}</button>
         <button className="btn" onClick={() => copiar(`Usuario: ${c.usuario}\nContraseña temporal: ${c.passwordTemporal}`, 'todo')}>{copiado === 'todo' ? 'Copiadas' : 'Copiar credenciales'}</button>
         <button className="btn primario" onClick={onCerrar}>Listo</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -345,7 +345,7 @@ function DetalleEvento({ s, perfil, onCerrar }: { s: SolicitudEvento; perfil: Pe
       ) : (
         <>
           {error && <p className="error">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn peligro" disabled={enviando} onClick={() => { setError(null); setModo('rechazar'); }}>Rechazar</button>
             <button className="btn primario" disabled={enviando} onClick={() => {
               if (!window.confirm(`¿Aprobar y publicar "${s.titulo}" en el calendario?`)) return;
@@ -355,7 +355,7 @@ function DetalleEvento({ s, perfil, onCerrar }: { s: SolicitudEvento; perfil: Pe
                 return err;
               });
             }}>Aprobar y publicar</button>
-          </div>
+          </AccionesModal>
         </>
       ))}
     </MarcoModal>

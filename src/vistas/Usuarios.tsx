@@ -15,7 +15,7 @@ import { usePersonasAdmin } from '../personas/acciones';
 import { nombreCompletoPersona, type PersonaAdmin } from '../personas/modelo';
 import { crearCuentaEL, crearCuentaInterna, fijarAccesoInterno, restablecerPassword, type Resultado } from '../cuentas/acciones';
 import { categoriaPorSLP, ROLES_INTERNOS, type DatosEL, type DatosInterna } from '../cuentas/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import type { FormEvent } from 'react';
 
 const crearAcceso = crearAccesoCon(app);
@@ -81,7 +81,7 @@ export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
           <p className="muted">{ventana.r.nombre}</p>
           <dl className="datos"><dt>Usuario</dt><dd className="mono">{ventana.r.usuario}</dd><dt>Contraseña</dt><dd className="mono">{ventana.r.password}</dd></dl>
           <p className="muted small">Anótalo o compártelo ahora: la contraseña no se vuelve a mostrar (si se olvida, se restablece aquí mismo).</p>
-          <div className="acciones"><button className="btn primario" onClick={() => setVentana(null)}>Listo</button></div>
+          <AccionesModal><button className="btn primario" onClick={() => setVentana(null)}>Listo</button></AccionesModal>
         </MarcoModal>
       )}
     </section>
@@ -138,7 +138,7 @@ function NuevaInterna({ perfil, onCerrar, onListo }: { perfil: PerfilUsuario; on
       </div>
       <p className="muted small">Si es para Nómina, después vincúlala con su empleado en Configuración de la página.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Creando…' : 'Crear cuenta'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Creando…' : 'Crear cuenta'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -203,7 +203,7 @@ function NuevaEL({ perfil, onCerrar, onListo }: { perfil: PerfilUsuario; onCerra
       <p className="muted small">Se creará una contraseña automática: <strong>MW#### + iniciales del nombre</strong> (MW#### es su número de usuario). Te la mostramos al terminar para que se la compartas. La persona aparece al instante en la página y en BRILLO.</p>
       {per.estado === 'error' && <p className="error">No se pudieron cargar las Emprendedoras y Líderes.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando || per.estado !== 'listo'}>{enviando ? 'Creando…' : 'Crear cuenta'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando || per.estado !== 'listo'}>{enviando ? 'Creando…' : 'Crear cuenta'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -263,7 +263,7 @@ function NuevaPassword({ cuenta, perfil, onCerrar, onListo }: { cuenta: { uid: s
       <label className="campo"><span>Contraseña nueva</span><input value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder="Mínimo 6 caracteres" autoFocus /></label>
       <p className="muted small">La contraseña actual no se puede ver (nadie la guarda). Compártele la nueva a la persona.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando || password.length < 6}>{enviando ? 'Guardando…' : 'Cambiar contraseña'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando || password.length < 6}>{enviando ? 'Guardando…' : 'Cambiar contraseña'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -325,10 +325,10 @@ function EditarPermisos({ c, perfil, onGuardado }: { c: Cuenta; perfil: PerfilUs
       </div>
       {estado.error && <p className="error">{estado.error}</p>}
       {estado.ok && <p className="aviso-ok">{estado.ok}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={() => setP({})}>Volver a lo de su rol</button>
         <button className="btn primario" disabled={estado.guardando} onClick={() => void guardar()}>{estado.guardando ? 'Guardando…' : 'Guardar permisos'}</button>
-      </div>
+      </AccionesModal>
     </div>
   );
 }

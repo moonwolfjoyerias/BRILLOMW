@@ -47,7 +47,7 @@ import {
   type RegistroHistorial,
   type Resultado
 } from '../actividadesStaff/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const fechaHora = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -319,7 +319,7 @@ function Confirmar({ titulo, mensaje, boton, peligrosa, ids, accion, perfil, onL
     <MarcoModal titulo={titulo} onCerrar={onCerrar} enviando={enviando}>
       <p>{mensaje}</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>Volver</button>
         <button
           className={peligrosa ? 'btn peligro-lleno' : 'btn primario'}
@@ -336,7 +336,7 @@ function Confirmar({ titulo, mensaje, boton, peligrosa, ids, accion, perfil, onL
         >
           {enviando ? 'Guardando…' : boton}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -472,9 +472,9 @@ function FormActividad({ d, perfil, semana, a, onListo, onCerrar }: {
       <label className="campo"><span>Observaciones (opcional)</span><textarea rows={2} value={f.observaciones} onChange={e => set('observaciones', e.target.value)} /></label>
       {a && a.estado !== 'borrador' && <p className="nota-apartado">Esta actividad ya fue anunciada: cualquier cambio quedará registrado en el historial.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : a ? 'Guardar cambios' : 'Crear actividad'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -585,9 +585,9 @@ function Sorteo({ d, semanaLista, semana, perfil, onListo, onCerrar }: {
             </fieldset>
           )}
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn primario" disabled={!disponibles.length} onClick={() => (elegidas.length ? correrSorteo(elegidas) : setError('Selecciona al menos una zona/vitrina.'))}>Sortear</button>
-          </div>
+          </AccionesModal>
         </>
       ) : (
         <>
@@ -611,10 +611,10 @@ function Sorteo({ d, semanaLista, semana, perfil, onListo, onCerrar }: {
             </div>
           ))}
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" disabled={enviando} onClick={() => correrSorteo(resultado.map(g => g.zona))}>Repetir sorteo</button>
             <button className="btn primario" disabled={enviando} onClick={guardarReparto}>{enviando ? 'Guardando…' : 'Guardar reparto'}</button>
-          </div>
+          </AccionesModal>
         </>
       )}
     </MarcoModal>
@@ -654,10 +654,10 @@ function Reporte({ d, semana, onCerrar }: { d: Datos; semana: string; onCerrar: 
       ) : (
         <>
           <div className="reporte-vista">{hoja}</div>
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setTipo(null)}>Otro reporte</button>
             <button className="btn primario" onClick={imprimirCarta}>Imprimir / guardar PDF</button>
-          </div>
+          </AccionesModal>
           {/* Fuera del modal (que tiene scroll) para que se imprima completo. */}
           {createPortal(<div className="reporte-impresion" aria-hidden="true">{hoja}</div>, document.body)}
         </>

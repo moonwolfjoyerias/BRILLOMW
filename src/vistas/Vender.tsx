@@ -2,7 +2,7 @@ import { Miniatura } from './Miniatura';
 import { sonar } from '../caja/sonidos';
 import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
 import { puedeAltaDesdeCaja, puedeCambiarPrecio } from '../venta/altaCaja';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { TicketsDeHoy } from './TicketsDeHoy';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { db } from '../firebase';
@@ -351,14 +351,14 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                 </>
               )}
             </dl>
-            <div className="acciones">
+            <AccionesModal>
               <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta}>
                 Vaciar
               </button>
               <button className="btn primario cobrar" onClick={() => setCobrando(true)} disabled={!hayVenta}>
                 Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
               </button>
-            </div>
+            </AccionesModal>
             <div className="acciones-caja-mosaico">
               <span className="titulo-grupo">Cambios y garantías</span>
               <button className="btn-mosaico" disabled={!cliente.personaId} title={!cliente.personaId ? 'Solo emprendedoras y líderes dadas de alta' : undefined} onClick={() => setExtra('cambio')}>
@@ -409,10 +409,10 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               {PILOTO && <span className="chip-piloto">PILOTO</span>}
               <span className="muted small">abierta por {turno!.abiertaPor.nombre} · {perfil.nombre}</span>
             </div>
-            <div className="acciones">
+            <AccionesModal>
               <button className="btn" onClick={pantallaNavegador} title="Pantalla completa del navegador (F11)">⛶</button>
               <button className="btn" onClick={salir}>Salir</button>
-            </div>
+            </AccionesModal>
           </div>
           {vistaCobro}
         </div>
@@ -849,10 +849,10 @@ function FormServicio({ onCancelar, onAgregar }: { onCancelar: () => void; onAgr
           <input inputMode="decimal" value={precio} onChange={e => setPrecio(e.target.value)} placeholder="0.00" />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="acciones">
+        <AccionesModal>
           <button type="button" className="btn" onClick={onCancelar}>Cancelar</button>
           <button type="submit" className="btn primario">Agregar</button>
-        </div>
+        </AccionesModal>
       </form>
     </div>
   );
@@ -919,10 +919,10 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
             <label className="campo"><span>Nombre completo</span><input value={sinAlta.nombre} onChange={e => setSinAlta({ ...sinAlta, nombre: e.target.value, error: null })} autoFocus /></label>
             <label className="campo"><span>Teléfono</span><input inputMode="tel" value={sinAlta.telefono} onChange={e => setSinAlta({ ...sinAlta, telefono: e.target.value, error: null })} /></label>
             {sinAlta.error && <p className="error" role="alert">{sinAlta.error}</p>}
-            <div className="acciones">
+            <AccionesModal>
               <button type="button" className="btn" onClick={() => setSinAlta(null)}>Cancelar</button>
               <button type="submit" className="btn primario">Aplicar mayoreo</button>
-            </div>
+            </AccionesModal>
           </MarcoModal>
         )}
       </div>
@@ -1109,11 +1109,11 @@ function Cobro({
           <textarea rows={2} maxLength={300} value={comentarios} onChange={e => setComentarios(e.target.value)} placeholder="Opcional" />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="acciones">
+        <AccionesModal>
           <button type="submit" className="btn primario cobrar" disabled={enviando}>
             {enviando ? 'Registrando…' : 'Confirmar cobro'}
           </button>
-        </div>
+        </AccionesModal>
       </form>
     </div>
   );
@@ -1155,11 +1155,11 @@ function VentaTerminada({ venta: inicial, perfil, onNueva }: { venta: VentaRegis
         <div className="ticket-vista" ref={ticketRef}>
           <Ticket venta={venta} ancho={ancho} />
         </div>
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
           <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />
           <button className="btn primario" onClick={onNueva} autoFocus>Nueva venta</button>
-        </div>
+        </AccionesModal>
       </div>
       <div className="ticket-impresion" aria-hidden="true">
         <Ticket venta={venta} ancho={ancho} />
@@ -1234,11 +1234,11 @@ function ModalDescuento({ titulo, actual, esMayoreo, por, onCerrar, onAplicar }:
       </label>
       {motivo === 'Otro' && <label className="campo"><span>¿Cuál?</span><input value={otro} onChange={e => { setOtro(e.target.value); setError(null); }} maxLength={80} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         {actual && <button type="button" className="btn peligro" onClick={() => onAplicar(null)}>Quitar descuento</button>}
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="submit" className="btn primario">Aplicar descuento</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

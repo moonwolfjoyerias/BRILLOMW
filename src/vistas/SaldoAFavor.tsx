@@ -23,7 +23,7 @@ import {
   type OrigenSaldo,
   quitarSaldo, puedeQuitarSaldo,
 } from '../venta/saldoAFavor';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 
@@ -122,7 +122,7 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
       ) : quitando ? (
         <QuitarSaldo cliente={cliente} saldo={saldo} perfil={perfil} onListo={() => setQuitando(false)} />
       ) : (
-        <div className="acciones">
+        <AccionesModal>
           {puedeQuitarSaldo(perfil) && saldo > 0 && <button className="btn peligro" onClick={() => setQuitando(true)}>Quitar saldo</button>}
           {puedeAbonarSaldo(perfil) && <button className="btn" onClick={() => setAgregando(true)}>+ Agregar saldo a favor</button>}
           <button
@@ -132,7 +132,7 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
           >
             Imprimir ticket de saldo a favor
           </button>
-        </div>
+        </AccionesModal>
       )}
     </MarcoModal>
   );
@@ -169,10 +169,10 @@ function AgregarSaldo({ cliente, perfil, onListo }: { cliente: ClienteVenta; per
         <label className="campo ancho-3"><span>Nota{origen === 'otro' ? ' *' : ''}</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej. devolución acordada con Administración" /></label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onListo} disabled={enviando}>Volver</button>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar saldo'}</button>
-      </div>
+      </AccionesModal>
     </form>
   );
 }
@@ -202,10 +202,10 @@ function QuitarSaldo({ cliente, saldo, perfil, onListo }: { cliente: ClienteVent
         <label className="campo ancho-3"><span>Motivo *</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. se le devolvió en efectivo" /></label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onListo} disabled={enviando}>Volver</button>
         <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Guardando…' : 'Quitar saldo'}</button>
-      </div>
+      </AccionesModal>
     </form>
   );
 }

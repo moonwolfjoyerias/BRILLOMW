@@ -10,7 +10,7 @@ import { CATEGORIAS } from '../pagina/opciones';
 import { NOMBRE_MATERIAL, type Producto } from '../pagina/producto';
 import { guardarPromocion, puedeEditarPromociones, usePromociones } from '../promociones/acciones';
 import { motivoNoVigente, NOMBRES_PARA, NOMBRES_TIPO, type ParaQuien, type Promocion, type TipoPromocion } from '../promociones/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -211,7 +211,7 @@ function FormPromocion({ p, perfil, onCerrar, onListo }: { p: Promocion | null; 
       <label className="check"><input type="checkbox" checked={d.combinable} onChange={e => set('combinable', e.target.checked)} /> Se puede combinar con otras promociones</label>
       <label className="check"><input type="checkbox" checked={d.activa} onChange={e => set('activa', e.target.checked)} /> Activa</label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar promoción'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar promoción'}</button></AccionesModal>
     </MarcoModal>
   );
 }

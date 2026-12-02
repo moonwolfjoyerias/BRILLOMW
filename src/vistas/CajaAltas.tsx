@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { CATEGORIAS, COLORES_ORO, MATERIALES } from '../pagina/opciones';
 import { etiquetaVariante, type Material, type Producto } from '../pagina/producto';
 import { lineaDeProducto, type LineaCarrito } from '../venta/carrito';
@@ -67,10 +67,10 @@ export function AltaRapida({ codigo, productos, perfil, onCerrar, onCreado }: {
         <label className="campo"><span>Piezas que hay *</span><input type="number" min={1} inputMode="numeric" value={a.cantidad} onChange={e => set('cantidad', e.target.value)} /></label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Dar de alta y agregar a la venta'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -95,11 +95,11 @@ export function CambiarPrecio({ linea, precioActual, onCerrar, onAplicar, onQuit
       <label className="campo"><span>Precio nuevo por pieza</span><input inputMode="decimal" value={precio} onChange={e => setPrecio(e.target.value)} autoFocus /></label>
       <label className="campo"><span>Motivo *</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Precio de remate, error en la etiqueta" /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         {onQuitar && <button type="button" className="btn" onClick={onQuitar}>Regresar al precio normal</button>}
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="submit" className="btn primario">Cambiar precio</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

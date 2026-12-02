@@ -14,7 +14,7 @@ import { usePlanesConstancia } from '../constancia/acciones';
 import { calcularPlan } from '../constancia/plan';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { usePersonasAdmin } from '../personas/acciones';
 import { HITOS_CONSTANCIA, nombreCompletoPersona } from '../personas/modelo';
 import { pagarBono, registrarPago, useComisiones, useDestinoComision } from '../comisiones/acciones';
@@ -271,7 +271,7 @@ function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onL
   return (
     <>
       <div className="reporte-vista">{hoja}</div>
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onListo}>Cerrar comprobante</button>
         <button className="btn primario" onClick={() => {
           let estilo = document.getElementById('pagina-ticket');
@@ -279,7 +279,7 @@ function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onL
           estilo.textContent = '@media print { @page { size: letter; margin: 12mm; } }';
           window.print();
         }}>Imprimir / guardar PDF</button>
-      </div>
+      </AccionesModal>
       {createPortal(<div className="reporte-impresion" aria-hidden="true">{hoja}</div>, document.body)}
     </>
   );
