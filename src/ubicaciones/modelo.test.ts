@@ -9,6 +9,7 @@ describe('plano del local', () => {
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'charola')).toHaveLength(12);
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'caja')).toHaveLength(4);
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'vidrio')).toHaveLength(4);
+    expect(vitrinas[0].espacios.filter(e => e.fila === -1).map(e => e.nombre)).toEqual(['Encima de la vitrina']);
     const morado = p.muebles.find(m => m.nombre === 'Mueble Morado')!;
     expect(morado.espacios.filter(e => e.tipo === 'caja')).toHaveLength(0);
     expect(filasDe(morado).map(f => f.espacios.length)).toEqual([1, 6, 6, 6]);
@@ -40,9 +41,10 @@ describe('repartir la existencia entre espacios', () => {
   });
   it('los planos guardados sin vidrios los reciben al leerse (mismos ids siempre)', () => {
     const p = planoInicial();
-    const sin = { ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.filter(e => e.tipo !== 'vidrio') })) };
+    const sin = { ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.filter(e => e.tipo !== 'vidrio' && !(m.tipo === 'vitrina' && e.fila === -1)) })) };
     const n = normalizarPlano(JSON.parse(JSON.stringify(sin)))!;
     expect(n.muebles[0].espacios.filter(e => e.tipo === 'vidrio').map(e => e.id)).toEqual(p.muebles[0].espacios.filter(e => e.tipo === 'vidrio').map(e => e.id));
     expect(n.muebles.find(m => m.tipo === 'mueble')!.espacios.some(e => e.tipo === 'vidrio')).toBe(false);
+    expect(n.muebles[0].espacios.some(e => e.id === 'v1-encima')).toBe(true);
   });
 });

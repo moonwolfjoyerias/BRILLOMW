@@ -1808,3 +1808,41 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 /* El panel (y sus ventanas) siempre encima del interior de la vitrina */
 .panel-espacio { z-index: 5; }
 @media (max-width: 900px) { .panel-espacio { position: relative; } }
+
+/* Vitrina: pisos escalonados (el de arriba más atrás) y el cristal de arriba */
+.mueble-int.vitrina .piso { margin-inline: calc(var(--escalon, 0) * 3.5%); }
+.mueble-int.vitrina .charola .espacio-cosa { transform: perspective(380px) rotateX(32deg); }
+.mueble-int.vitrina .fila-arriba { margin: -4px -4px 4px; }
+.mueble-int.vitrina .fila-arriba .espacio.zona .espacio-cosa { height: 46px; background: rgba(196, 214, 245, 0.2); border-style: dashed; }
+/* Mueble Morado: entrepaños abiertos. Lado izquierdo con marco morado, derecho blanco */
+.mueble-int.mueble .fila-arriba .espacio.zona .espacio-cosa { background: #c9b2ea; border-color: #e4d6f7; }
+.mueble-int.mueble .fila-arriba .espacio.zona .espacio-rotulo strong { color: var(--esc-texto); }
+.mueble-int.lado-izq .compartimento .espacio-cosa { background: #7b3bb5; }
+.mueble-int.lado-izq .compartimento .espacio-fondo { background: #f3eef8; }
+.mueble-int.lado-izq .repisa::after { background: #7b3bb5; }
+.mueble-int.lado-der { border-color: #e9e6ee; }
+.mueble-int.lado-der .compartimento .espacio-cosa { background: #f4f2f7; }
+.mueble-int.lado-der .compartimento .espacio-fondo { background: #dedae4; }
+.mueble-int.lado-der .repisa::after { background: #f4f2f7; }
+.mueble-int.lado-der .compartimento .estado-punto:not(.si), .mueble-int.lado-izq .compartimento .estado-punto:not(.si) { background: rgba(23, 20, 31, 0.25); }
+
+/* Mueble Morado como en la foto: un solo mueble de entrepaños; el marco es del color del lado */
+.mueble-int.mueble.lado-izq, .mueble-int.mueble.lado-der { padding: 10px; gap: 10px; }
+.mueble-int.mueble.lado-izq { background: #7b3bb5; border-color: #6a2a9c; }
+.mueble-int.mueble.lado-der { background: #f4f2f7; border-color: #d9d4e1; color: #2a2230; }
+.mueble-int.lado-izq .lado-titulo { color: #fff; }
+.mueble-int.lado-der .lado-titulo { color: #5e1a8a; }
+.mueble-int.lado-izq .lado, .mueble-int.lado-der .lado { gap: 10px; }
+.mueble-int.lado-izq .repisa, .mueble-int.lado-der .repisa { gap: 10px; padding: 0; }
+.mueble-int.lado-izq .repisa::after, .mueble-int.lado-der .repisa::after { display: none; }
+.mueble-int.lado-izq .compartimento .espacio-cosa, .mueble-int.lado-der .compartimento .espacio-cosa { height: 104px; padding: 0; border-radius: 2px; box-shadow: none; }
+.mueble-int.lado-izq .compartimento .espacio-fondo { background: #faf8fc; border-radius: 2px; box-shadow: inset 0 6px 10px rgba(60, 20, 90, 0.18); }
+.mueble-int.lado-der .compartimento .espacio-fondo { background: #e4e0ea; border-radius: 2px; box-shadow: inset 0 6px 10px rgba(40, 30, 60, 0.15); }
+.mueble-int.lado-izq .compartimento, .mueble-int.lado-der .compartimento { position: relative; color: #2a2230; }
+.mueble-int.lado-izq .compartimento .espacio-rotulo, .mueble-int.lado-der .compartimento .espacio-rotulo { position: absolute; left: 0; right: 0; bottom: 6px; }
+.mueble-int.lado-izq .compartimento .espacio-cuenta, .mueble-int.lado-der .compartimento .espacio-cuenta { color: #6b6270; }
+.mueble-int.lado-izq .compartimento .espacio-fondo, .mueble-int.lado-der .compartimento .espacio-fondo { align-items: flex-start; padding-top: 8px; }
+.mueble-int.mueble .fila-arriba .espacio.zona { color: inherit; }
+.mueble-int.lado-der .fila-arriba .espacio-cuenta { color: #6b6270; }
+.mueble-int.lado-izq .fila-arriba .espacio-cuenta { color: rgba(255, 255, 255, 0.8); }
+.mueble-int.lado-der .fila-arriba .espacio-rotulo strong { color: #2a2230; }

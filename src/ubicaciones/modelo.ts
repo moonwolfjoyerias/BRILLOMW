@@ -82,13 +82,22 @@ export function interiorVitrina(prefijo: string): Espacio[] {
   const charolas: Espacio[] = [];
   for (let f = 0; f < 4; f++) for (let c = 0; c < 3; c++) charolas.push({ id: `${prefijo}-ch${f * 3 + c + 1}`, nombre: `Charola ${f * 3 + c + 1}`, tipo: 'charola', fila: f });
   const vidrios = [0, 1, 2, 3].map(f => vidrioDe(prefijo, f, f + 1));
+  charolas.unshift(encimaDe(prefijo));
   const cajas: Espacio[] = [1, 2, 3, 4].map(n => ({ id: `${prefijo}-cj${n}`, nombre: `Caja ${n}`, tipo: 'caja', fila: FILA_ABAJO }));
   return [...charolas, ...vidrios, ...cajas];
 }
 
-/** Cada piso de una vitrina tiene su vidrio (los planos guardados antes no lo traían). */
-export function conVidrios(m: Mueble): Mueble {
-  if (m.tipo !== 'vitrina') return m;
+/** Encima del cristal de arriba de la vitrina: un espacio (no charola) para otra actualización. */
+export const idEncima = (muebleId: string) => `${muebleId}-encima`;
+const encimaDe = (muebleId: string): Espacio => ({ id: idEncima(muebleId), nombre: 'Encima de la vitrina', tipo: 'zona', fila: FILA_ARRIBA });
+
+/**
+ * Cada piso de una vitrina tiene su vidrio y la vitrina su espacio "Encima"
+ * (los planos guardados antes no los traían).
+ */
+export function conVidrios(m0: Mueble): Mueble {
+  if (m0.tipo !== 'vitrina') return m0;
+  const m = m0.espacios.some(e => e.fila === FILA_ARRIBA) ? m0 : { ...m0, espacios: [encimaDe(m0.id), ...m0.espacios] };
   const pisos = [...new Set(m.espacios.filter(e => e.fila !== FILA_ARRIBA && e.fila !== FILA_ABAJO).map(e => e.fila))].sort((a, b) => a - b);
   const faltan = pisos.filter(f => !m.espacios.some(e => e.tipo === 'vidrio' && e.fila === f));
   if (!faltan.length) return m;

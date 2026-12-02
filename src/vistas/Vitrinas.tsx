@@ -170,7 +170,7 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
 
 // ------------------------------------------------------------ nivel 2
 
-function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado, porId, lado: ladoVisto }: {
+export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegir, onEditar, perfil, onBorrado, porId, lado: ladoVisto }: {
   lado?: Lado; plano: Plano; mueble: Mueble; editar: boolean; seleccionado: string | null; resaltar: Set<string> | null; onElegir: (id: string) => void; porId: Map<string, Producto>;
   onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; perfil: PerfilUsuario; onBorrado: () => void;
 }) {
@@ -193,12 +193,12 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
     const repisas = filasDe(mueble, lado).filter(f => f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO);
     return (
       <>
-        {repisas.map(f => {
+        {repisas.map((f, i) => {
           // En las vitrinas, cada piso de vidrio también es un lugar (con o sin charolas encima).
           const vidrio = f.espacios.find(e => e.tipo === 'vidrio');
           const encima = f.espacios.filter(e => e.tipo !== 'vidrio');
           return (
-            <div key={f.fila} className={`piso${vidrio ? ' de-vidrio' : ''}${encima.length ? '' : ' sin-charolas'}`}>
+            <div key={f.fila} className={`piso${vidrio ? ' de-vidrio' : ''}${encima.length ? '' : ' sin-charolas'}`} style={{ ['--escalon' as string]: String(repisas.length - 1 - i) }}>
               {(encima.length > 0 || editar) && (
                 <div className="repisa" style={{ gridTemplateColumns: `repeat(${encima.length + (editar ? 1 : 0)}, minmax(0, 1fr))` }}>
                   {encima.map(boton)}
@@ -227,7 +227,7 @@ function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, onElegi
         <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
       </div>
 
-      <div className={`mueble-int ${mueble.tipo}`}>
+      <div className={`mueble-int ${mueble.tipo}${ladoVisto ? ` lado-${ladoVisto}` : ''}`}>
         {(filas.some(f => f.fila === FILA_ARRIBA) || editar) && (
           <div className="fila-arriba">
             {filas.find(f => f.fila === FILA_ARRIBA)?.espacios.map(boton)}
