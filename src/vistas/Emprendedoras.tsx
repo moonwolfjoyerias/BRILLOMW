@@ -16,7 +16,7 @@ import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { PlanMWPersona } from './PlanMWArbol';
 import { dbEquipo } from '../firebase';
 import { useArbol } from '../arbol/acciones';
@@ -397,7 +397,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
             );
           })()}
           {error && <p className="error">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             {esLider && equipoActivoDirecto(personas, p.id).length > 0 && (
               <button className="btn" disabled={enviando} onClick={() => setModal('reasignar')}>Reasignar su equipo ({equipoActivoDirecto(personas, p.id).length})</button>
             )}
@@ -407,7 +407,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
               <button className="btn" disabled={enviando} onClick={convertirLider}>Convertir en Líder</button>
             )}
             <button className="btn primario" disabled={enviando} onClick={() => setModal('editar')}>Editar</button>
-          </div>
+          </AccionesModal>
         </>
       )}
       {tab === 'compras' && <Compras p={p} ventanas={ventanas} perfil={perfil} />}
@@ -524,7 +524,7 @@ function EditarInfo({ p, personas, ventanas, perfil, onCerrar }: { p: PersonaAdm
       {d.categoria !== p.categoria && <p className="nota-apartado small">Sus apartados abiertos toman las condiciones de {CATEGORIAS_PERSONA[d.categoria]} y se le avisa.</p>}
       {d.usuario.trim() !== p.usuario && <p className="muted small">El usuario cambia en su perfil; la contraseña de acceso no cambia.</p>}
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -591,7 +591,7 @@ function Reasignar({ p, personas, perfil, titulo, explicacion, boton, aplicarPer
       </label>
       {!sugerida && <p className="muted small">No tenía líder superior activa: elige a quién pasa su equipo, o déjalo sin asignar por ahora.</p>}
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn peligro" disabled={enviando} onClick={confirmar}>{boton}</button></div>
+      <AccionesModal><button className="btn peligro" disabled={enviando} onClick={confirmar}>{boton}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -636,7 +636,7 @@ function CambiarLider({ p, personas, perfil, onCerrar }: { p: PersonaAdmin; pers
         </select>
       </label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Cambiar ahora</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Cambiar ahora</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -668,7 +668,7 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
         apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c) : 'pendiente', ventanaId: c.ventanaId }))}
       />
       {error && <p className="error">{error}</p>}
-      {compras.length > 0 && <div className="acciones">
+      {compras.length > 0 && <AccionesModal>
         <button className="btn peligro" disabled={enviando} onClick={() => aplicar(
           {
             personas: [],
@@ -677,7 +677,7 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
           },
           `Se quitarán las ${compras.length} compras de ${nombreCompletoPersona(p)} (${$(total)}). Dejarán de contar para su rango, comisiones, rifa y constancia. Sus apartados no se borran. ¿Continuar?`
         )}>Limpiar historial de compras</button>
-      </div>}
+      </AccionesModal>}
     </>
   );
 }

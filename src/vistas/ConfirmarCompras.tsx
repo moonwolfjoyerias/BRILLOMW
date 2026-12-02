@@ -9,7 +9,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { useApartados } from '../apartados/acciones';
 import { confirmarCompras, MAXIMO_POR_LOTE, puedeConfirmarCompras, rechazarCompra, regresarAPendiente, useComprasBrillo } from '../compras/acciones';
 import { ComprasBrillo, INICIO_CONFIRMACION, piezasARevisar, type EstadoRevision, type PiezaARevisar } from '../compras/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const dinero = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
 const fecha = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -90,14 +90,14 @@ export function ConfirmarCompras({ perfil }: { perfil: PerfilUsuario }) {
       <div className="barra-acciones">
         <input type="search" className="buscar-compras" placeholder="Buscar persona o pieza…" value={texto} onChange={e => setTexto(e.target.value)} aria-label="Buscar" />
         {puede && pestana === 'pendiente' && lista.length > 0 && (
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setElegidas(new Set(lista.slice(0, MAXIMO_POR_LOTE).map(clave)))}>
               Elegir {lista.length > MAXIMO_POR_LOTE ? `las primeras ${MAXIMO_POR_LOTE}` : 'todas'}
             </button>
             <button className="btn primario" disabled={enviando || !seleccion.length} onClick={() => confirmar(seleccion)}>
               {enviando ? 'Confirmando…' : `Confirmar ${seleccion.length || ''} ${seleccion.length ? `(${dinero(totalSeleccion)})` : 'elegidas'}`}
             </button>
-          </div>
+          </AccionesModal>
         )}
       </div>
       {error && <p className="error">{error}</p>}
@@ -193,9 +193,9 @@ function Rechazar({ r, perfil, onCerrar }: { r: PiezaARevisar; perfil: PerfilUsu
         <textarea value={motivo} onChange={e => setMotivo(e.target.value)} rows={3} autoFocus />
       </label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Guardando…' : 'No confirmar'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

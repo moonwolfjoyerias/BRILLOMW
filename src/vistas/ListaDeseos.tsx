@@ -28,7 +28,7 @@ import {
   type SolicitudDeseo,
   type SolicitudResurtido
 } from '../deseos/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const fechaHora = (iso: string) =>
   iso ? new Date(iso).toLocaleString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -273,9 +273,9 @@ function NuevaSolicitud({ personas, perfil, onHecho, onCerrar }: { personas: Per
       ))}
       <button type="button" className="btn" onClick={() => setPiezas(ps => [...ps, { producto: '', cantidad: '1' }])}>+ Agregar otra pieza</button>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Crear solicitud'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -368,9 +368,9 @@ function DetalleSolicitud({ s, productos, perfil, onHecho, onCerrar }: { s: Soli
         <input value={comentario} onChange={e => setComentario(e.target.value)} />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar estado'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -407,9 +407,9 @@ function NuevoResurtido({ perfil, onHecho, onCerrar }: { perfil: PerfilUsuario; 
         <textarea rows={3} value={d.comentario} onChange={e => set('comentario', e.target.value)} placeholder="Ej. Varias Emprendedoras han solicitado este modelo y no hay disponibilidad." />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar solicitud'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -473,14 +473,14 @@ function DetalleResurtido({ s, perfil, onHecho, onAviso, onCerrar }: { s: Solici
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {admin && s.estado !== 'atendida' && (
-        <div className="acciones">
+        <AccionesModal>
           {s.estado === 'pendiente' && (
             <button className="btn" disabled={enviando} onClick={() => correr(a => marcarRevisada(a, perfil), 'Solicitud marcada como revisada.', true)}>Marcar como revisada</button>
           )}
           <button className="btn primario" disabled={enviando} onClick={() => correr(a => marcarAtendida(a, perfil), 'Solicitud marcada como atendida. Se le avisó a quien la pidió.', true)}>
             Marcar como atendida
           </button>
-        </div>
+        </AccionesModal>
       )}
     </MarcoModal>
   );

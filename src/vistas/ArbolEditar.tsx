@@ -24,7 +24,7 @@ import {
   type FilaVistaPuntos,
   type Miembro
 } from '../arbol/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 export type Guardar = (cambiar: (l: Miembro[]) => string | null | void, tipo: 'arbol' | 'puntos' | 'pagos', accion: string, descripcion: string) => Promise<string | null>;
 
@@ -107,7 +107,7 @@ function Registrar({ miembros, guardar }: { miembros: Miembro[]; guardar: Guarda
       {miembros.length > 0 && <ElegirPersona miembros={miembros} valor={lider} onElegir={setLider} etiqueta="Su líder" />}
       {error && <p className="error" role="alert">{error}</p>}
       {ok && <p className="aviso-ok" role="status">{ok}</p>}
-      <div className="acciones"><button className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Registrar'}</button></div>
+      <AccionesModal><button className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Registrar'}</button></AccionesModal>
     </form>
   );
 }
@@ -140,10 +140,10 @@ function EditarPersona({ miembros, guardar }: { miembros: Miembro[]; guardar: Gu
           <CamposPersona d={d} set={setD} />
           {error && <p className="error" role="alert">{error}</p>}
           {ok && <p className="aviso-ok" role="status">{ok}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button type="button" className="btn peligro" onClick={() => setBorrar(true)}>Eliminar</button>
             <button className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button>
-          </div>
+          </AccionesModal>
         </form>
       )}
       {borrar && p && (
@@ -153,14 +153,14 @@ function EditarPersona({ miembros, guardar }: { miembros: Miembro[]; guardar: Gu
             {directas > 0 && (suLider ? ` Su equipo directo (${directas}) pasará a depender de ${suLider.fullName}.` : ` Su equipo directo (${directas}) quedará sin líder.`)}
           </p>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => {
               const nombre = p.fullName;
               const err = await guardar(l => eliminarPersona(l, p.id), 'arbol', 'eliminar_persona', `Árbol: se eliminó a ${nombre}`);
               if (!err) { setBorrar(false); elegir(''); setOk(`Listo: ${nombre} se eliminó del árbol.`); }
               return err;
             })}>{enviando ? 'Eliminando…' : 'Sí, eliminar'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
       {!p && ok && <p className="aviso-ok" role="status">{ok}</p>}
@@ -185,7 +185,7 @@ function Mover({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar })
       <label className="check"><input type="checkbox" checked={sinLider} onChange={e => setSinLider(e.target.checked)} /> Dejar sin líder (raíz del árbol)</label>
       {error && <p className="error" role="alert">{error}</p>}
       {ok && <p className="aviso-ok" role="status">{ok}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn primario" disabled={enviando || !p} onClick={() => {
           if (!p) return;
           if (!sinLider && !nuevo) return setError('Elige a la nueva líder, o marca "Dejar sin líder".');
@@ -197,7 +197,7 @@ function Mover({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar })
             return err;
           });
         }}>{enviando ? 'Guardando…' : 'Guardar'}</button>
-      </div>
+      </AccionesModal>
     </div>
   );
 }
@@ -222,10 +222,10 @@ function Contrasena({ miembros, guardar }: { miembros: Miembro[]; guardar: Guard
       {error && <p className="error" role="alert">{error}</p>}
       {ok && <p className="aviso-ok" role="status">{ok}</p>}
       {p && (
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn" disabled={enviando} onClick={() => guardarClave('')}>Quitar contraseña</button>
           <button className="btn primario" disabled={enviando || !clave.trim()} onClick={() => guardarClave(clave)}>Guardar</button>
-        </div>
+        </AccionesModal>
       )}
     </div>
   );
@@ -305,7 +305,7 @@ function CargarPuntos({ miembros, guardar }: { miembros: Miembro[]; guardar: Gua
               </tbody>
             </table>
           </div>
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => { setFilas(null); setAviso('Carga cancelada.'); }}>Cancelar</button>
             <button className="btn primario" disabled={enviando} onClick={() => void enviar(async () => {
               let res = { guardadas: 0, ignoradas: [] as string[] };
@@ -316,23 +316,23 @@ function CargarPuntos({ miembros, guardar }: { miembros: Miembro[]; guardar: Gua
               }
               return err;
             })}>{enviando ? 'Guardando…' : 'Confirmar y guardar'}</button>
-          </div>
+          </AccionesModal>
         </>
       )}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn peligro" onClick={() => setBorrar(true)}>Borrar puntos de {etiquetaMes(mk)}</button>
-      </div>
+      </AccionesModal>
       {borrar && (
         <MarcoModal titulo="Borrar puntos del mes" onCerrar={() => setBorrar(false)} enviando={enviando}>
           <p>Esto borrará los puntos de <strong>{etiquetaMes(mk)}</strong> de todas las personas (los demás meses no se tocan). ¿Continuar?</p>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => {
               const err = await guardar(l => borrarPuntosDelMes(l, mk), 'puntos', 'borrar_puntos', `Árbol: se borraron los puntos de ${etiquetaMes(mk)}`);
               if (!err) { setBorrar(false); setAviso(`Puntos de ${etiquetaMes(mk)} borrados.`); }
               return err;
             })}>{enviando ? 'Borrando…' : 'Sí, borrar'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
     </div>
@@ -374,14 +374,14 @@ function Importar({ miembros, mk, guardar }: { miembros: Miembro[]; mk: string; 
           </p>
           {pendiente.sinLider.length > 0 && <p className="muted small">{pendiente.sinLider.length} quedarán sin líder porque no encontré ese nombre: {pendiente.sinLider.slice(0, 5).join('; ')}{pendiente.sinLider.length > 5 ? '…' : ''}</p>}
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => {
               const nuevos = pendiente.miembros;
               const err = await guardar(l => { l.splice(0, l.length, ...nuevos); }, 'arbol', 'importar_arbol', `Árbol: se importó desde Excel (${nuevos.length} personas, antes ${miembros.length})`);
               if (!err) { setPendiente(null); setAviso(`Se importaron ${nuevos.length} persona(s).`); }
               return err;
             })}>{enviando ? 'Guardando…' : 'Sí, reemplazar'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
     </div>

@@ -1,8 +1,62 @@
 // Marco común de los modales de BRILLO (cerrar con Esc, formulario o no)
 // y el estado de "guardando… / error" de cada envío.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+//
+// Los botones de cada ventana (<AccionesModal>) se muestran ARRIBA, junto a
+// "Cerrar", y se quedan fijos al bajar: así no hay que desplazarse para
+// verlos. En las ventanas donde se captura algo (con formulario), "Cerrar"
+// dice "Cerrar sin guardar" (pregunta si hubo cambios) y guardar también
+// pide confirmación, salvo que la ventana diga sinConfirmarGuardar.
+import {
+  Children, cloneElement, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState,
+  type FormEvent, type ReactElement, type ReactNode, type SyntheticEvent
+} from 'react';
+import { createPortal } from 'react-dom';
 
 const PREGUNTA_CERRAR = '¿Cerrar sin guardar? Se perderán los cambios que hiciste en esta ventana.';
+const PREGUNTA_GUARDAR = '¿Guardar? Revisa que los datos estén correctos.';
+
+/** Lugar de la cabeza del modal donde van sus botones. */
+const RanuraAcciones = createContext<HTMLElement | null>(null);
+let siguienteForm = 0;
+
+/**
+ * Fila de botones de una ventana. Si es la fila principal (directo en la
+ * ventana, o en su formulario), se muestra arriba junto a "Cerrar"; si va a
+ * media ventana (p. ej. "Es el mismo / Es otro"), se queda donde está.
+ * "Cancelar" ya no hace falta arriba: lo hace "Cerrar sin guardar".
+ */
+export function AccionesModal({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const ranura = useContext(RanuraAcciones);
+  const marca = useRef<HTMLElement | null>(null);
+  const [arriba, setArriba] = useState<{ form?: string } | null>(null);
+  useLayoutEffect(() => {
+    const el = marca.current;
+    if (!ranura || !el) return;
+    const padre = el.parentElement;
+    const esPrincipal = !!padre && (padre.classList.contains('modal') || (padre.tagName === 'FORM' && !!padre.parentElement?.classList.contains('modal')));
+    if (!esPrincipal) return;
+    // Un botón de enviar fuera de su <form> lo sigue enviando con el atributo form.
+    const form = padre.closest('form');
+    if (form && !form.id) form.id = `form-modal-${++siguienteForm}`;
+    setArriba(a => (a && a.form === (form?.id || undefined) ? a : { form: form?.id || undefined }));
+  }, [ranura]);
+  if (!ranura || !arriba) {
+    return <div ref={n => { marca.current = n; }} className={`acciones ${className}`.trim()}>{children}</div>;
+  }
+  const hijos: ReactNode[] = [];
+  Children.toArray(children).forEach(c => {
+    if (!isValidElement(c)) { hijos.push(c); return; }
+    const props = c.props as { type?: string; children?: ReactNode };
+    if (c.type === 'button' && props.type !== 'submit' && props.children === 'Cancelar') return;
+    hijos.push(props.type === 'submit' && arriba.form ? cloneElement(c as ReactElement<{ form?: string }>, { form: arriba.form }) : c);
+  });
+  return (
+    <>
+      <span ref={n => { marca.current = n; }} hidden />
+      {createPortal(<div className={`acciones acciones-arriba ${className}`.trim()}>{hijos}</div>, ranura)}
+    </>
+  );
+}
 
 /** Cambios en un campo de la ventana (no cuentan los buscadores ni la entrada del lector). */
 function esCambio(e: SyntheticEvent): boolean {
@@ -12,8 +66,10 @@ function esCambio(e: SyntheticEvent): boolean {
   return !t.closest('.entrada-lector, [data-sin-confirmar]');
 }
 
-export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, clase, sinCerrar = false, sinConfirmar = false }: {
+export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, clase, sinCerrar = false, sinConfirmar = false, sinConfirmarGuardar = false }: {
   titulo: string;
+  /** No preguntar "¿Guardar?" al enviar (p. ej. búsquedas). */
+  sinConfirmarGuardar?: boolean;
   /** No preguntar al cerrar aunque haya cambios (ventanas de solo consulta o búsqueda). */
   sinConfirmar?: boolean;
   /** Obligatorio: sin botón Cerrar ni Esc. */
@@ -37,6 +93,19 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
     if (!b || b.type === 'submit' || b.textContent?.trim() !== 'Cancelar') return;
     if (!sinConfirmar && sucio.current && !window.confirm(PREGUNTA_CERRAR)) { e.preventDefault(); e.stopPropagation(); }
   };
+  // Guardar pide confirmación (cualquier formulario de la ventana).
+  const alEnviar = (e: FormEvent) => {
+    if (sinConfirmarGuardar || (e.target as HTMLElement).closest?.('[data-sin-confirmar-guardar]')) return;
+    if (!window.confirm(PREGUNTA_GUARDAR)) { e.preventDefault(); e.stopPropagation(); }
+  };
+  // ¿La ventana captura algo? (tiene formulario): entonces "Cerrar sin guardar".
+  const caja = useRef<HTMLElement | null>(null);
+  const [captura, setCaptura] = useState(Boolean(onEnviar));
+  useLayoutEffect(() => {
+    const hay = Boolean(onEnviar) || Boolean(caja.current?.querySelector('form:not([data-sin-confirmar-guardar])'));
+    if (hay !== captura) setCaptura(hay);
+  });
+  const [ranura, setRanura] = useState<HTMLElement | null>(null);
   const cerrarRef = useRef(cerrar);
   cerrarRef.current = cerrar;
   useEffect(() => {
@@ -47,22 +116,29 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
   const cabeza = (
     <div className="modal-cabeza">
       <h2>{titulo}</h2>
-      {!sinCerrar && <button type="button" className="btn" onClick={cerrar} disabled={enviando}>Cerrar</button>}
+      <div className="modal-cabeza-botones">
+        <div className="modal-ranura" ref={setRanura} />
+        {!sinCerrar && (
+          <button type="button" className="btn" onClick={cerrar} disabled={enviando}>{captura ? 'Cerrar sin guardar' : 'Cerrar'}</button>
+        )}
+      </div>
     </div>
   );
   return (
     <div className="modal-fondo">
-      {onEnviar ? (
-        <form className={`modal${clase ? ' ' + clase : ''}`} role="dialog" aria-modal="true" aria-label={titulo} onSubmit={onEnviar} noValidate onInput={alCambiar} onChange={alCambiar} onClickCapture={alClic}>
-          {cabeza}
-          {children}
-        </form>
-      ) : (
-        <div className={`modal${clase ? ' ' + clase : ''}`} role="dialog" aria-modal="true" aria-label={titulo} onInput={alCambiar} onChange={alCambiar} onClickCapture={alClic}>
-          {cabeza}
-          {children}
-        </div>
-      )}
+      <RanuraAcciones.Provider value={ranura}>
+        {onEnviar ? (
+          <form ref={n => { caja.current = n; }} className={`modal${clase ? ' ' + clase : ''}`} role="dialog" aria-modal="true" aria-label={titulo} onSubmitCapture={alEnviar} onSubmit={onEnviar} noValidate onInput={alCambiar} onChange={alCambiar} onClickCapture={alClic}>
+            {cabeza}
+            {children}
+          </form>
+        ) : (
+          <div ref={n => { caja.current = n; }} className={`modal${clase ? ' ' + clase : ''}`} role="dialog" aria-modal="true" aria-label={titulo} onSubmitCapture={alEnviar} onInput={alCambiar} onChange={alCambiar} onClickCapture={alClic}>
+            {cabeza}
+            {children}
+          </div>
+        )}
+      </RanuraAcciones.Provider>
     </div>
   );
 }

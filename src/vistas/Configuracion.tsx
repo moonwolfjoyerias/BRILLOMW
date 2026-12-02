@@ -15,7 +15,7 @@ import {
   type ConfigSimple, type DatosMW
 } from '../config/acciones';
 import type { VersionConfig } from '../comisiones/modelo';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 type Pestana = PestanaConfig | 'datos' | 'avisos' | 'historial';
 const PESTANAS: [Pestana, string][] = [
@@ -198,10 +198,10 @@ function EditarParametro({ p, versiones, perfil, onCerrar }: { p: Parametro; ver
         <textarea rows={2} value={motivo} onChange={e => setMotivo(e.target.value)} />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={() => onCerrar(null)} disabled={enviando}>Cancelar</button>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button>
-      </div>
+      </AccionesModal>
       {historial.length > 0 && (
         <details className="config-historial">
           <summary>Historial de este valor ({historial.length})</summary>

@@ -11,7 +11,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 import { piezasPorRegresar, type PiezaCambio } from '../venta/cambios';
 import { regresarAlInventario } from '../venta/accionesVenta';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { cargarMiniatura } from '../pagina/fotosProducto';
 import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
@@ -219,12 +219,12 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button>
         <button className="btn primario" disabled={enviando || !elegidas.size} onClick={() => void regresar()}>
           {enviando ? 'Regresando…' : elegidas.size ? `Regresar ${elegidas.size} pieza${elegidas.size === 1 ? '' : 's'}` : 'Regresar al inventario'}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

@@ -26,7 +26,7 @@ import {
   type PlanConstancia,
   type ResultadoPlan
 } from '../constancia/plan';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const hitos = () => HITOS_CONSTANCIA.map(h => ({ meses: h.meses, premio: h.premio }));
 type Filtro = 'todas' | 'activas' | 'caidas' | 'entregar';
@@ -192,15 +192,15 @@ function Detalle({ plan, perfil, onCerrar }: { plan: PlanConstancia; perfil: Per
         </table>
       </div>
       {plan.anteriores && plan.anteriores.length > 0 && <p className="muted small">Retos anteriores: {plan.anteriores.map(a => `${etiquetaMes(a.inicio)}–${etiquetaMes(a.fin)} (${dinero(a.acumulado)}, ${a.compras} compras)`).join(' · ')}</p>}
-      <div className="acciones">
+      <AccionesModal>
         {r.estado === 'caida' && <button className="btn" onClick={() => setReiniciar(true)}>Empezar un reto nuevo</button>}
-      </div>
+      </AccionesModal>
       {reiniciar && (
         <MarcoModal titulo="Empezar un reto nuevo" onCerrar={() => setReiniciar(false)} enviando={enviando}>
           <p>{plan.personaNombre} perdió su reto en {etiquetaMes(r.caidaEn!)} con {dinero(r.acumulado)} ({r.compras} compras). Su reto nuevo empieza en {etiquetaMes(hoy)} desde $0; el anterior queda en su historial.</p>
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn primario" disabled={enviando} onClick={() => { setReiniciar(false); guardar(p => ({ ...planNuevo(p.personaId, p.personaNombre, hoy), anteriores: [...(p.anteriores ?? []), { inicio: p.inicio, fin: r.caidaEn!, acumulado: r.acumulado, compras: r.compras }] }), 'reiniciar_reto', `reto nuevo desde ${etiquetaMes(hoy)}`); }}>Sí, empezar de nuevo</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
     </MarcoModal>

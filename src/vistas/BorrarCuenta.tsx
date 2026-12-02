@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { db, dbEquipo } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { borrarCuenta } from '../personas/borrarCuenta';
 import { equipoActivoDirecto, lideresDisponibles, nombreCompletoPersona, superiorSugerida, type PersonaAdmin } from '../personas/modelo';
 
@@ -89,10 +89,10 @@ export function BorrarCuenta({ p, personas, perfil, onCerrar, onListo }: { p: Pe
         </label>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="submit" className="btn peligro-lleno" disabled={!listo || enviando}>{enviando ? 'Borrando…' : tieneOtra ? 'Pasar datos y borrar cuenta' : 'Borrar cuenta'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

@@ -11,7 +11,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, textoCodigos, type Producto } from '../pagina/producto';
 import { Miniatura } from './Miniatura';
 import { LUGARES, PlanoIso } from './PlanoIso';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
 import {
@@ -462,10 +462,10 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="submit" className="btn primario" disabled={enviando || !v}>{enviando ? 'Guardando…' : 'Agregar aquí'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -496,10 +496,10 @@ function MoverArticulo({ plano, espacio, u, modo, producto, perfil, onCerrar, on
       <label className="campo"><span>Piezas</span><input type="number" min={1} max={aqui} inputMode="numeric" value={cantidad} onChange={e => setCantidad(e.target.value)} autoFocus /></label>
       {modo === 'mover' && <label className="campo"><span>A dónde</span><ElegirEspacio plano={plano} valor={destino} onCambio={setDestino} excluir={[espacio.id]} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : modo === 'mover' ? 'Mover' : 'Retirar'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -561,10 +561,10 @@ function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: 
         </label>
       ) : <p className="muted small">Está vacío.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Quitando…' : n > 0 ? 'Pasar artículos y quitar' : 'Quitar'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

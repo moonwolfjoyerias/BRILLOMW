@@ -16,7 +16,7 @@ import { nombreMetodo } from '../venta/carrito';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -94,7 +94,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
                     {f.turno.cierre.nota && <><dt>Nota</dt><dd>{f.turno.cierre.nota}</dd></>}
                   </dl>
                 )}
-                <div className="acciones">
+                <AccionesModal>
                   <button className="btn" onClick={() => setImprimir({ titulo: `CORTE ${f.nombre.toUpperCase()}`, resumen: f.resumen!, turno: f.turno })}>
                     {f.turno.estado === 'abierta' ? 'Imprimir corte parcial' : 'Reimprimir corte'}
                   </button>
@@ -104,7 +104,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
                       <button className="btn primario" onClick={() => setCerrando(f.caja)}>Cerrar caja</button>
                     </>
                   )}
-                </div>
+                </AccionesModal>
               </>
             )}
           </article>
@@ -132,7 +132,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
             </ul>
           </details>
         )}
-        <div className="acciones">
+        <AccionesModal>
           <button
             className="btn"
             disabled={!abiertas.length}
@@ -140,7 +140,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
           >
             Imprimir corte general
           </button>
-        </div>
+        </AccionesModal>
       </article>
 
       {cerrando && (
@@ -286,9 +286,9 @@ export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerr
             <textarea rows={2} value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej. Se dio cambio de más en una venta." />
           </label>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button type="submit" className="btn primario">Revisar cierre</button>
-          </div>
+          </AccionesModal>
         </>
       ) : (
         <div className="confirmar-peligro">
@@ -297,10 +297,10 @@ export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerr
             <strong>{textoDiferencia(dif ?? 0, $)}</strong>. Después de cerrarla ya no se puede cobrar en esta caja hoy.
           </p>
           {error && <p className="error" role="alert">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button type="button" className="btn" onClick={() => setRevisar(null)} disabled={enviando}>Corregir</button>
             <button type="button" className="btn peligro-lleno" onClick={cerrar} disabled={enviando}>{enviando ? 'Cerrando…' : 'Sí, cerrar caja'}</button>
-          </div>
+          </AccionesModal>
         </div>
       )}
     </MarcoModal>
@@ -347,9 +347,9 @@ export function Movimiento({ caja, fecha, perfil, onListo, onCerrar, soloRetiro 
       <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={soloRetiro ? 'Ej. Garrafón de agua (se lo di a Juan)' : 'Ej. Pago a proveedor de bolsas'} /></label>
       <p className="muted small">Queda registrado a nombre de {perfil.nombre} y entra en el corte de esta caja.</p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Registrar'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -373,9 +373,9 @@ function ImprimirCorte({ datos, fecha, turnos, onCerrar }: { datos: Impresion; f
   return (
     <MarcoModal titulo="Imprimir corte" onCerrar={onCerrar}>
       <div className="ticket-vista">{ticket}</div>
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn primario" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }} autoFocus>Imprimir</button>
-      </div>
+      </AccionesModal>
       {createPortal(<div className="ticket-impresion" aria-hidden="true">{ticket}</div>, document.body)}
     </MarcoModal>
   );
@@ -399,10 +399,10 @@ function AnularMovimiento({ caja, fecha, mov, perfil, onCerrar, onListo }: { caj
       <p className="muted small">Úsalo si se capturó por error. Queda en el historial como anulado y deja de contar en el efectivo esperado.</p>
       <label className="campo"><span>¿Por qué se anula?</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Se capturó $500 en vez de $50" autoFocus /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="submit" className="btn peligro" disabled={enviando}>{enviando ? 'Anulando…' : 'Anular'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

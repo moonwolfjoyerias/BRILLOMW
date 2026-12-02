@@ -8,7 +8,7 @@ import { usePersonasAdmin } from '../personas/acciones';
 import { nombreCompletoPersona } from '../personas/modelo';
 import { buscarPersonaEnArbol, normalizarNombre, sugerirMiembro, vincularPersona, type ComoCoincide, type Miembro } from '../arbol/modelo';
 import { ElegirPersona, type Guardar } from './ArbolEditar';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 const COMO: Record<ComoCoincide, string> = { vinculo: 'Vinculada', membresia: 'Por membresía', nombre: 'Por nombre' };
 type Filtro = 'pendientes' | 'todas';
@@ -134,7 +134,7 @@ function ElegirMiembro({ miembros, persona, enviando, error, onCerrar, onElegir 
       <ElegirPersona miembros={miembros} valor={id} onElegir={setId} etiqueta="Persona en mi-equipo" />
       {otra && <p className="error small">Esa persona ya está vinculada con otra cuenta de la página; si continúas, el vínculo pasa a {persona.nombre}.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button className="btn primario" disabled={!m || enviando} onClick={() => m && onElegir(m.id, m.fullName)}>{enviando ? 'Guardando…' : 'Vincular'}</button></div>
+      <AccionesModal><button className="btn primario" disabled={!m || enviando} onClick={() => m && onElegir(m.id, m.fullName)}>{enviando ? 'Guardando…' : 'Vincular'}</button></AccionesModal>
     </MarcoModal>
   );
 }

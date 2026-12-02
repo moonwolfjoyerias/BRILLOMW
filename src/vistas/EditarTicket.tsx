@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
 import { textoCodigos, type Producto } from '../pagina/producto';
@@ -143,10 +143,10 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Se cobró con tarjeta, no en efectivo" />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="submit" className="btn primario" disabled={enviando || !motivo.trim() || (!bloqueo && (diferencia !== 0 || !carrito.length))}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

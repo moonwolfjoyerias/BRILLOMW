@@ -11,7 +11,7 @@ import { crearAccesoCon } from '../sesion/crearAcceso';
 import { leerClientes, planearClientes, type PlanClientes } from '../importar/clientes';
 import { aplicarClientes, crearCuentasFaltantes, preparar, type CuentaCreada } from '../importar/aplicarClientes';
 import { descargarXlsx } from '../exportar/xlsx';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 
 const crearAcceso = crearAccesoCon(app);
 const n = (x: number) => x.toLocaleString('es-MX');
@@ -96,10 +96,10 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
       {avance && !resultado && !error && <p role="status">{avance}</p>}
       {resultado && <p className="aviso-ok" role="status">{resultado}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>{resultado ? 'Cerrar' : 'Cancelar'}</button>
         {plan && listo && !resultado && <button className="btn primario" disabled={enviando} onClick={() => void importar()}>{enviando ? 'Guardando…' : 'Importar'}</button>}
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -135,11 +135,11 @@ function ModalCuentas({ perfil, personas, onCerrar }: { perfil: PerfilUsuario; p
           {creadas.map(c => <li key={c.personaId}>{c.nombre}: <strong>{c.usuario}</strong> · {c.password}</li>)}
         </ul>
       )}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={() => (trabajando ? (parar.current = true) : onCerrar())}>{trabajando ? 'Detener' : 'Cerrar'}</button>
         {creadas.length > 0 && <button className="btn" onClick={descargar}>Descargar lista (Excel)</button>}
         {!trabajando && sinCuenta.length > 0 && <button className="btn primario" onClick={() => void crear()}>Crear {n(sinCuenta.length)} cuenta{sinCuenta.length === 1 ? '' : 's'}</button>}
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }

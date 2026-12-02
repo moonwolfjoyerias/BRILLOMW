@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { db } from '../firebase';
 import { etiquetaVariante, type Producto } from '../pagina/producto';
 import { compartirImagen, crearImagen, descargarImagen, enCelular, nombreArchivo } from '../compartir/imagenPieza';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 
 export function CompartirPieza({ producto: p, onCerrar }: { producto: Producto; onCerrar: () => void }) {
   const variantes = p.variantes.length ? p.variantes : [null];
@@ -51,12 +51,12 @@ export function CompartirPieza({ producto: p, onCerrar }: { producto: Producto; 
         {img ? <img src={img.url} alt={`Imagen para compartir de ${p.nombre || 'la pieza'}`} /> : !error && <p className="muted small">Preparando la imagen…</p>}
       </div>
       {error && <p className="error" role="alert">No se pudo preparar la imagen. Revisa la conexión e inténtalo de nuevo.</p>}
-      <div className="acciones">
+      <AccionesModal>
         {celular && <button type="button" className="btn" disabled={!img} onClick={() => img && descargarImagen(img.blob, img.nombre)}>Descargar</button>}
         <button type="button" className="btn primario" disabled={!img} onClick={() => img && void compartirImagen(img.blob, img.nombre)}>
           {celular ? 'Compartir por WhatsApp' : 'Descargar imagen'}
         </button>
-      </div>
+      </AccionesModal>
       {!celular && <p className="muted small">En la computadora se descarga la imagen: arrástrala al chat de WhatsApp Web.</p>}
     </MarcoModal>
   );

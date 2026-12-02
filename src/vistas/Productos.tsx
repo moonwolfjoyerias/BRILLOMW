@@ -23,7 +23,7 @@ import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { descargarProductos } from '../exportar/productos';
 import { eliminarProducto } from '../pagina/guardarProducto';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -102,10 +102,10 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
           <Titulo>Productos</Titulo>
           <p className="muted">{productos.length} productos a la venta · {enCat} en el catálogo · {productos.length - enCat} solo en tienda</p>
         </div>
-        <div className="acciones">
+        <AccionesModal>
           <button className="btn" disabled={!productos.length} onClick={() => descargarProductos(productos, 'Productos', 'productos-mw')}>Descargar Excel</button>
           {puede(perfil, 'editarProductos') && <button className="btn primario" onClick={() => setEditando(null)}>+ Agregar producto</button>}
-        </div>
+        </AccionesModal>
       </div>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       <div className="filtros-productos">
@@ -206,10 +206,10 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
             variantes y fotos. <strong>No se puede deshacer.</strong>
           </p>
           {errorEliminar && <p className="error" role="alert">{errorEliminar}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setPorEliminar(null)} disabled={eliminando}>No, conservar</button>
             <button className="btn peligro-lleno" onClick={() => void eliminar(porEliminar)} disabled={eliminando}>{eliminando ? 'Eliminando…' : 'Sí, eliminar'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
     </section>

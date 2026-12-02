@@ -8,7 +8,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, nombreMaterial, type Producto } from '../pagina/producto';
 import { filasStock, MOTIVOS_AJUSTE, NOMBRES_MOVIMIENTO, type FilaStock, type MovimientoStock } from '../stock/modelo';
 import { guardarStockMinimo, leerHistorial, moverStock, puedeMoverStock, useStockMinimo } from '../stock/acciones';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
@@ -60,10 +60,10 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
           <p className="muted">{totalPiezas} piezas en {filas.length} variantes · aviso de poco stock con {minimo} o menos</p>
         </div>
         {puede && (
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setModal({ tipo: 'minimo' })}>Mínimo: {minimo}</button>
             <button className="btn primario" onClick={() => setModal({ tipo: 'entrada' })}>+ Entrada de mercancía</button>
-          </div>
+          </AccionesModal>
         )}
       </div>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
@@ -160,9 +160,9 @@ function EntradaModal({ productos, inicial, perfil, onCerrar, onListo }: {
         <label className="campo ancho-3"><span>Nota (opcional)</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej. factura 1234" /></label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="button" className="btn primario" disabled={enviando} onClick={guardar}>{enviando ? 'Guardando…' : 'Guardar entrada'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -209,9 +209,9 @@ function AjusteModal({ fila, perfil, onCerrar, onListo }: { fila: FilaStock; per
       </div>
       {Number.isInteger(n) && n >= 0 && <p className={queda < 0 ? 'error' : 'muted'}>Queda en: <strong>{queda}</strong></p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar ajuste'}</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -279,7 +279,7 @@ function MinimoModal({ actual, onCerrar, onListo }: { actual: number; onCerrar: 
     >
       <label className="campo"><span>Avisar cuando una variante tenga esta cantidad o menos</span><input inputMode="numeric" value={valor} onChange={e => setValor(e.target.value)} autoFocus /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
     </MarcoModal>
   );
 }

@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
 import {
   aplicarDesfase,
@@ -371,7 +371,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
             <dt className="total">Total a pagar</dt><dd className="total">{$(totales.totalAPagar)}</dd>
           </dl>
           {error && <p className="error">{error}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button className="btn" onClick={() => setModal('historial')}>Historial</button>
             <button className="btn" onClick={() => setModal('comprobante')}>Comprobante</button>
             {editable && sucio && <button className="btn" disabled={enviando} onClick={descartar}>Descartar</button>}
@@ -380,7 +380,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
                 {enviando ? 'Guardando…' : p.guardado ? 'Guardar cambios' : 'Guardar semana'}
               </button>
             )}
-          </div>
+          </AccionesModal>
           {!semanaEditable(p) && <p className="muted small">Esta semana ya se pagó: el recibo queda como se pagó.</p>}
         </div>
       </div>
@@ -460,7 +460,7 @@ function AgregarConcepto({ conceptos, onCerrar, onAgregar }: { conceptos: Concep
             <label className="campo"><span>Importe</span><input type="number" step="0.01" value={importe} onChange={ev => setImporte(ev.target.value)} /></label>
           </div>
           <p className="muted small">Total: {$((parseFloat(cantidad) || 0) * (parseFloat(importe) || 0))}. Se guarda al tocar "Guardar cambios".</p>
-          <div className="acciones"><button className="btn primario" type="submit">Agregar</button></div>
+          <AccionesModal><button className="btn primario" type="submit">Agregar</button></AccionesModal>
         </>
       )}
     </MarcoModal>
@@ -551,11 +551,11 @@ function DesfaseHoras({ e, perfil, sucio, onCerrar, onAgregar, onInicioAplicado 
         </>
       )}
       {error && <p className="error">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn primario" type="submit" disabled={enviando || (tipo === 'inicio' && !puedeAplicarDesfaseInicio(e))}>
           {tipo === 'inicio' ? 'Aplicar desfase' : 'Agregar'}
         </button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -599,7 +599,7 @@ function Corregir({ onCerrar, onEnviar }: { onCerrar: () => void; onEnviar: (com
     <MarcoModal titulo="Solicitar revisión nuevamente" onCerrar={onCerrar} enviando={enviando} onEnviar={ev => { ev.preventDefault(); void enviar(() => onEnviar(comentario)); }}>
       <label className="campo"><span>¿Qué debe corregir Encargado?</span><textarea rows={4} value={comentario} onChange={ev => setComentario(ev.target.value)} /></label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Enviar a Encargado</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Enviar a Encargado</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -612,7 +612,7 @@ function RegistrarPago({ total, onCerrar, onEnviar }: { total: number; onCerrar:
       <label className="campo"><span>Monto pagado</span><input type="number" step="0.01" value={monto} onChange={ev => setMonto(ev.target.value)} /></label>
       <p className="nota-apartado"><strong>Recordatorio.</strong> El pago se hace por fuera; aquí solo se registra que ya ocurrió.</p>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Registrar pago</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Registrar pago</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -643,7 +643,7 @@ function Comprobante({ e, p, sucio, onCerrar }: { e: Empleado; p: Periodo; sucio
       {sucio && <p className="aviso-pendiente">Hay cambios sin guardar: el comprobante los incluye, pero todavía no están guardados.</p>}
       <div className="reporte-vista"><ReciboNomina e={e} p={p} /></div>
       <p className="muted small">Se imprime en hoja carta con dos copias (una para la tienda y otra para el colaborador), como en la página.</p>
-      <div className="acciones"><button className="btn primario" onClick={imprimirCarta}>Imprimir / guardar PDF</button></div>
+      <AccionesModal><button className="btn primario" onClick={imprimirCarta}>Imprimir / guardar PDF</button></AccionesModal>
       {createPortal(<div className="reporte-impresion" aria-hidden="true">{hoja}</div>, document.body)}
     </MarcoModal>
   );
@@ -780,9 +780,9 @@ function BajaDirecta({ e, perfil, onCerrar }: { e: Empleado; perfil: PerfilUsuar
       <p>Vas a dar de baja a <strong>{e.nombre}</strong>. Su historial de nómina se conserva completo; solo deja de aparecer como activo.</p>
       <p className="muted small">Su cuenta de acceso no cambia; si también hay que quitarle el acceso, hazlo en la página (Configuración → Cuentas).</p>
       {error && <p className="error">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn peligro" disabled={enviando} onClick={() => void enviar(async () => { const err = await cambiarEstadoEmpleado(db, e.id, false, perfil, equipoActual()); if (!err) onCerrar(); return err; })}>Dar de baja</button>
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -840,7 +840,7 @@ function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; 
       </label>
       {f.fotoUrl && <img className="foto-empleado" src={f.fotoUrl} alt="Foto del empleado" />}
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -907,7 +907,7 @@ function FormConcepto({ c, conceptos, perfil, onCerrar }: { c: ConceptoCatalogo 
         </select>
       </label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Guardar</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Guardar</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -1012,7 +1012,7 @@ function SolicitudAlta({ d, perfil, onCerrar }: { d: DatosNomina; perfil: Perfil
       </div>
       <p className="muted small">Administración la revisa; al aprobarla se crea el empleado y su cuenta de acceso.</p>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -1049,7 +1049,7 @@ function SolicitudBaja({ e, activos, perfil, onCerrar }: { e: Empleado | null; a
       <label className="campo"><span>Fecha efectiva</span><input type="date" value={fecha} onChange={ev => setFecha(ev.target.value)} /></label>
       <label className="campo"><span>Observaciones</span><textarea rows={3} value={obs} onChange={ev => setObs(ev.target.value)} /></label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></div>
+      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -1061,7 +1061,7 @@ function Rechazar({ onCerrar, onEnviar }: { onCerrar: () => void; onEnviar: (mot
     <MarcoModal titulo="Rechazar solicitud" onCerrar={onCerrar} enviando={enviando} onEnviar={ev => { ev.preventDefault(); void enviar(() => onEnviar(motivo)); }}>
       <label className="campo"><span>Motivo del rechazo</span><textarea rows={3} value={motivo} onChange={ev => setMotivo(ev.target.value)} /></label>
       {error && <p className="error">{error}</p>}
-      <div className="acciones"><button className="btn peligro" type="submit" disabled={enviando}>Rechazar</button></div>
+      <AccionesModal><button className="btn peligro" type="submit" disabled={enviando}>Rechazar</button></AccionesModal>
     </MarcoModal>
   );
 }

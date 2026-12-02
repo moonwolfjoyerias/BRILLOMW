@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { nombreCaja, type TurnoCaja } from '../caja/turno';
 import { descartarCaja, useCajasSinCerrar, useVentasDelDia } from '../caja/turnos';
 import { db } from '../firebase';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { CerrarCaja } from './Corte';
 
@@ -53,10 +53,10 @@ export function AvisoCajasSinCerrar({ hoy, perfil }: { hoy: string; perfil: Perf
           <p>Úsalo para cajas de prueba o que se abrieron por error. Queda cerrada <strong>sin corte</strong> y marcada como quitada, con el motivo. Si tuvo ventas reales, mejor haz su corte.</p>
           <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus /></label>
           {errorQuitar && <p className="error" role="alert">{errorQuitar}</p>}
-          <div className="acciones">
+          <AccionesModal>
             <button type="button" className="btn" onClick={() => setQuitando(null)} disabled={enviandoQuitar}>Cancelar</button>
             <button type="submit" className="btn peligro" disabled={enviandoQuitar}>{enviandoQuitar ? 'Quitando…' : 'Quitar caja'}</button>
-          </div>
+          </AccionesModal>
         </MarcoModal>
       )}
       {cerrando && (

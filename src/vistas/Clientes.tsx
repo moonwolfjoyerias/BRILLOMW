@@ -13,7 +13,7 @@ import { CATEGORIAS_PERSONA, ESTADOS_CUENTA_PERSONA, nombreCompletoPersona, type
 import { COL_SALDOS } from '../venta/cambios';
 import type { ClienteVenta } from '../venta/carrito';
 import { SaldoAFavorModal } from './SaldoAFavor';
-import { MarcoModal, useEnvio } from './Modal';
+import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -189,7 +189,7 @@ function EditarContacto({ p, personas, perfil, onCerrar, onListo }: {
         <label className="campo ancho-2"><span>Correo</span><input type="email" value={d.correo} onChange={e => set('correo', e.target.value)} /></label>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones"><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></div>
+      <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
     </MarcoModal>
   );
 }

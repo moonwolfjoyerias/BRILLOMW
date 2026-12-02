@@ -2,7 +2,7 @@
 // comisiones de una líder. Mismos textos y números que mi-equipo.
 import { useEffect, useState } from 'react';
 import { rangoSiguiente } from '../arbol/planmw';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 import { excelComisiones, excelEquipo } from '../arbol/excel';
 import {
   comisionesDelMes,
@@ -183,7 +183,7 @@ export function ResumenLineas({ miembros, id, mk, onCerrar }: { miembros: Miembr
           </ul>
         </details>
       ))}
-      <div className="acciones"><button className="btn" onClick={() => excelEquipo(miembros, id, mk)}>Descargar Excel del equipo</button></div>
+      <AccionesModal><button className="btn" onClick={() => excelEquipo(miembros, id, mk)}>Descargar Excel del equipo</button></AccionesModal>
     </MarcoModal>
   );
 }
@@ -222,7 +222,7 @@ export function ComisionesLider({ miembros, id, mk, onCerrar }: { miembros: Miem
       <BloquePeriodo n={1} p={d.periodo1} rango={d.rangoInfo.rango.label} />
       <BloquePeriodo n={2} p={d.periodo2} rango={d.rangoInfo.rango.label} />
       <p className="total-arbol">Total neto a pagar: <strong>{mxn(d.total)}</strong></p>
-      <div className="acciones"><button className="btn" onClick={() => excelComisiones(miembros, id, mk)}>Descargar Excel de comisiones</button></div>
+      <AccionesModal><button className="btn" onClick={() => excelComisiones(miembros, id, mk)}>Descargar Excel de comisiones</button></AccionesModal>
     </MarcoModal>
   );
 }

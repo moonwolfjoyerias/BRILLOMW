@@ -13,7 +13,7 @@ import type { Producto } from '../pagina/producto';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { ajustarFila, ajustarPlan, leerInventario, netoMovimientos, planear, type FilaAronium } from '../importar/aronium';
 import { aplicarImportacion, type Avance, type Decision } from '../importar/aplicar';
-import { MarcoModal } from './Modal';
+import { AccionesModal, MarcoModal } from './Modal';
 
 const plural = (n: number, uno: string, varios: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? uno : varios}`;
 /** Hoy a las 00:00 en formato de <input type="datetime-local">. */
@@ -177,11 +177,11 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
                   <button className="btn primario" onClick={() => responder(pendiente.fila, p.id)}>Es el mismo</button>
                 </div>
               ))}
-              <div className="acciones">
+              <AccionesModal>
                 <button className="btn" onClick={() => responder(pendiente.fila, 'otro')}>Es otro producto</button>
                 {faltan > 1 && <button className="btn" onClick={() => responder(pendiente.fila, pendiente.candidatos[0].id, true)}>Todos son el mismo</button>}
                 {faltan > 1 && <button className="btn" onClick={() => responder(pendiente.fila, 'otro', true)}>Todos son otros</button>}
-              </div>
+              </AccionesModal>
             </div>
           )}
 
@@ -201,14 +201,14 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
       {avance && !resultado && !error && <p role="status">Importando… {avance.hechos.toLocaleString('es-MX')} de {avance.total.toLocaleString('es-MX')}</p>}
       {resultado && <p className="aviso-ok" role="status">{resultado}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="acciones">
+      <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>{resultado ? 'Cerrar' : 'Cancelar'}</button>
         {plan && !resultado && (
           <button className="btn primario" disabled={enviando || faltan > 0} onClick={() => void importar()}>
             {enviando ? 'Importando…' : faltan ? `Revisa ${faltan} parecido${faltan === 1 ? '' : 's'}` : 'Importar'}
           </button>
         )}
-      </div>
+      </AccionesModal>
     </MarcoModal>
   );
 }
