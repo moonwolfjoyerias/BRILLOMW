@@ -1846,3 +1846,6 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .mueble-int.lado-der .fila-arriba .espacio-cuenta { color: #6b6270; }
 .mueble-int.lado-izq .fila-arriba .espacio-cuenta { color: rgba(255, 255, 255, 0.8); }
 .mueble-int.lado-der .fila-arriba .espacio-rotulo strong { color: #2a2230; }
+.tickets-hoy-filtros { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.tickets-hoy-filtros input { flex: 1 1 200px; max-width: 320px; }
+.tickets-hoy { max-height: 60vh; overflow-y: auto; }
