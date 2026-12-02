@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cambiarLugar, filasDe, planoInicial, siguienteNombre, totalUbicado } from './modelo';
+import { cambiarLugar, filasDe, normalizarPlano, planoInicial, siguienteNombre, totalUbicado } from './modelo';
 
 describe('plano del local', () => {
   it('10 vitrinas con 12 charolas y 4 cajas, y el Mueble Morado sin cajas', () => {
@@ -8,6 +8,8 @@ describe('plano del local', () => {
     expect(vitrinas).toHaveLength(10);
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'charola')).toHaveLength(12);
     expect(vitrinas[0].espacios.filter(e => e.tipo === 'caja')).toHaveLength(4);
+    expect(vitrinas[0].espacios.filter(e => e.tipo === 'vidrio')).toHaveLength(4);
+    expect(vitrinas[0].espacios.filter(e => e.fila === -1).map(e => e.nombre)).toEqual(['Encima de la vitrina']);
     const morado = p.muebles.find(m => m.nombre === 'Mueble Morado')!;
     expect(morado.espacios.filter(e => e.tipo === 'caja')).toHaveLength(0);
     expect(filasDe(morado).map(f => f.espacios.length)).toEqual([1, 6, 6, 6]);
@@ -36,5 +38,13 @@ describe('repartir la existencia entre espacios', () => {
     const r = cambiarLugar({ lugares: { a: 2 } }, 'a', -3, 5);
     expect(r.ok ? '' : r.error).toMatch(/solo hay 2/);
     expect(totalUbicado({ lugares: { a: 2, b: 4 } })).toBe(6);
+  });
+  it('los planos guardados sin vidrios los reciben al leerse (mismos ids siempre)', () => {
+    const p = planoInicial();
+    const sin = { ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.filter(e => e.tipo !== 'vidrio' && !(m.tipo === 'vitrina' && e.fila === -1)) })) };
+    const n = normalizarPlano(JSON.parse(JSON.stringify(sin)))!;
+    expect(n.muebles[0].espacios.filter(e => e.tipo === 'vidrio').map(e => e.id)).toEqual(p.muebles[0].espacios.filter(e => e.tipo === 'vidrio').map(e => e.id));
+    expect(n.muebles.find(m => m.tipo === 'mueble')!.espacios.some(e => e.tipo === 'vidrio')).toBe(false);
+    expect(n.muebles[0].espacios.some(e => e.id === 'v1-encima')).toBe(true);
   });
 });
