@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calcularCorte, metodosDelCorte, diferenciaCierre, sumarCortes, textoDiferencia, validarMovimiento } from './corte';
-import type { MovimientoEfectivo } from './turno';
+import type { AjusteVentaCorte, MovimientoEfectivo } from './turno';
 
 const tot = (total: number, extra: Partial<Record<string, number>> = {}) => ({
   piezas: 1, totalEtiqueta: total, total, descuentoMayoreo: 0, baseSinIva: Math.round((total / 1.16) * 100) / 100, iva: Math.round((total - total / 1.16) * 100) / 100, totalSouvenirs: 0, ...extra
@@ -13,6 +13,30 @@ const ventas = [
   { folio: '26-200-000003', totales: tot(200), pagos: [{ metodo: 'efectivo' as const, monto: 100, referencia: null }, { metodo: 'transferencia' as const, monto: 100, referencia: 'T9' }], cambio: 0, cliente: publico, estado: 'completada' as const }
 ];
 const mov = (tipo: 'retiro' | 'ingreso', monto: number): MovimientoEfectivo => ({ id: tipo + monto, tipo, monto, motivo: 'x', por: { uid: 'u', nombre: 'n', rol: 'encargado' }, fecha: '' });
+const ajuste = (fechaVenta: string, total: number, efectivo: number): AjusteVentaCorte => ({
+  id: 'ajuste-1',
+  fechaDia: '2026-12-02',
+  fechaVenta,
+  caja: 'caja1',
+  folio: '26-200-000001',
+  por: 'Admin',
+  en: '2026-12-02T12:00:00.000Z',
+  diferencia: {
+    piezas: -1,
+    total,
+    totalEtiqueta: total,
+    descuentoMayoreo: 0,
+    descuentoManual: 0,
+    baseSinIva: Math.round((total / 1.16) * 100) / 100,
+    iva: Math.round((total - total / 1.16) * 100) / 100,
+    souvenirs: 0,
+    totalMayoreo: 0,
+    totalPublico: total,
+    cambioEntregado: 0,
+    excedenteASaldo: 0,
+    porMetodo: { efectivo }
+  }
+});
 
 describe('corte de caja', () => {
   it('suma ventas, métodos de pago, referencias y folios', () => {
@@ -41,6 +65,19 @@ describe('corte de caja', () => {
   it('sin ventas: solo el fondo', () => {
     const c = calcularCorte({ fondoInicial: 500, movimientos: [] }, []);
     expect(c).toMatchObject({ ventas: 0, total: 0, efectivoEsperado: 500, primerFolio: null });
+  });
+
+  it('lleva la corrección retroactiva al corte de edición sin volver a afectar el efectivo', () => {
+    const r = calcularCorte({ fondoInicial: 100, movimientos: [mov('retiro', 20)] }, [], [ajuste('2026-12-01', -20, -20)]);
+    expect(r).toMatchObject({ total: -20, piezas: -1, ajustesEdicion: 1, efectivoEsperado: 80 });
+    expect(r.porMetodo.efectivo).toMatchObject({ monto: -20, pagos: 0 });
+  });
+
+  it('no descuenta dos veces un reembolso ya registrado al editar una venta del mismo día', () => {
+    const venta = { ...ventas[0], folio: '26-200-000004', totales: tot(80), pagos: [{ metodo: 'efectivo' as const, monto: 80, referencia: null }] };
+    const r = calcularCorte({ fondoInicial: 0, movimientos: [mov('retiro', 20)] }, [venta], [ajuste('2026-12-02', -20, -20)]);
+    expect(r).toMatchObject({ total: 80, efectivoEsperado: 80, ajustesEdicion: 1 });
+    expect(sumarCortes([r]).efectivoEsperado).toBe(80);
   });
 
   it('el corte general suma las dos cajas', () => {

@@ -66,7 +66,8 @@ function ResumenCaja({ onIr }: { onIr: Ir }) {
   const turnos = useTurnosDelDia(hoy);
   const ventas = useVentasDelDia(hoy);
   if (turnos.estado !== 'listo' || ventas.estado !== 'listo') return null;
-  const total = ventas.ventas.filter(v => v.estado === 'completada').reduce((s, v) => s + v.totales.total, 0);
+  const total = ventas.ventas.filter(v => v.estado === 'completada').reduce((s, v) => s + v.totales.total, 0) +
+    ventas.ajustes.filter(a => a.fechaVenta !== a.fechaDia).reduce((s, a) => s + a.diferencia.total, 0);
   const enLinea = ventas.ventas.filter(v => v.estado === 'completada' && (v.caja as string) === 'en_linea');
   const totalLinea = enLinea.reduce((s, v) => s + v.totales.total, 0);
   const completadas = ventas.ventas.filter(v => v.estado === 'completada').length;

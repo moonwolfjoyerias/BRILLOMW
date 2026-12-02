@@ -3,6 +3,7 @@
 // BRILLO; la página no la conoce ni la toca.
 
 export const COLECCION_TURNOS = 'brilloTurnosCaja';
+export const COLECCION_AJUSTES_VENTA = 'brilloAjustesVentas';
 
 export const CAJAS = [
   { id: 'caja1', nombre: 'Caja 1' },
@@ -38,10 +39,36 @@ export interface TurnoCaja {
   abiertaEn: string | null;
   /** Ventas cobradas en este turno (lo suma cada venta; sirve para cerrar sin perder ninguna). */
   numVentas: number;
+  numAjustesVenta?: number;
   /** Entradas y salidas de efectivo durante el día. */
   movimientos: MovimientoEfectivo[];
   /** Datos del cierre (corte final); null mientras la caja sigue abierta. */
   cierre: CierreCaja | null;
+}
+
+export interface AjusteVentaCorte {
+  id: string;
+  fechaDia: string;
+  fechaVenta: string;
+  caja: IdCaja;
+  folio: string;
+  por: string;
+  en: string;
+  diferencia: {
+    piezas: number;
+    total: number;
+    totalEtiqueta: number;
+    descuentoMayoreo: number;
+    descuentoManual: number;
+    baseSinIva: number;
+    iva: number;
+    souvenirs: number;
+    totalMayoreo: number;
+    totalPublico: number;
+    cambioEntregado: number;
+    excedenteASaldo: number;
+    porMetodo: Record<string, number>;
+  };
 }
 
 export interface MovimientoEfectivo {

@@ -57,12 +57,13 @@ export function TicketCorte({
       <Fila izq="Subtotal:" der={$(c.baseSinIva)} />
       <Fila izq="Impuestos 16%:" der={$(c.iva)} />
       <Fila izq="TOTAL VENDIDO:" der={$(c.total)} fuerte />
+      {c.ajustesEdicion > 0 && <Fila izq="Ajustes de tickets:" der={String(c.ajustesEdicion)} />}
       <Fila izq="E/L (mayoreo):" der={$(c.totalMayoreo)} />
       <Fila izq="Público general:" der={$(c.totalPublico)} />
       {c.souvenirs > 0 && <Fila izq="Souvenirs:" der={$(c.souvenirs)} />}
       <div className="t-linea" />
       {metodosDelCorte(c).map(m => (
-        <Fila key={m} izq={`${nombreMetodo(m).toUpperCase()} (${c.porMetodo[m].pagos}):`} der={$(c.porMetodo[m].monto)} />
+        <Fila key={m} izq={`${nombreMetodo(m).toUpperCase()} (${c.porMetodo[m].pagos || 'AJUSTE'}):`} der={$(c.porMetodo[m].monto)} />
       ))}
       {c.referencias.length > 0 && (
         <>

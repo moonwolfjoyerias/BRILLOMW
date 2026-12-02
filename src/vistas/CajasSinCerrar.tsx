@@ -14,7 +14,7 @@ const fechaLarga = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('
 function CerrarDeOtroDia({ turno, perfil, onListo, onCerrar }: { turno: TurnoCaja; perfil: PerfilUsuario; onListo: (m: string) => void; onCerrar: () => void }) {
   const ventas = useVentasDelDia(turno.fecha);
   if (ventas.estado !== 'listo') return null;
-  return <CerrarCaja caja={turno.caja} fecha={turno.fecha} turno={turno} ventas={ventas.ventas} perfil={perfil} onListo={m => onListo(m)} onCerrar={onCerrar} />;
+  return <CerrarCaja caja={turno.caja} fecha={turno.fecha} turno={turno} ventas={ventas.ventas} ajustes={ventas.ajustes} perfil={perfil} onListo={m => onListo(m)} onCerrar={onCerrar} />;
 }
 
 export function AvisoCajasSinCerrar({ hoy, perfil }: { hoy: string; perfil: PerfilUsuario }) {

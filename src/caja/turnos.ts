@@ -15,7 +15,7 @@ import { FirebaseError } from 'firebase/app';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { puede } from '../sesion/permisos';
-import { COLECCION_TURNOS, idTurno, type CierreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from './turno';
+import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, idTurno, type AjusteVentaCorte, type CierreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from './turno';
 import { calcularCorte, diferenciaCierre, validarMovimiento } from './corte';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 
@@ -31,6 +31,7 @@ function aTurno(id: string, d: Record<string, unknown>): TurnoCaja {
     abiertaPor: (d.abiertaPor as TurnoCaja['abiertaPor']) ?? { uid: '', nombre: '', rol: '' },
     abiertaEn,
     numVentas: Number(d.numVentas) || 0,
+    numAjustesVenta: Number(d.numAjustesVenta) || 0,
     movimientos: Array.isArray(d.movimientos) ? (d.movimientos as MovimientoEfectivo[]) : [],
     cierre: (d.cierre as CierreCaja | undefined) ?? null
   };
@@ -75,6 +76,8 @@ export async function abrirCaja(
 ): Promise<string | null> {
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
+    const ajustesPrevios = await getDocs(query(collection(db, COLECCION_AJUSTES_VENTA), where('fechaDia', '==', fecha)));
+    const numAjustesVenta = ajustesPrevios.docs.filter(d => (d.data() as AjusteVentaCorte).caja === caja).length;
     await runTransaction(db, async tx => {
       const actual = await tx.get(ref);
       if (actual.exists()) throw new Error('ya-abierta');
@@ -87,6 +90,7 @@ export async function abrirCaja(
         abiertaPor: { uid: perfil.uid, nombre: perfil.nombre, rol: perfil.rol },
         abiertaEn: serverTimestamp(),
         numVentas: 0,
+        numAjustesVenta,
         movimientos: [],
         cierre: null
       });
@@ -105,19 +109,42 @@ export async function abrirCaja(
 }
 
 /** Ventas del día (las dos cajas), en tiempo real. */
-export type EstadoVentasDia = { estado: 'cargando' } | { estado: 'error' } | { estado: 'listo'; ventas: VentaRegistrada[] };
+export type EstadoVentasDia =
+  | { estado: 'cargando' }
+  | { estado: 'error' }
+  | { estado: 'listo'; ventas: VentaRegistrada[]; ajustes: AjusteVentaCorte[] };
 
 export function useVentasDelDia(fecha: string): EstadoVentasDia {
   const [estado, setEstado] = useState<EstadoVentasDia>({ estado: 'cargando' });
-  useEffect(
-    () =>
-      onSnapshot(
-        query(collection(db, COLECCION_VENTAS), where('fechaDia', '==', fecha)),
-        snap => setEstado({ estado: 'listo', ventas: snap.docs.map(d => d.data() as VentaRegistrada) }),
-        () => setEstado({ estado: 'error' })
-      ),
-    [fecha]
-  );
+  useEffect(() => {
+    let ventas: VentaRegistrada[] | null = null;
+    let ajustes: AjusteVentaCorte[] | null = null;
+    setEstado({ estado: 'cargando' });
+    const publicar = () => {
+      if (ventas && ajustes) setEstado({ estado: 'listo', ventas, ajustes });
+    };
+    const error = () => setEstado({ estado: 'error' });
+    const cancelarVentas = onSnapshot(
+      query(collection(db, COLECCION_VENTAS), where('fechaDia', '==', fecha)),
+      snap => {
+        ventas = snap.docs.map(d => d.data() as VentaRegistrada);
+        publicar();
+      },
+      error
+    );
+    const cancelarAjustes = onSnapshot(
+      query(collection(db, COLECCION_AJUSTES_VENTA), where('fechaDia', '==', fecha)),
+      snap => {
+        ajustes = snap.docs.map(d => ({ ...(d.data() as AjusteVentaCorte), id: d.id }));
+        publicar();
+      },
+      error
+    );
+    return () => {
+      cancelarVentas();
+      cancelarAjustes();
+    };
+  }, [fecha]);
   return estado;
 }
 
@@ -158,13 +185,17 @@ export async function registrarMovimiento(
     const ventas = mov.tipo === 'retiro'
       ? (await getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '==', fecha)))).docs.map(d => d.data() as VentaRegistrada).filter(v => v.caja === caja)
       : [];
+    const ajustes = mov.tipo === 'retiro'
+      ? (await getDocs(query(collection(db, COLECCION_AJUSTES_VENTA), where('fechaDia', '==', fecha)))).docs.map(d => d.data() as AjusteVentaCorte).filter(a => a.caja === caja)
+      : [];
     await runTransaction(db, async tx => {
       const s = await tx.get(ref);
       if (!s.exists() || s.data().estado !== 'abierta') throw new ErrorCaja('Esta caja no está abierta.');
       const turno = aTurno(s.id, s.data());
       if (mov.tipo === 'retiro') {
         if (turno.numVentas !== ventas.length) throw new ErrorCaja('Se cobró una venta mientras tanto. Vuelve a intentarlo.');
-        const e = validarMovimiento(mov.tipo, mov.monto, mov.motivo, calcularCorte(turno, ventas).efectivoEsperado);
+        if ((turno.numAjustesVenta ?? 0) !== ajustes.length) throw new ErrorCaja('Se editó un ticket mientras tanto. Vuelve a intentarlo.');
+        const e = validarMovimiento(mov.tipo, mov.monto, mov.motivo, calcularCorte(turno, ventas, ajustes).efectivoEsperado);
         if (e) throw new ErrorCaja(e);
       }
       const nuevo: MovimientoEfectivo = {
@@ -260,7 +291,8 @@ export async function cerrarCaja(
   efectivoContado: number,
   nota: string,
   perfil: PerfilUsuario,
-  denominaciones: Record<string, number> = {}
+  denominaciones: Record<string, number> = {},
+  ajustesRevisados: AjusteVentaCorte[] = []
 ): Promise<string | null> {
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
@@ -273,7 +305,9 @@ export async function cerrarCaja(
       if (turno.numVentas !== propias.length) {
         throw new ErrorCaja('Se registró una venta mientras revisabas el corte. Revisa los números otra vez y vuelve a cerrar.');
       }
-      const resumen = calcularCorte(turno, propias);
+      const propiosAjustes = ajustesRevisados.filter(a => a.caja === caja && a.fechaDia === fecha);
+      if ((turno.numAjustesVenta ?? 0) !== propiosAjustes.length) throw new ErrorCaja('Se editó un ticket mientras revisabas el corte. Revisa los números otra vez y vuelve a cerrar.');
+      const resumen = calcularCorte(turno, propias, propiosAjustes);
       const cierre: CierreCaja = {
         cerradaPor: persona(perfil),
         cerradaEnLocal: new Date().toISOString(),

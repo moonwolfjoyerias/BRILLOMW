@@ -1,5 +1,5 @@
 // Historial de ventas → "Editar ticket" (solo Administración). Cambia
-// cliente, piezas, formas de pago y comentarios de una venta ya cobrada;
+// cliente, piezas, cambio físico, formas de pago y comentarios de una venta ya cobrada;
 // pide el motivo y deja registro de quién cambió qué. Ver venta/editarVenta.ts.
 import { useMemo, useState } from 'react';
 import { db } from '../firebase';
@@ -11,8 +11,8 @@ import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
 import { textoCodigos, type Producto } from '../pagina/producto';
 import { calcularTotales, clienteDesdePersona, lineaDeProducto, llevaReferencia, nombreMetodo, PUBLICO_GENERAL, type ClienteVenta, type LineaCarrito, type MetodoPago } from '../venta/carrito';
 import { metodosCapturables } from '../pagos/tipos';
-import { fechaLocal } from '../caja/turno';
 import { carritoDesdeVenta, editarVenta, soloComentarios } from '../venta/editarVenta';
+import { piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from '../venta/cambios';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -26,6 +26,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const bloqueo = soloComentarios(venta);
   const [cliente, setCliente] = useState<ClienteVenta>(venta.cliente);
   const [carrito, setCarrito] = useState<LineaCarrito[]>(() => carritoDesdeVenta(venta, id => productos.find(p => p.id === id)?.descuento));
+  const [cambioFisico, setCambioFisico] = useState<CambioEnVenta | null>(venta.cambioFisico ?? null);
   const [pagos, setPagos] = useState<FilaPago[]>(venta.pagos.map(p => ({ metodo: p.metodo, monto: p.monto.toFixed(2), referencia: p.referencia ?? '' })));
   const [comentarios, setComentarios] = useState(venta.comentarios ?? '');
   const [motivo, setMotivo] = useState('');
@@ -54,6 +55,22 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
     setBuscaPieza('');
     setVariantesDe(null);
   };
+  const quitarPiezaCambio = (clave: string) => {
+    if (!cambioFisico) return;
+    const piezas = cambioFisico.piezas.filter(p => p.clave !== clave);
+    const valor = valorCambio(piezas);
+    const usado = Math.min(cambioFisico.usado, valor);
+    const regresadas = piezasYaRegresadas(cambioFisico).filter(p => p.clave !== clave).map(p => p.clave);
+    const regresables = piezasRegresables(piezas);
+    const regresado = regresadas.length === regresables.length && regresadas.length > 0
+      ? cambioFisico.regresado ?? { por: perfil.nombre, en: new Date().toISOString() }
+      : null;
+    setCambioFisico({ ...cambioFisico, piezas, valor, usado, aSaldo: Math.round((valor - usado) * 100) / 100, regresadas, regresado });
+    setPagos(actuales => {
+      const sinCambio = actuales.filter(p => p.metodo !== 'cambio_fisico');
+      return usado > 0 ? [{ metodo: 'cambio_fisico', monto: usado.toFixed(2), referencia: '' }, ...sinCambio] : sinCambio;
+    });
+  };
 
   return (
     <MarcoModal titulo={`Editar ticket ${venta.folio}`} onCerrar={onCerrar} enviando={enviando} clase="modal-amplio"
@@ -62,7 +79,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         setEnviando(true);
         setError(null);
         const r = await editarVenta(db, venta.folio, {
-          cliente, carrito, comentarios, motivo,
+          cliente, carrito, comentarios, motivo, cambioFisico,
           pagos: pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, referencia: p.referencia || null }))
         }, perfil, equipoActual());
         setEnviando(false);
@@ -73,7 +90,29 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         <p className="nota-apartado">{bloqueo} En este ticket solo se pueden cambiar los comentarios; para lo demás, cancela la venta y cóbrala de nuevo.</p>
       ) : (
         <>
-          {venta.fechaDia !== fechaLocal() && <p className="muted small">Este ticket es del {venta.fechaDia}: el corte de caja de ese día ya no cambia; el ajuste queda en el ticket y en la Actividad.</p>}
+          <p className="muted small">La diferencia se reflejará en el corte del día de edición. Editar no mueve efectivo: registra cualquier reembolso o entrada como movimiento de caja para no duplicarlo.</p>
+
+          {cambioFisico && (
+            <fieldset className="editar-seccion">
+              <legend>Cambio físico</legend>
+              <p className="muted small">Quita las piezas que se registraron de más. Si alguna ya regresó al inventario, también se corregirá esa existencia.</p>
+              <ul className="lista-editar">
+                {cambioFisico.piezas.map(p => {
+                  const yaRegresada = piezasYaRegresadas(venta.cambioFisico!).some(r => r.clave === p.clave);
+                  return (
+                    <li key={p.clave}>
+                      <span><strong>{p.nombre}</strong> <span className="muted small">{p.variante}{yaRegresada ? ' · ya regresó al inventario' : ''}</span></span>
+                      <span className="en-linea">
+                        <span className="num">{MXN.format(p.valor)}</span>
+                        <button type="button" className="btn mini peligro" onClick={() => quitarPiezaCambio(p.clave)}>Quitar</button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="total-editar">Valor del cambio físico: <strong>{MXN.format(cambioFisico.valor)}</strong></p>
+            </fieldset>
+          )}
 
           <fieldset className="editar-seccion">
             <legend>Cliente</legend>
@@ -119,14 +158,18 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
           <fieldset className="editar-seccion">
             <legend>Forma de pago</legend>
             {pagos.map((p, i) => (
-              <div key={i} className="fila-pago-editar">
-                <select value={p.metodo} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, metodo: e.target.value } : x)))} aria-label="Forma de pago">
-                  {metodos.map(m => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
-                </select>
-                <input inputMode="decimal" value={p.monto} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, monto: e.target.value } : x)))} aria-label="Monto" />
-                {llevaReferencia(p.metodo) && <input value={p.referencia} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, referencia: e.target.value } : x)))} placeholder="Referencia" aria-label="Referencia" />}
-                <button type="button" className="btn mini" onClick={() => setPagos(ps => ps.filter((_, j) => j !== i))}>Quitar</button>
-              </div>
+              p.metodo === 'cambio_fisico' || p.metodo === 'saldo_favor'
+                ? <div key={i} className="fila-pago-editar"><span>{nombreMetodo(p.metodo)} · {MXN.format(Number(p.monto) || 0)}</span></div>
+                : (
+                  <div key={i} className="fila-pago-editar">
+                    <select value={p.metodo} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, metodo: e.target.value as MetodoPago } : x)))} aria-label="Forma de pago">
+                      {metodos.map(m => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
+                    </select>
+                    <input inputMode="decimal" value={p.monto} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, monto: e.target.value } : x)))} aria-label="Monto" />
+                    {llevaReferencia(p.metodo) && <input value={p.referencia} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, referencia: e.target.value } : x)))} placeholder="Referencia" aria-label="Referencia" />}
+                    <button type="button" className="btn mini" onClick={() => setPagos(ps => ps.filter((_, j) => j !== i))}>Quitar</button>
+                  </div>
+                )
             ))}
             <span className="en-linea">
               <button type="button" className="btn mini" onClick={() => setPagos(ps => [...ps, { metodo: 'efectivo', monto: diferencia > 0 ? diferencia.toFixed(2) : '', referencia: '' }])}>+ Agregar pago</button>

@@ -41,7 +41,8 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
   const filas = CAJAS.map(c => {
     const turno = turnos.turnos.find(t => t.caja === c.id);
     const propias = todas.filter(v => v.caja === c.id);
-    return { caja: c.id, nombre: c.nombre, turno, ventas: propias, resumen: turno ? calcularCorte(turno, propias) : null };
+    const ajustes = ventas.estado === 'listo' ? ventas.ajustes.filter(a => a.caja === c.id) : [];
+    return { caja: c.id, nombre: c.nombre, turno, ventas: propias, ajustes, resumen: turno ? calcularCorte(turno, propias, ajustes) : null };
   });
   const abiertas = filas.filter(f => f.resumen);
   const general = sumarCortes(abiertas.map(f => f.resumen!));
@@ -149,11 +150,12 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
           fecha={hoy}
           turno={filas.find(f => f.caja === cerrando)!.turno!}
           ventas={todas}
+          ajustes={ventas.ajustes}
           perfil={perfil}
           onListo={(m, turno) => {
             setCerrando(null);
             listo(m);
-            const r = calcularCorte(turno, todas.filter(v => v.caja === turno.caja));
+            const r = calcularCorte(turno, todas.filter(v => v.caja === turno.caja), ventas.ajustes.filter(a => a.caja === turno.caja));
             setImprimir({ titulo: `CORTE ${nombreCaja(turno.caja).toUpperCase()}`, resumen: r, turno });
           }}
           onCerrar={() => setCerrando(null)}
@@ -197,9 +199,15 @@ function Resumen({ r }: { r: ResumenCorte }) {
           <dd>+{$(r.excedenteASaldo)}</dd>
         </>
       )}
+      {r.ajustesEdicion > 0 && (
+        <>
+          <dt>Ajustes de tickets</dt>
+          <dd>{r.ajustesEdicion}</dd>
+        </>
+      )}
       {metodosDelCorte(r).map(m => (
         <div key={m} className="contenido-par">
-          <dt>{nombreMetodo(m)} ({r.porMetodo[m].pagos})</dt>
+          <dt>{nombreMetodo(m)} ({r.porMetodo[m].pagos || 'ajuste'})</dt>
           <dd>{$(r.porMetodo[m].monto)}</dd>
         </div>
       ))}
@@ -217,11 +225,12 @@ function Resumen({ r }: { r: ResumenCorte }) {
   );
 }
 
-export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerrar }: {
+export function CerrarCaja({ caja, fecha, turno, ventas, ajustes, perfil, onListo, onCerrar }: {
   caja: IdCaja;
   fecha: string;
   turno: TurnoCaja;
   ventas: VentaRegistrada[];
+  ajustes: import('../caja/turno').AjusteVentaCorte[];
   perfil: PerfilUsuario;
   onListo: (m: string, turno: TurnoCaja) => void;
   onCerrar: () => void;
@@ -231,7 +240,9 @@ export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerr
   const [nota, setNota] = useState('');
   const [revisar, setRevisar] = useState<number | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
-  const resumen = calcularCorte(turno, ventas.filter(v => v.caja === caja));
+  const propios = ventas.filter(v => v.caja === caja);
+  const propiosAjustes = ajustes.filter(a => a.caja === caja);
+  const resumen = calcularCorte(turno, propios, propiosAjustes);
   const monto = leerMonto(contado);
   const dif = monto === null || contado.trim() === '' ? null : diferenciaCierre(monto, resumen.efectivoEsperado);
 
@@ -246,7 +257,7 @@ export function CerrarCaja({ caja, fecha, turno, ventas, perfil, onListo, onCerr
 
   function cerrar() {
     void enviar(async () => {
-      const err = await cerrarCaja(db, caja, fecha, ventas, revisar!, nota, perfil, limpiarConteo(conteo));
+      const err = await cerrarCaja(db, caja, fecha, ventas, revisar!, nota, perfil, limpiarConteo(conteo), ajustes);
       if (err) {
         setRevisar(null);
         return err;

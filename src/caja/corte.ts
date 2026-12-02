@@ -1,9 +1,8 @@
-// Corte de caja: lo que se vendió y cómo se pagó, y cuánto efectivo debe
-// haber. Funciones puras sobre las ventas del turno (`brilloVentas`) y sus
-// movimientos de efectivo; el cierre guarda una copia de este resumen.
+// Corte de caja: ventas, correcciones de tickets y efectivo. El cierre guarda
+// una copia del resumen calculado para el turno.
 import type { MetodoPago } from '../venta/carrito';
 import type { VentaRegistrada } from '../venta/registrarVenta';
-import type { MovimientoEfectivo, TurnoCaja } from './turno';
+import type { AjusteVentaCorte, MovimientoEfectivo, TurnoCaja } from './turno';
 
 // Cambio físico y saldo a favor no son dinero: salen en el corte solo si se usaron.
 export const METODOS: MetodoPago[] = ['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir', 'cambio_fisico', 'saldo_favor'];
@@ -11,9 +10,9 @@ export const METODOS: MetodoPago[] = ['efectivo', 'tarjeta', 'transferencia', 'g
 export const METODOS_BASE: MetodoPago[] = ['efectivo', 'tarjeta', 'transferencia'];
 /** Formas de pago que se muestran en un corte (también sirve para cortes guardados antes de Gala/Regalo/Souvenir). */
 export const metodosDelCorte = (c: Pick<ResumenCorte, 'porMetodo'>): MetodoPago[] => [
-  ...METODOS.filter(m => METODOS_BASE.includes(m) || (c.porMetodo[m]?.pagos ?? 0) > 0).filter(m => c.porMetodo[m]),
+  ...METODOS.filter(m => METODOS_BASE.includes(m) || (c.porMetodo[m]?.pagos ?? 0) > 0 || (c.porMetodo[m]?.monto ?? 0) !== 0).filter(m => c.porMetodo[m]),
   // Tipos de pago agregados en Configuración que se usaron.
-  ...Object.keys(c.porMetodo).filter(m => !METODOS.includes(m) && (c.porMetodo[m]?.pagos ?? 0) > 0).sort()
+  ...Object.keys(c.porMetodo).filter(m => !METODOS.includes(m) && ((c.porMetodo[m]?.pagos ?? 0) > 0 || (c.porMetodo[m]?.monto ?? 0) !== 0)).sort()
 ];
 
 export interface ReferenciaCorte {
@@ -44,6 +43,7 @@ export interface ResumenCorte {
   cambioEntregado: number;
   /** Lo que pagaron de más y se guardó como saldo a favor (entró dinero, no es venta). */
   excedenteASaldo: number;
+  ajustesEdicion: number;
   primerFolio: string | null;
   ultimoFolio: string | null;
   fondoInicial: number;
@@ -72,6 +72,7 @@ function vacio(): ResumenCorte {
     referencias: [],
     cambioEntregado: 0,
     excedenteASaldo: 0,
+    ajustesEdicion: 0,
     primerFolio: null,
     ultimoFolio: null,
     fondoInicial: 0,
@@ -84,9 +85,11 @@ function vacio(): ResumenCorte {
 /** Corte de UNA caja: sus ventas del día más su fondo y movimientos. */
 export function calcularCorte(
   turno: Pick<TurnoCaja, 'fondoInicial' | 'movimientos'>,
-  ventas: (Pick<VentaRegistrada, 'folio' | 'totales' | 'pagos' | 'cambio' | 'cliente' | 'estado'> & { excedenteASaldo?: number })[]
+  ventas: (Pick<VentaRegistrada, 'folio' | 'totales' | 'pagos' | 'cambio' | 'cliente' | 'estado'> & { excedenteASaldo?: number })[],
+  ajustes: AjusteVentaCorte[] = []
 ): ResumenCorte {
   const c = vacio();
+  let ajusteEfectivo = 0;
   const validas = ventas.filter(v => v.estado === 'completada').sort((a, b) => a.folio.localeCompare(b.folio));
   for (const v of validas) {
     c.ventas++;
@@ -109,23 +112,45 @@ export function calcularCorte(
       if (p.referencia) c.referencias.push({ metodo: p.metodo, referencia: p.referencia, monto: p.monto, folio: v.folio });
     }
   }
+  for (const ajuste of ajustes) {
+    c.ajustesEdicion++;
+    const d = ajuste.diferencia;
+    ajusteEfectivo += d.porMetodo.efectivo ?? 0;
+    if (ajuste.fechaVenta === ajuste.fechaDia) continue;
+    c.piezas += d.piezas;
+    c.total += d.total;
+    c.totalEtiqueta += d.totalEtiqueta;
+    c.descuentoMayoreo += d.descuentoMayoreo;
+    c.descuentoManual += d.descuentoManual;
+    c.baseSinIva += d.baseSinIva;
+    c.iva += d.iva;
+    c.souvenirs += d.souvenirs;
+    c.totalMayoreo += d.totalMayoreo;
+    c.totalPublico += d.totalPublico;
+    c.cambioEntregado += d.cambioEntregado;
+    c.excedenteASaldo += d.excedenteASaldo;
+    Object.entries(d.porMetodo).forEach(([metodo, monto]) => {
+      const m = (c.porMetodo[metodo] ??= { monto: 0, pagos: 0 });
+      m.monto += monto;
+    });
+  }
   c.primerFolio = validas[0]?.folio ?? null;
   c.ultimoFolio = validas[validas.length - 1]?.folio ?? null;
   c.fondoInicial = turno.fondoInicial;
   c.ingresos = sumaMovimientos(turno.movimientos, 'ingreso');
   c.retiros = sumaMovimientos(turno.movimientos, 'retiro');
-  return redondear(c);
+  return redondear(c, ajusteEfectivo);
 }
 
 function sumaMovimientos(movs: MovimientoEfectivo[], tipo: MovimientoEfectivo['tipo']) {
   return movs.filter(m => m.tipo === tipo && !m.anulado).reduce((s, m) => s + m.monto, 0);
 }
 
-function redondear(c: ResumenCorte): ResumenCorte {
+function redondear(c: ResumenCorte, ajusteEfectivo = 0): ResumenCorte {
   const n = (k: keyof ResumenCorte) => ((c[k] as number) = r2(c[k] as number));
   (['total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const).forEach(n);
   Object.keys(c.porMetodo).forEach(m => (c.porMetodo[m].monto = r2(c.porMetodo[m].monto)));
-  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto + c.ingresos - c.retiros);
+  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto - ajusteEfectivo + c.ingresos - c.retiros);
   return c;
 }
 
@@ -133,7 +158,7 @@ function redondear(c: ResumenCorte): ResumenCorte {
 export function sumarCortes(cortes: ResumenCorte[]): ResumenCorte {
   const g = vacio();
   for (const c of cortes) {
-    for (const k of ['ventas', 'piezas', 'total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const) {
+    for (const k of ['ventas', 'piezas', 'total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'ajustesEdicion', 'fondoInicial', 'ingresos', 'retiros'] as const) {
       g[k] += Number(c[k]) || 0;
     }
     new Set([...METODOS, ...Object.keys(c.porMetodo)]).forEach(m => {
@@ -146,7 +171,9 @@ export function sumarCortes(cortes: ResumenCorte[]): ResumenCorte {
     if (c.ultimoFolio && (!g.ultimoFolio || c.ultimoFolio > g.ultimoFolio)) g.ultimoFolio = c.ultimoFolio;
   }
   g.referencias.sort((a, b) => a.folio.localeCompare(b.folio));
-  return redondear(g);
+  redondear(g);
+  g.efectivoEsperado = r2(cortes.reduce((s, c) => s + c.efectivoEsperado, 0));
+  return g;
 }
 
 /** Diferencia del cierre: positivo = sobrante, negativo = faltante. */

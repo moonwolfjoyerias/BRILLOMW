@@ -122,7 +122,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const cajaAbierta = turno?.estado === 'abierta';
   // Efectivo que debería haber en esta caja; si pasa del límite, se pide un retiro (obligatorio).
   const efectivoEsperado = useMemo(
-    () => (turno && cajaAbierta && ventasDia.estado === 'listo' ? calcularCorte(turno, ventasDia.ventas.filter(v => v.caja === caja)).efectivoEsperado : 0),
+    () => (turno && cajaAbierta && ventasDia.estado === 'listo' ? calcularCorte(turno, ventasDia.ventas.filter(v => v.caja === caja), ventasDia.ajustes.filter(a => a.caja === caja)).efectivoEsperado : 0),
     [turno, cajaAbierta, ventasDia, caja]
   );
   const avisoRetiroDesde = numeroConfig('caja', 'retiro_aviso_desde', 2000);

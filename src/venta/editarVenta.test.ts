@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diferenciaPiezas, soloComentarios } from './editarVenta';
+import { diferenciaCorteVenta, diferenciaPiezas, soloComentarios } from './editarVenta';
 import type { LineaVendida, VentaRegistrada } from './registrarVenta';
 
 const l = (productoId: string, varianteId: string, cantidad: number, esServicio = false) => ({ productoId, varianteId, cantidad, esServicio }) as LineaVendida;
@@ -17,8 +17,38 @@ describe('diferenciaPiezas', () => {
 describe('soloComentarios', () => {
   const base = { estado: 'completada', origen: 'pos', lineas: [], pagos: [{ metodo: 'efectivo', monto: 1, referencia: null }] } as unknown as VentaRegistrada;
   it('una venta normal se edita completa', () => expect(soloComentarios(base)).toBeNull());
-  it('con saldo a favor o cambio físico solo comentarios', () => {
+  it('permite editar ventas con cambio físico', () => {
+    expect(soloComentarios({
+      ...base,
+      cambioFisico: { id: 'c1', piezas: [], valor: 0, usado: 0, aSaldo: 0, regresado: null },
+      pagos: [{ metodo: 'cambio_fisico', monto: 1, referencia: null }]
+    })).toBeNull();
+  });
+  it('con saldo a favor solo comentarios', () => {
     expect(soloComentarios({ ...base, saldoAFavor: { usado: 10, guardado: 0, saldoFinal: 0 } })).toMatch(/saldo/);
-    expect(soloComentarios({ ...base, pagos: [{ metodo: 'cambio_fisico', monto: 1, referencia: null }] })).toMatch(/cambio físico/);
+  });
+});
+
+describe('diferenciaCorteVenta', () => {
+  it('calcula diferencias de venta y pagos para llevarlas al día de edición', () => {
+    const venta = (total: number, efectivo: number) => ({
+      totales: {
+        piezas: 2,
+        total,
+        totalEtiqueta: total,
+        descuentoMayoreo: 0,
+        baseSinIva: Math.round((total / 1.16) * 100) / 100,
+        iva: Math.round((total - total / 1.16) * 100) / 100,
+        totalSouvenirs: 0
+      },
+      cliente: { tipo: 'publico' },
+      pagos: [{ metodo: 'efectivo', monto: efectivo, referencia: null }],
+      cambio: 0
+    }) as unknown as VentaRegistrada;
+    expect(diferenciaCorteVenta(venta(100, 100), venta(80, 80))).toMatchObject({
+      total: -20,
+      piezas: 0,
+      porMetodo: { efectivo: -20 }
+    });
   });
 });

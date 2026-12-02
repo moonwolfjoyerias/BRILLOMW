@@ -84,6 +84,7 @@ export interface VentaRegistrada {
   estado: 'completada' | 'cancelada';
   /** Comentarios del cajero que salen impresos en el ticket. */
   comentarios?: string;
+  ediciones?: { por: string; rol: string; en: string; motivo: string; cambios: string[] }[];
   /** Promociones aplicadas (ya restadas del total). */
   promociones?: PromoAplicada[];
   origen: 'pos';
