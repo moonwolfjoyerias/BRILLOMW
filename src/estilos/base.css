@@ -1887,3 +1887,24 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .tr-qr { width: 92px; height: 92px; background: #fff; padding: 6px; border-radius: 10px; flex-shrink: 0; image-rendering: pixelated; }
 .tr-codigo { font-size: .78rem; letter-spacing: .18em; opacity: .85; }
 .campo-tarjeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Garantía: una pantalla, dos columnas (Regresa / Se lleva) */
+.garantia-folio { display: flex; flex-direction: column; gap: 8px; }
+.garantia-folio .campo { margin: 0; }
+.garantia-folio .en-linea { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; }
+.garantia-folio .en-linea input { flex: 1; min-width: 0; }
+.garantia-siguiente { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: rgba(203, 146, 79, .14); font-weight: 500; }
+.garantia-siguiente.listo { background: rgba(46, 160, 90, .14); }
+.garantia-columnas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.garantia-col { border: 1px solid var(--borde, rgba(127,127,127,.3)); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.garantia-col.ok { border-color: rgba(46, 160, 90, .6); }
+.garantia-col.apagada { opacity: .6; }
+.garantia-col h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 1.05rem; }
+.garantia-col .paso { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--morado, #6b2fa0); color: #fff; font-size: .8rem; }
+.pieza-garantia { display: flex; flex-direction: column; gap: 2px; }
+.lista-garantia { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.lista-garantia li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(127,127,127,.08); }
+.lista-garantia li.hecho { background: rgba(46, 160, 90, .14); }
+.garantia-subtotal { margin: auto 0 0; font-size: .9rem; }
+.garantia-total { margin-top: 12px; padding: 12px 14px; border-radius: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: rgba(107, 47, 160, .1); }
+.garantia-total strong { font-size: 1.4rem; }

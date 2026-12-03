@@ -385,100 +385,137 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
     }
   }
 
+  // Qué falta (para que siempre se sepa qué sigue).
+  const folioOk = numero === 1 ? !!normalizarFolio(folio) : !!previa;
+  const regresaOk = numero === 1 ? !!regresada : confirmada;
+  const siguiente = !normalizarFolio(folio)
+    ? 'Escribe el folio del certificado de garantía.'
+    : numero === 2 && !previa
+      ? 'Presiona "Buscar" para traer la garantía.'
+      : !regresaOk
+        ? (numero === 1 ? 'Escanea la pieza que regresa (la defectuosa), a la izquierda.' : `Escanea las piezas que regresa, a la izquierda (${devueltas.length} de ${porRegresar.length}).`)
+        : !lineas.length
+          ? 'Escanea la pieza que se lleva, a la derecha. Puedes escanear varias.'
+          : 'Listo: revisa el total y presiona "Agregar a la venta". Si se lleva otra, escanéala a la derecha.';
+  const valorRegresa = valorOriginal ?? 0;
+
   return (
     <div className="modal-fondo">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Garantía">
+      <div className="modal modal-amplio" role="dialog" aria-modal="true" aria-label="Garantía">
         <div className="modal-cabeza">
           <h2>Garantía</h2>
           <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar}>Cerrar</button></div>
         </div>
-        <p className={cliente.tipo === 'publico' ? 'aviso-pendiente' : 'muted small'}>
+        <p className={cliente.tipo === 'publico' ? 'aviso-pendiente small' : 'muted small'}>
           {cliente.tipo === 'publico'
-            ? 'Garantía para Público general (precio etiqueta). Si es una emprendedora o líder, elígela en la venta: se le aplica su descuento.'
-            : `Garantía para ${cliente.nombre} (con su descuento de mayoreo).`}
+            ? 'Público general (precio etiqueta). Si es emprendedora o líder, elígela primero en la venta para aplicar su descuento.'
+            : `Para ${cliente.nombre} (con su descuento de mayoreo).`}
         </p>
-        <nav className="pestanas" aria-label="Tipo de cambio">
-          <button className={numero === 1 ? 'nav-boton activo' : 'nav-boton'} onClick={() => cambiarNumero(1)}>Primer cambio</button>
-          <button className={numero === 2 ? 'nav-boton activo' : 'nav-boton'} onClick={() => cambiarNumero(2)}>Segundo cambio</button>
-        </nav>
-        <label className="campo">
-          <span>Folio del certificado de garantía</span>
-          <span className="en-linea">
-            <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setDevueltas([]); }} autoFocus />
-            <button className="btn" onClick={() => void buscarFolio()} disabled={buscando}>{buscando ? 'Revisando…' : numero === 1 ? 'Validar' : 'Buscar'}</button>
-          </span>
-        </label>
 
-        {numero === 1 && (
-          <>
-            <CampoPieza etiqueta="Pieza que regresa (defectuosa)" productos={productos} onPieza={(p, v) => setRegresada(piezaGarantia(p, v, cliente))} />
-            <details className="detalle-manual">
-              <summary className="muted small">La pieza que regresa ya no está en el catálogo</summary>
-              <div className="fila-manual">
-                <input placeholder="Nombre" value={manual.nombre} onChange={e => setManual({ ...manual, nombre: e.target.value })} />
-                <input placeholder="Precio etiqueta" inputMode="decimal" value={manual.precio} onChange={e => setManual({ ...manual, precio: e.target.value })} />
-                <input placeholder="% desc." inputMode="numeric" value={manual.descuento} onChange={e => setManual({ ...manual, descuento: e.target.value })} aria-label="Descuento" />
-                <button className="btn" onClick={() => {
-                  const precio = leerMonto(manual.precio);
-                  const desc = Number(manual.descuento) || 0;
-                  if (!manual.nombre.trim() || precio === null || precio <= 0) return setError('Escribe el nombre y el precio etiqueta.');
-                  setRegresada({ productoId: null, varianteId: null, codigo: '', nombre: manual.nombre.trim(), variante: '', precioEtiqueta: precio, valor: valorPara({ precioEtiqueta: precio, descuento: desc }, cliente) });
-                  setError(null);
-                }}>Usar</button>
-              </div>
-            </details>
-            {regresada && <p className="nota-apartado small">Regresa: <strong>{regresada.nombre}</strong> {regresada.codigo && `(${regresada.codigo})`} · valor original {dinero(regresada.valor)}</p>}
-          </>
-        )}
+        <div className="garantia-folio">
+          <nav className="pestanas" aria-label="Tipo de cambio">
+            <button className={numero === 1 ? 'nav-boton activo' : 'nav-boton'} onClick={() => cambiarNumero(1)}>Primer cambio</button>
+            <button className={numero === 2 ? 'nav-boton activo' : 'nav-boton'} onClick={() => cambiarNumero(2)}>Segundo cambio</button>
+          </nav>
+          <label className="campo">
+            <span>Folio del certificado</span>
+            <span className="en-linea">
+              <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setDevueltas([]); }} autoFocus />
+              <button className="btn" onClick={() => void buscarFolio()} disabled={buscando}>{buscando ? 'Revisando…' : numero === 1 ? 'Validar' : 'Buscar'}</button>
+            </span>
+          </label>
+        </div>
 
-        {numero === 2 && previa && (
-          <div className="nota-apartado small">
-            <p><strong>{previa.cliente.nombre}</strong> · valor original {dinero(previa.valorOriginal)}</p>
-            <p>Primera pieza: {previa.cambios[0].regresada.nombre} {previa.cambios[0].regresada.codigo && `(${previa.cambios[0].regresada.codigo})`}</p>
-            <p>Se llevó en el primer cambio{porRegresar.length > 1 ? ' (hay que regresar todas)' : ''}:</p>
-            <ul>
-              {porRegresar.map((x, i) => {
-                const ya = devueltas.filter(c => c.toUpperCase() === x.codigo.toUpperCase()).length > porRegresar.slice(0, i).filter(y => y.codigo === x.codigo).length;
-                return <li key={i}>{ya ? '✓ ' : ''}<strong>{x.nombre}</strong> {x.codigo && `(${x.codigo})`}</li>;
-              })}
-            </ul>
-            {!confirmada ? (
-              <CampoPieza etiqueta={`Escanea la pieza que regresa (${devueltas.length} de ${porRegresar.length})`} productos={productos} onPieza={p => {
-                const falta = porRegresar.filter(x => x.codigo).map(x => x.codigo.toUpperCase());
-                devueltas.forEach(c => { const k = falta.indexOf(c.toUpperCase()); if (k >= 0) falta.splice(k, 1); });
-                if (!falta.includes(p.codigo.toUpperCase())) return setError(`Esa pieza (${p.codigo}) no es de las que se llevó en el primer cambio, o ya la escaneaste.`);
-                setDevueltas(d => [...d, p.codigo]);
-                setError(null);
-              }} />
-            ) : <p className="chip ok">{porRegresar.length > 1 ? 'Todas las piezas confirmadas' : 'Pieza confirmada'}</p>}
-          </div>
-        )}
+        <p className={`garantia-siguiente${lineas.length && regresaOk ? ' listo' : ''}`} role="status">{siguiente}</p>
 
-        {regresada && (numero === 1 || confirmada) && (
-          <CampoPieza etiqueta={nuevas.length ? 'Agregar otra pieza que se lleva' : 'Pieza que se lleva'} productos={productos} soloConExistencias onPieza={(p, v) => setNuevas(n => [...n, { p, v }])} />
-        )}
+        <div className="garantia-columnas">
+          <section className={`garantia-col${regresaOk ? ' ok' : ''}`}>
+            <h3><span className="paso">1</span> Regresa {regresaOk && <span className="chip ok">✓</span>}</h3>
+            {numero === 1 ? (
+              <>
+                {regresada ? (
+                  <div className="pieza-garantia">
+                    <strong>{regresada.nombre}</strong>
+                    <span className="muted small">{regresada.codigo || 'fuera de catálogo'} · vale {dinero(regresada.valor)}</span>
+                    <button className="btn mini" onClick={() => setRegresada(null)}>Cambiar</button>
+                  </div>
+                ) : (
+                  <>
+                    <CampoPieza etiqueta="Escanea la pieza defectuosa" productos={productos} onPieza={(p, v) => setRegresada(piezaGarantia(p, v, cliente))} />
+                    <details className="detalle-manual">
+                      <summary className="muted small">Ya no está en el catálogo</summary>
+                      <div className="fila-manual">
+                        <input placeholder="Nombre" value={manual.nombre} onChange={e => setManual({ ...manual, nombre: e.target.value })} />
+                        <input placeholder="Precio etiqueta" inputMode="decimal" value={manual.precio} onChange={e => setManual({ ...manual, precio: e.target.value })} />
+                        <input placeholder="% desc." inputMode="numeric" value={manual.descuento} onChange={e => setManual({ ...manual, descuento: e.target.value })} aria-label="Descuento" />
+                        <button className="btn" onClick={() => {
+                          const precio = leerMonto(manual.precio);
+                          const desc = Number(manual.descuento) || 0;
+                          if (!manual.nombre.trim() || precio === null || precio <= 0) return setError('Escribe el nombre y el precio etiqueta.');
+                          setRegresada({ productoId: null, varianteId: null, codigo: '', nombre: manual.nombre.trim(), variante: '', precioEtiqueta: precio, valor: valorPara({ precioEtiqueta: precio, descuento: desc }, cliente) });
+                          setError(null);
+                        }}>Usar</button>
+                      </div>
+                    </details>
+                  </>
+                )}
+              </>
+            ) : !previa ? (
+              <p className="muted small">Busca el folio para ver qué piezas se llevó en el primer cambio.</p>
+            ) : (
+              <>
+                <p className="muted small">{previa.cliente.nombre} · valor original {dinero(previa.valorOriginal)} (de {previa.cambios[0].regresada.nombre})</p>
+                <p className="small">{porRegresar.length > 1 ? `Se llevó ${porRegresar.length} piezas: escanea todas.` : 'Escanea la pieza que se llevó:'}</p>
+                <ul className="lista-garantia">
+                  {porRegresar.map((x, i) => {
+                    const ya = devueltas.filter(c => c.toUpperCase() === x.codigo.toUpperCase()).length > porRegresar.slice(0, i).filter(y => y.codigo === x.codigo).length;
+                    return <li key={i} className={ya ? 'hecho' : ''}><span>{ya ? '✓' : '○'}</span> <strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></li>;
+                  })}
+                </ul>
+                {!confirmada && (
+                  <CampoPieza etiqueta={`Escanea la que regresa (${devueltas.length} de ${porRegresar.length})`} productos={productos} onPieza={p => {
+                    const falta = porRegresar.filter(x => x.codigo).map(x => x.codigo.toUpperCase());
+                    devueltas.forEach(c => { const k = falta.indexOf(c.toUpperCase()); if (k >= 0) falta.splice(k, 1); });
+                    if (!falta.includes(p.codigo.toUpperCase())) return setError(`Esa pieza (${p.codigo}) no es de las que se llevó en el primer cambio, o ya la escaneaste.`);
+                    setDevueltas(d => [...d, p.codigo]);
+                    setError(null);
+                  }} />
+                )}
+              </>
+            )}
+            <p className="garantia-subtotal">Valor que se toma: <strong>{dinero(valorRegresa)}</strong></p>
+          </section>
 
-        {lineas.length > 0 && (
-          <>
-            <ul className="lineas">
-              {[...lineas].reverse().map((l, ri) => {
-                const i = lineas.length - 1 - ri;
-                return (
-                  <li key={l.clave} className="linea">
-                    <div className="linea-desc"><strong>{l.nombre}{l.variante ? ` · ${l.variante}` : ''}</strong><span className="muted small">{l.codigo} · vale {dinero(l.garantia!.valorNueva)}</span></div>
-                    <button className="btn mini" onClick={() => setNuevas(n => n.filter((_, j) => j !== i))}>Quitar</button>
-                  </li>
-                );
-              })}
-            </ul>
-            <dl className="totales">
-              <dt>Se lleva</dt><dd>{lineas.length} pieza{lineas.length === 1 ? '' : 's'} · {dinero(totalNuevas)}</dd>
-              <dt>Valor original</dt><dd>−{dinero(valorOriginal ?? 0)}</dd>
-              <dt className="total">Diferencia a pagar</dt><dd className="total">{dinero(diferencia)}</dd>
-            </dl>
-            {totalNuevas < (valorOriginal ?? 0) && <p className="muted small">Las piezas valen menos que el valor original: no se paga nada y lo que sobra no se guarda.</p>}
-          </>
-        )}
+          <section className={`garantia-col${lineas.length ? ' ok' : ''}${regresaOk && folioOk ? '' : ' apagada'}`}>
+            <h3><span className="paso">2</span> Se lleva {lineas.length > 0 && <span className="chip ok">{lineas.length}</span>}</h3>
+            {regresaOk && folioOk ? (
+              <CampoPieza etiqueta={nuevas.length ? '+ Escanea otra pieza que se lleva' : 'Escanea la pieza que se lleva'} productos={productos} soloConExistencias onPieza={(p, v) => setNuevas(n => [...n, { p, v }])} />
+            ) : <p className="muted small">Primero el folio y lo que regresa.</p>}
+            {lineas.length > 0 && (
+              <ul className="lista-garantia">
+                {[...lineas].reverse().map((l, ri) => {
+                  const i = lineas.length - 1 - ri;
+                  return (
+                    <li key={l.clave}>
+                      <span className="pieza-garantia">
+                        <strong>{l.nombre}{l.variante ? ` · ${l.variante}` : ''}</strong>
+                        <span className="muted small">{l.codigo} · vale {dinero(l.garantia!.valorNueva)}</span>
+                      </span>
+                      <button className="btn mini" onClick={() => setNuevas(n => n.filter((_, j) => j !== i))}>Quitar</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="garantia-subtotal">Valen en total: <strong>{dinero(totalNuevas)}</strong></p>
+          </section>
+        </div>
+
+        <div className="garantia-total">
+          <span>Se lleva {dinero(totalNuevas)} − regresa {dinero(valorRegresa)}</span>
+          <strong>Paga {dinero(diferencia)}</strong>
+        </div>
+        {lineas.length > 0 && totalNuevas < valorRegresa && <p className="muted small">Lo que se lleva vale menos: no paga nada y lo que sobra no se guarda.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <AccionesModal>
           <button className="btn primario" disabled={!lineas.length || !normalizarFolio(folio) || (numero === 2 && (!previa || !confirmada))} onClick={async () => {
