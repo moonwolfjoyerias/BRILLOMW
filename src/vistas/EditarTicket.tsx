@@ -11,7 +11,7 @@ import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
 import { textoCodigos, type Producto } from '../pagina/producto';
 import { calcularTotales, clienteDesdePersona, lineaDeProducto, llevaReferencia, nombreMetodo, PUBLICO_GENERAL, type ClienteVenta, type LineaCarrito, type MetodoPago } from '../venta/carrito';
 import { metodosCapturables } from '../pagos/tipos';
-import { carritoDesdeVenta, editarVenta, soloComentarios } from '../venta/editarVenta';
+import { carritoDesdeVenta, editarVenta, promosEdicion, soloComentarios } from '../venta/editarVenta';
 import { piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from '../venta/cambios';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 
@@ -36,10 +36,19 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const totales = useMemo(() => calcularTotales(carrito, cliente), [carrito, cliente]);
+  // Las piezas que se quedan conservan su descuento de promoción.
+  const totales = useMemo(() => {
+    const promos = promosEdicion(venta, carrito);
+    return calcularTotales(carrito, cliente, promos.total > 0 ? promos : undefined);
+  }, [venta, carrito, cliente]);
+  const excedente = Number(venta.excedenteASaldo) || 0;
   const suma = pagos.reduce((t, p) => t + (Number(p.monto) || 0), 0);
-  const diferencia = Math.round((totales.total - suma) * 100) / 100;
-  const metodos = [...new Set([...metodosCapturables(), ...venta.pagos.map(p => p.metodo)])].filter(m => m !== 'cambio_fisico' && m !== 'saldo_favor');
+  const diferencia = Math.round((totales.total + excedente - suma) * 100) / 100;
+  const metodos = [...new Set([...metodosCapturables(), ...venta.pagos.map(p => p.metodo), ...(cliente.tipo !== 'publico' ? ['saldo_favor'] : [])])]
+    .filter(m => m !== 'cambio_fisico' && (m !== 'saldo_favor' || cliente.tipo !== 'publico'));
+  const diferenciaGarantia = (clave: string, texto: string) => setCarrito(c => c.map(l => (
+    l.clave === clave && l.garantia ? { ...l, garantia: { ...l.garantia, diferencia: Math.max(0, Math.round((Number(texto) || 0) * 100) / 100) } } : l
+  )));
 
   const clientes = personas.estado === 'listo' && buscaCliente.trim().length >= 2 ? buscarPersonas(personas.personas, buscaCliente).slice(0, 6) : [];
   const piezas = useMemo(() => {
@@ -87,10 +96,15 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         onListo(r.venta);
       }}>
       {bloqueo ? (
-        <p className="nota-apartado">{bloqueo} En este ticket solo se pueden cambiar los comentarios; para lo demás, cancela la venta y cóbrala de nuevo.</p>
+        <p className="nota-apartado">{bloqueo} En este ticket solo se pueden cambiar los comentarios.</p>
       ) : (
         <>
           <p className="muted small">La diferencia se reflejará en el corte del día de edición. Editar no mueve efectivo: registra cualquier reembolso o entrada como movimiento de caja para no duplicarlo.</p>
+          {(venta.saldoAFavor || venta.pagos.some(p => p.metodo === 'saldo_favor')) && (
+            <p className="nota-apartado small">Este ticket usó o guardó saldo a favor. Si cambias el pago con saldo (o el cambio físico), su saldo se ajusta solo, con un movimiento "Ajuste por edición del ticket {venta.folio}".</p>
+          )}
+          {venta.lineas.some(l => l.descuentoPromocion) && <p className="muted small">Tiene promociones: cada pieza que se queda conserva su descuento de promoción; las que agregues van sin promoción.</p>}
+          {excedente > 0 && <p className="muted small">Pagó {MXN.format(excedente)} de más que se guardaron a su saldo: los pagos deben sumar el total más eso.</p>}
 
           {cambioFisico && (
             <fieldset className="editar-seccion">
@@ -132,13 +146,22 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
             <ul className="lista-editar">
               {carrito.map(l => (
                 <li key={l.clave}>
-                  <span><strong>{l.nombre}</strong> <span className="muted small">{[l.codigo, l.variante].filter(Boolean).join(' · ')}</span></span>
+                  <span><strong>{l.nombre}</strong> <span className="muted small">{[l.codigo, l.variante].filter(Boolean).join(' · ')}{l.garantia ? ` · garantía ${l.garantia.folio} (${l.garantia.numero === 1 ? 'primer' : 'segundo'} cambio)` : ''}</span></span>
+                  {l.garantia ? (
+                    <span className="en-linea">
+                      <label className="small">Diferencia
+                        <input inputMode="decimal" defaultValue={l.garantia.diferencia.toFixed(2)} onChange={e => diferenciaGarantia(l.clave, e.target.value)} aria-label="Diferencia de la garantía" style={{ width: '7em' }} />
+                      </label>
+                      <button type="button" className="btn mini peligro" onClick={() => setCarrito(c => c.filter(x => x.clave !== l.clave))}>Quitar</button>
+                    </span>
+                  ) : (
                   <span className="en-linea">
                     <button type="button" className="btn mini" aria-label="Una menos" onClick={() => cantidad(l.clave, -1)}>−</button>
                     <span className="num">{l.cantidad}</span>
                     <button type="button" className="btn mini" aria-label="Una más" onClick={() => cantidad(l.clave, 1)}>+</button>
                     <button type="button" className="btn mini peligro" onClick={() => setCarrito(c => c.filter(x => x.clave !== l.clave))}>Quitar</button>
                   </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -158,7 +181,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
           <fieldset className="editar-seccion">
             <legend>Forma de pago</legend>
             {pagos.map((p, i) => (
-              p.metodo === 'cambio_fisico' || p.metodo === 'saldo_favor'
+              p.metodo === 'cambio_fisico'
                 ? <div key={i} className="fila-pago-editar"><span>{nombreMetodo(p.metodo)} · {MXN.format(Number(p.monto) || 0)}</span></div>
                 : (
                   <div key={i} className="fila-pago-editar">

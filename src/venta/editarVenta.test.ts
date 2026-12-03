@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diferenciaCorteVenta, diferenciaPiezas, soloComentarios } from './editarVenta';
+import { diferenciaCorteVenta, diferenciaPiezas, promosEdicion, saldoDeTicket, soloComentarios } from './editarVenta';
 import type { LineaVendida, VentaRegistrada } from './registrarVenta';
 
 const l = (productoId: string, varianteId: string, cantidad: number, esServicio = false) => ({ productoId, varianteId, cantidad, esServicio }) as LineaVendida;
@@ -24,8 +24,23 @@ describe('soloComentarios', () => {
       pagos: [{ metodo: 'cambio_fisico', monto: 1, referencia: null }]
     })).toBeNull();
   });
-  it('con saldo a favor solo comentarios', () => {
-    expect(soloComentarios({ ...base, saldoAFavor: { usado: 10, guardado: 0, saldoFinal: 0 } })).toMatch(/saldo/);
+  it('todo ticket se edita completo (saldo, promociones, garantía, en línea); solo las canceladas no', () => {
+    expect(soloComentarios({ ...base, saldoAFavor: { usado: 10, guardado: 0, saldoFinal: 0 } })).toBeNull();
+    expect(soloComentarios({ ...base, origen: 'en_linea' } as never)).toBeNull();
+    expect(soloComentarios({ ...base, estado: 'cancelada' })).toMatch(/cancelada/);
+  });
+});
+
+describe('promosEdicion y saldoDeTicket', () => {
+  const v = { lineas: [
+    { productoId: 'a', varianteId: '1', cantidad: 2, descuentoPromocion: 40 },
+    { productoId: 'b', varianteId: '1', cantidad: 1 }
+  ] } as unknown as VentaRegistrada;
+  it('cada pieza que se queda conserva su promoción; las nuevas van sin', () => {
+    expect(promosEdicion(v, [{ clave: 'a|1', cantidad: 1 }, { clave: 'b|1', cantidad: 1 }, { clave: 'c|1', cantidad: 3 }])).toEqual({ porLinea: { 'a|1': 20 }, total: 20 });
+  });
+  it('saldo usado y guardado del ticket', () => {
+    expect(saldoDeTicket([{ metodo: 'saldo_favor', monto: 30 }, { metodo: 'efectivo', monto: 10 }], { aSaldo: 5 }, 2.5)).toEqual({ usado: 30, guardado: 7.5 });
   });
 });
 
