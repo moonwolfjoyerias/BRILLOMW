@@ -1,4 +1,5 @@
 import { BotonRegresarInventario } from './RegresarInventario';
+import { escucharSaldoCuenta } from '../venta/saldoCuenta';
 import { BotonImportarAronium } from './ImportarAronium';
 import { puedeMoverStock } from '../stock/acciones';
 import { claveFotoInterna, useFotoPerfil } from '../personas/fotos';
@@ -163,6 +164,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useTiposPago(db);
   // Configuración de Admin (depósito y días de apartado, rangos, constancia…).
   useConfiguracion(db);
+  useEffect(() => escucharSaldoCuenta(db), []);
   // Compras de BRILLO → puntos del árbol y constancia (desde la quincena del 1 de diciembre).
   usePuntosBrillo(perfil);
   // En pantallas angostas el menú se abre y cierra con el botón ☰.

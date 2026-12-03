@@ -8,6 +8,7 @@
 //   del día; si no, las piezas regresan al catálogo)
 //   Confirmado → normal: En bolsita (caja de pagados) → Entregado
 //                foránea: Empaquetado → Enviado (guía) → Entregado
+import { saldoCuentaGlobal } from '../venta/saldoCuentaEstado';
 import { numeroConfig, valorConfig } from '../config/configuracion';
 import { useEffect, useState } from 'react';
 import {
@@ -356,9 +357,9 @@ export async function terminarPagoEnCaja(
       tx.set(recibosRef, { siguiente: numero + 1 }, { merge: true });
       tx.update(turnoRef, { numVentas: (Number(turno.data().numVentas) || 0) + 1 });
       tx.set(ordenesRef, { siguiente: orden + 1 }, { merge: true });
-      // Lo pagado con saldo a favor no cuenta como compra.
+      // Lo pagado con saldo a favor cuenta, salvo que Administración lo haya apagado.
       const compraTotal = compraDePedido(lineas);
-      const factorSinSaldo = totales.total > 0 ? Math.max(0, (totales.total - saldoUsado) / totales.total) : 0;
+      const factorSinSaldo = saldoCuentaGlobal() ? 1 : totales.total > 0 ? Math.max(0, (totales.total - saldoUsado) / totales.total) : 0;
       const compra = { normal: r2(compraTotal.normal * factorSinSaldo), souvenir: r2(compraTotal.souvenir * factorSinSaldo) };
       if (compra.normal + compra.souvenir > 0) {
         tx.set(doc(db, COL_COMPRAS, idCompraVenta(folio)), {

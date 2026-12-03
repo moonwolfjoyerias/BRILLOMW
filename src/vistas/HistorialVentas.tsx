@@ -3,6 +3,7 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
+import { recalcularCompraTicket, useSaldoCuentaGlobal } from '../venta/saldoCuenta';
 import { anularTicket, marcarNoDuplicado, quedarmeCon, useDuplicados, type ParDuplicado } from '../venta/duplicados';
 import { AccionesModal, MarcoModal } from './Modal';
 import { useRef, useState } from 'react';
@@ -180,6 +181,9 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
         {devolver && <div className="aviso-ok" role="status"><strong>Venta cancelada. No olvides:</strong><ul>{devolver.map(t => <li key={t}>{t}</li>)}</ul></div>}
         {venta.estado === 'cancelada' && venta.cancelada && <p className="error">Cancelada por {venta.cancelada.por} ({fechaTicket(venta.cancelada.en)}): {venta.cancelada.motivo}</p>}
         {editado && <div className="aviso-ok" role="status">Ticket actualizado. Puedes reimprimirlo.</div>}
+        {perfil.rol === 'admin' && venta.estado === 'completada' && venta.pagos.some(p => p.metodo === 'saldo_favor') && (
+          <SaldoCuentaTicket venta={venta} perfil={perfil} onCambio={() => void recargar()} />
+        )}
         {ediciones.length > 0 && (
           <details className="ediciones-ticket">
             <summary>Editado {ediciones.length} {ediciones.length === 1 ? 'vez' : 'veces'} (último: {ediciones[ediciones.length - 1].por}, {fechaTicket(ediciones[ediciones.length - 1].en)})</summary>
@@ -321,5 +325,32 @@ function ModalDobles({ pares, perfil, onCambio, onCerrar }: { pares: ParDuplicad
         ))}
       </ul>
     </MarcoModal>
+  );
+}
+
+/** En un ticket pagado con saldo a favor: ¿eso cuenta para comisiones? (lo general o lo de este ticket). */
+function SaldoCuentaTicket({ venta, perfil, onCambio }: { venta: VentaRegistrada; perfil: PerfilUsuario; onCambio: () => void }) {
+  const general = useSaldoCuentaGlobal();
+  const propio = (venta as VentaRegistrada & { saldoCuenta?: boolean | null }).saldoCuenta;
+  const valor = typeof propio === 'boolean' ? (propio ? 'si' : 'no') : 'general';
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <label className="campo small">
+      <span>Lo pagado con saldo a favor en este ticket ({pesosMx(venta.pagos.filter(p => p.metodo === 'saldo_favor').reduce((t, p) => t + p.monto, 0))})</span>
+      <select value={valor} disabled={guardando} onChange={async e => {
+        const v = e.target.value;
+        setGuardando(true);
+        const err = await recalcularCompraTicket(db, venta.folio, perfil, equipoActual(), v === 'general' ? null : v === 'si');
+        setGuardando(false);
+        setError(err);
+        if (!err) onCambio();
+      }}>
+        <option value="general">Como lo general (hoy {general ? 'sí cuenta' : 'no cuenta'})</option>
+        <option value="si">Sí cuenta para comisiones, rango y rifa</option>
+        <option value="no">No cuenta</option>
+      </select>
+      {error && <span className="error small">{error}</span>}
+    </label>
   );
 }
