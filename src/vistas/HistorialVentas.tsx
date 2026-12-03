@@ -287,7 +287,9 @@ function ModalDobles({ pares, perfil, onCambio, onCerrar }: { pares: ParDuplicad
                 Pagado en la página: ticket <strong>{par.linea.folio}</strong> ({par.linea.fechaDia}, {pesosMx(par.linea.totales.total)})<br />
                 Cobrado otra vez en {par.caja.caja === 'caja1' ? 'Caja 1' : par.caja.caja === 'caja2' ? 'Caja 2' : par.caja.caja}: ticket <strong>{par.caja.folio}</strong> ({par.caja.fechaDia}, {pesosMx(par.caja.totales.total)})
               </p>
-              <p className="small">Piezas repetidas: {par.repetidas.map(r => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.descripcion}`).join(', ')}</p>
+              {par.porTotal
+                ? <p className="small"><strong>Mismo total y misma e/l</strong>, aunque las piezas se registraron distinto. Revisa los dos tickets antes de decidir: al fusionar o anular se quita todo el ticket de la caja.</p>
+                : <p className="small">Piezas repetidas: {par.repetidas.map(r => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.descripcion}`).join(', ')}</p>}
               <p className="small muted">
                 {plan
                   ? bloqueo ? `Fusionar no se puede automático (${bloqueo.toLowerCase()}): edita el ticket a mano o anúlalo.` : `Al fusionar, el ticket ${par.caja.folio} queda con lo que sí se compró en la caja: ${pesosMx(plan.total)}.`

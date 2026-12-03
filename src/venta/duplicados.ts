@@ -31,33 +31,41 @@ import { useEffect, useState } from 'react';
 const DIAS = 45;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const simple = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-/** La misma pieza: por producto y variante; si falta, por código; si no, por descripción. */
-const clave = (l: { productoId: string | null; varianteId: string | null; codigo?: string; descripcion?: string; esServicio?: boolean }) =>
-  l.esServicio ? null
-    : l.productoId && l.varianteId ? `${l.productoId}|${l.varianteId}`
-    : l.codigo ? `codigo:${simple(l.codigo)}`
-    : l.descripcion ? `desc:${simple(l.descripcion)}` : null;
 const dias = (a: string, b: string) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000;
-
-export interface Repetida { clave: string; descripcion: string; cantidad: number }
-export interface ParDuplicado { linea: VentaRegistrada; caja: VentaRegistrada; repetidas: Repetida[] }
+export interface Repetida { indice: number; descripcion: string; cantidad: number }
+export interface ParDuplicado { linea: VentaRegistrada; caja: VentaRegistrada; repetidas: Repetida[]; porTotal?: boolean }
 
 /** Venta de la Caja en línea (pedido confirmado con el flujo anterior). */
 export const esDeCajaEnLinea = (v: VentaRegistrada) => (v.caja as string) === 'en_linea';
 const revisados = (v: VentaRegistrada) => ((v as unknown as { noDuplicadoDe?: string[] }).noDuplicadoDe ?? []);
 
-/** Pares (ticket de la Caja en línea, ticket de Caja 1/2) de la misma e/l con piezas repetidas. */
+/** Todas las formas de reconocer la misma pieza (producto+variante, producto, código, descripción). */
+function claves(l: VentaRegistrada['lineas'][number]): string[] {
+  if (l.esServicio) return [];
+  return [
+    l.productoId && l.varianteId ? `pv:${l.productoId}|${l.varianteId}` : '',
+    l.productoId ? `p:${l.productoId}` : '',
+    l.codigo ? `c:${simple(l.codigo)}` : '',
+    l.descripcion ? `d:${simple(l.descripcion)}` : ''
+  ].filter(Boolean);
+}
+const mismaPieza = (a: VentaRegistrada['lineas'][number], b: VentaRegistrada['lineas'][number]) => {
+  const kb = new Set(claves(b));
+  return claves(a).some(k => kb.has(k));
+};
+
+/**
+ * Pares (ticket de la Caja en línea, ticket de Caja 1/2) de la misma e/l con
+ * piezas repetidas, o con el mismo total en días cercanos.
+ */
 export function buscarDuplicados(ventas: VentaRegistrada[]): ParDuplicado[] {
   const validas = ventas.filter(v => v.estado === 'completada' && v.cliente.tipo !== 'publico' && v.cliente.personaId);
   const enLinea = validas.filter(esDeCajaEnLinea).sort((a, b) => a.folio.localeCompare(b.folio));
   // Tickets de Caja 1/2 (los de "Mandar a Caja X" llevan origen en_linea y no son dobles).
   const deCaja = validas.filter(v => !esDeCajaEnLinea(v) && (v.origen as string) !== 'en_linea').sort((a, b) => a.folio.localeCompare(b.folio));
-  // Lo que cada ticket de la Caja en línea todavía puede "explicar" (para no usar la misma pieza dos veces).
-  const restante = new Map(enLinea.map(v => {
-    const m = new Map<string, number>();
-    v.lineas.forEach(l => { const k = clave(l); if (k) m.set(k, (m.get(k) ?? 0) + l.cantidad); });
-    return [v.folio, m] as const;
-  }));
+  // Lo que cada ticket de la Caja en línea todavía puede "explicar" (por renglón), para no usar la misma pieza dos veces.
+  const restante = new Map(enLinea.map(v => [v.folio, v.lineas.map(l => l.cantidad)] as const));
+  const usados = new Set<string>();
   const pares: ParDuplicado[] = [];
   for (const c of deCaja) {
     const persona = c.cliente.tipo !== 'publico' ? c.cliente.personaId : null;
@@ -69,14 +77,23 @@ export function buscarDuplicados(ventas: VentaRegistrada[]): ParDuplicado[] {
       if (Math.abs(d) > DIAS) continue;
       const quedan = restante.get(l.folio)!;
       const repetidas: Repetida[] = [];
-      c.lineas.forEach(x => {
-        const k = clave(x);
-        const n = k ? Math.min(x.cantidad, quedan.get(k) ?? 0) : 0;
-        if (!k || n <= 0) return;
-        quedan.set(k, (quedan.get(k) ?? 0) - n);
-        repetidas.push({ clave: k, descripcion: x.descripcion, cantidad: n });
+      c.lineas.forEach((x, i) => {
+        let falta = x.cantidad;
+        l.lineas.forEach((y, j) => {
+          if (falta <= 0 || quedan[j] <= 0 || !mismaPieza(x, y)) return;
+          const n = Math.min(falta, quedan[j]);
+          quedan[j] -= n;
+          falta -= n;
+        });
+        if (falta < x.cantidad) repetidas.push({ indice: i, descripcion: x.descripcion, cantidad: x.cantidad - falta });
       });
-      if (repetidas.length) { pares.push({ linea: l, caja: c, repetidas }); break; }
+      if (repetidas.length) { pares.push({ linea: l, caja: c, repetidas }); usados.add(l.folio); break; }
+      // Mismo total, misma e/l, a pocos días: casi seguro es el mismo pago aunque las piezas se registraran distinto.
+      if (!usados.has(l.folio) && Math.abs(d) <= 3 && Math.abs(l.totales.total - c.totales.total) < 0.01 && c.totales.total > 0) {
+        pares.push({ linea: l, caja: c, repetidas: c.lineas.map((x, i) => ({ indice: i, descripcion: x.descripcion, cantidad: x.cantidad })).filter(r => !c.lineas[r.indice].esServicio), porTotal: true });
+        usados.add(l.folio);
+        break;
+      }
     }
   }
   return pares;
@@ -88,14 +105,9 @@ export function buscarDuplicados(ventas: VentaRegistrada[]): ParDuplicado[] {
  * luego efectivo y lo demás). null si ya no queda nada (se anula).
  */
 export function planFusion(v: VentaRegistrada, repetidas: Repetida[]): { carrito: LineaCarrito[]; pagos: PagoRegistrado[]; total: number } | null {
-  const quitar = new Map(repetidas.map(r => [r.clave, r.cantidad]));
+  const quitar = new Map(repetidas.map(r => [r.indice, r.cantidad]));
   const carrito = carritoDesdeVenta(v, () => undefined)
-    .map(l => {
-      const n = quitar.get(l.clave) ?? 0;
-      if (!n) return l;
-      quitar.set(l.clave, Math.max(0, n - l.cantidad));
-      return { ...l, cantidad: l.cantidad - Math.min(n, l.cantidad) };
-    })
+    .map((l, i) => ({ ...l, cantidad: l.cantidad - Math.min(quitar.get(i) ?? 0, l.cantidad) }))
     .filter(l => l.cantidad > 0);
   if (!carrito.some(l => !l.esServicio)) return null;
   const total = calcularTotales(carrito, v.cliente).total;
