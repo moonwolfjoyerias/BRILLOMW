@@ -82,6 +82,20 @@ export const clavePago = (liderId: string, periodoKey: string, sub: SubPeriodo) 
 export const claveRangoManual = (personaId: string, periodoKey: string) => `${personaId}__${periodoKey}`;
 
 /** Periodo 1 = días 1–15 (se paga el 20); Periodo 2 = 16–fin (se paga el 5 del mes siguiente). */
+/**
+ * El último periodo que ya cerró (el que toca pagar): del 1 al 15 es el
+ * Periodo 2 del mes anterior (se paga el 5); del 16 en adelante, el Periodo 1
+ * del mes (se paga el 20).
+ */
+export function periodoPorPagar(ahora = new Date()): { mk: string; sub: SubPeriodo } {
+  const hoy = ahora.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+  const [a, m, d] = hoy.split('-').map(Number);
+  if (d >= 16) return { mk: `${a}-${String(m).padStart(2, '0')}`, sub: 'p1' };
+  const pa = m === 1 ? a - 1 : a;
+  const pm = m === 1 ? 12 : m - 1;
+  return { mk: `${pa}-${String(pm).padStart(2, '0')}`, sub: 'p2' };
+}
+
 export function infoSubPeriodo(periodoKey: string, sub: SubPeriodo) {
   const [a, m] = periodoKey.split('-').map(Number);
   const ultimo = new Date(a, m, 0).getDate();

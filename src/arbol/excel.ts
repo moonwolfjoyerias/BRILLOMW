@@ -88,26 +88,26 @@ export function excelEquipo(miembros: Miembro[], liderId: string, mk: string, ho
   descargarXlsx(crudo('Equipo', anchos(28, 12, 16, 16, 10), aoa), `equipo-${seguro(lider.fullName)}-${mk}.xlsx`);
 }
 
-export function excelPagoComisiones(miembros: Miembro[], mk: string): string | null {
+export function excelPagoComisiones(miembros: Miembro[], mk: string, periodo?: { sub: 'p1' | 'p2'; etiqueta: string; estado: (m: Miembro) => string }): string | null {
   const ls = lideres(miembros);
   if (!ls.length) return 'Todavía no hay ningún líder con equipo propio.';
   let gran = 0;
   const filas = ls.map(m => {
     const d = comisionesDelMes(miembros, m.id, mk)!;
-    const total = redondear2(d.total);
+    const total = redondear2(periodo ? (periodo.sub === 'p1' ? d.periodo1 : d.periodo2).totalComision : d.total);
     gran += total;
-    return [m.fullName, d.rangoInfo.rango.label, total, m.commissionPaid?.[mk] ? 'Pagado' : 'Pendiente', m.commissionTracking?.[mk] || ''];
+    return [m.fullName, d.rangoInfo.rango.label, total, periodo ? periodo.estado(m) : m.commissionPaid?.[mk] ? 'Pagado' : 'Pendiente', periodo ? '' : m.commissionTracking?.[mk] || ''];
   });
   descargarXlsx(
     crudo('Pago comisiones', anchos(28, 12, 16, 12, 26), [
-      [`Pago de comisiones — ${etiquetaMes(mk)}`],
+      [`Pago de comisiones — ${etiquetaMes(mk)}${periodo ? ` · ${periodo.etiqueta}` : ''}`],
       [],
       ['Nombre del líder', 'Rango', 'Monto a pagar', 'Estado', 'Clave de rastreo'],
       ...filas,
       [],
       ['TOTAL', '', redondear2(gran), '', '']
     ]),
-    `pago-comisiones-${mk}.xlsx`
+    `pago-comisiones-${mk}${periodo ? `-${periodo.sub}` : ''}.xlsx`
   );
   return null;
 }

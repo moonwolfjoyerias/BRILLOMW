@@ -27,6 +27,8 @@ import {
   type ResultadoPlan
 } from '../constancia/plan';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
+import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
+import { cuentaConBrillo } from '../compras/puntos';
 
 const hitos = () => HITOS_CONSTANCIA.map(h => ({ meses: h.meses, premio: h.premio }));
 type Filtro = 'todas' | 'activas' | 'caidas' | 'entregar';
@@ -40,6 +42,7 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
   const [ventana, setVentana] = useState<'importar' | 'cargar' | null>(null);
   const [detalle, setDetalle] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [recalculando, setRecalculando] = useState(false);
   const hoy = mesKey(new Date());
 
   const filas = useMemo(() => {
@@ -65,10 +68,19 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
         <div>
           <Titulo>Plan de constancia</Titulo>
           <p className="muted">Cada {dinero(META_COMPRA)} acumulados es una compra. Cada mes del reto pide {dinero(META_COMPRA)}; lo que sobra cubre los meses siguientes, y un mes sin compras hace perder el reto.</p>
+          <p className="small">{cuentaConBrillo(mesTiendaHoy())
+            ? <><strong>Se actualiza sola</strong> con las compras de BRILLO (caja, pedidos en línea y apartados liquidados; sin souvenirs ni cambios físicos): las mismas que los puntos. Cargar a mano solo hace falta para corregir.</>
+            : 'Los meses anteriores a diciembre de 2026 se cargan a mano.'}</p>
         </div>
         <div className="acciones izquierda sin-margen">
           <button className="btn" onClick={() => setVentana('importar')}>Importar hoja del Excel</button>
-          <button className="btn primario" onClick={() => setVentana('cargar')}>Cargar compras del mes</button>
+          <button className="btn" onClick={() => setVentana('cargar')}>Corregir a mano</button>
+          <button className="btn primario" disabled={recalculando} onClick={async () => {
+            setRecalculando(true);
+            const r = await sincronizarPuntos(db, dbEquipo, mesTiendaHoy());
+            setRecalculando(false);
+            avisar(r.ok ? `Constancia al día: ${r.mensaje}` : r.mensaje);
+          }}>{recalculando ? 'Recalculando…' : 'Recalcular con BRILLO'}</button>
         </div>
       </div>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
