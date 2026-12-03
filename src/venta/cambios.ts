@@ -36,6 +36,8 @@ export interface PiezaCambio {
   valor: number;
   /** Material de la pieza (para descontar certificados de garantía). */
   material?: string | null;
+  /** Precio cambiado a mano (p. ej. la pieza subió de precio y se toma al que la compró). */
+  precioCambiado?: { antes: number; por: string; motivo: string };
 }
 
 export interface CambioFisico {
@@ -52,6 +54,23 @@ export interface CambioFisico {
 }
 
 /** Cada pieza vale su precio etiqueta de hoy con el descuento de mayoreo. */
+/** La pieza con otro precio etiqueta (su descuento se respeta). Encargado con permiso o Administración. */
+export function conPrecioCambio(p: PiezaCambio, precioEtiqueta: number, por: string, motivo: string): PiezaCambio {
+  const precio = Math.round(precioEtiqueta * 100) / 100;
+  const antes = p.precioCambiado?.antes ?? p.precioEtiqueta;
+  const { precioCambiado: _, ...resto } = p;
+  return {
+    ...resto,
+    precioEtiqueta: precio,
+    valor: Math.round(precio * (1 - (Number(p.descuento) || 0) / 100) * 100) / 100,
+    // Firestore no acepta campos undefined: si regresa a su precio, se quita la marca.
+    ...(precio === antes ? {} : { precioCambiado: { antes, por, motivo: motivo.trim() } })
+  };
+}
+
+/** Otra pieza igual (cada pieza física es un renglón). */
+export const otraIgual = (p: PiezaCambio, ahora = Date.now(), i = 0): PiezaCambio => ({ ...p, clave: `${p.clave.split('|#')[0]}|#${ahora}-${i}` });
+
 export function piezaDeCambio(p: Producto, varianteId: string, ahora = Date.now()): PiezaCambio {
   const v = p.variantes.find(x => x.id === varianteId);
   if (!v) throw new Error('Variante inexistente');

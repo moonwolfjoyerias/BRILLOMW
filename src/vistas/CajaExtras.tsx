@@ -11,7 +11,8 @@ import type { Producto } from '../pagina/producto';
 import { etiquetaVariante, codigosDe } from '../pagina/producto';
 import { leerMonto } from '../caja/turno';
 import { calcularTotales, precioUnitario, type ClienteVenta, type LineaCarrito } from '../venta/carrito';
-import { certificadosAEntregar, piezaDeCambio, piezaManual, piezaOtraVariante, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
+import { certificadosAEntregar, conPrecioCambio, otraIgual, piezaDeCambio, piezaManual, piezaOtraVariante, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
+import { puede } from '../sesion/permisos';
 import { COL_GARANTIAS, lineaDeGarantia, normalizarFolio, piezaGarantia, validarCambio, valorPara, type Garantia, type PiezaGarantia } from '../venta/garantias';
 import { descartarCambio, guardarCambio } from '../venta/accionesVenta';
 import { Fila, type AnchoTicket } from '../venta/Ticket';
@@ -153,18 +154,37 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
   inicial: { id: string | null; piezas: PiezaCambio[] };
   productos: Producto[];
   perfil: PerfilUsuario;
-  onGuardado: (c: { id: string; piezas: PiezaCambio[] } | null) => void;
+  onGuardado: (c: { id: string | null; piezas: PiezaCambio[] } | null) => void;
   onCerrar: () => void;
   onImprimir: (piezas: PiezaCambio[]) => void;
 }) {
   const [piezas, setPiezas] = useState<PiezaCambio[]>(inicial.piezas);
+  const [cuantas, setCuantas] = useState('1');
+  const [precioDe, setPrecioDe] = useState<string | null>(null);
+  const [precioNuevo, setPrecioNuevo] = useState('');
+  const [motivoPrecio, setMotivoPrecio] = useState('');
+  const cambiaPrecio = puede(perfil, 'precioCambioFisico');
+  // Varias piezas iguales de una vez (cada una queda en su renglón).
+  const agregarVarias = (p: PiezaCambio) => {
+    const n = Math.max(1, Math.min(50, Math.floor(Number(cuantas) || 1)));
+    const ahora = Date.now();
+    setPiezas(x => [...x, p, ...Array.from({ length: n - 1 }, (_, i) => otraIgual(p, ahora, i + 1))]);
+    setCuantas('1');
+  };
   const [manual, setManual] = useState(false);
   const [m, setM] = useState({ nombre: '', precio: '', descuento: '60' , material: 'oro-laminado' });
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const total = valorCambio(piezas);
 
+  const sinDuena = !cliente.personaId || cliente.tipo === 'publico';
   async function guardar(imprimir: boolean) {
+    // Todavía sin e/l: se queda en la venta y se guarda al elegirla.
+    if (sinDuena) {
+      if (imprimir) onImprimir(piezas);
+      onGuardado({ id: null, piezas });
+      return;
+    }
     setEnviando(true);
     // El id se fija aquí para que el siguiente guardado actualice el mismo cambio.
     const r = await guardarCambio(db, { id: inicial.id, cliente, piezas }, perfil, equipoActual());
@@ -178,12 +198,16 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
     <div className="modal-fondo">
       <div className="modal" role="dialog" aria-modal="true" aria-label="Cambio físico">
         <div className="modal-cabeza">
-          <h2>Cambio físico · {cliente.nombre}</h2>
+          <h2>Cambio físico · {sinDuena ? 'sin emprendedora todavía' : cliente.nombre}</h2>
           <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button></div>
         </div>
+        {sinDuena && <p className="aviso-pendiente small">Puedes armarlo ya. Se guarda a nombre de la emprendedora o líder en cuanto la elijas en la venta (antes de cobrar).</p>}
         <p className="muted small">Solo piezas intactas y con etiqueta. Cada pieza vale su precio de hoy con su descuento. El cambio queda abierto hasta cerrar la venta: se pueden agregar más piezas.</p>
-        <CampoPieza etiqueta="Pieza que deja" productos={productos} onPieza={(p, v) => setPiezas(x => [...x, piezaDeCambio(p, v)])}
-          onOtra={(p, t) => setPiezas(x => [...x, piezaOtraVariante(p, t)])} autoFocus />
+        <label className="campo campo-corto"><span>Piezas iguales</span>
+          <input inputMode="numeric" value={cuantas} onChange={e => setCuantas(e.target.value.replace(/\D/g, ''))} aria-label="Cuántas piezas iguales" data-sin-confirmar />
+        </label>
+        <CampoPieza etiqueta="Pieza que deja" productos={productos} onPieza={(p, v) => agregarVarias(piezaDeCambio(p, v))}
+          onOtra={(p, t) => agregarVarias(piezaOtraVariante(p, t))} autoFocus />
         {!manual ? (
           <button className="btn mini" onClick={() => setManual(true)}>La pieza ya no está en el catálogo</button>
         ) : (
@@ -193,7 +217,7 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
             const desc = Number(m.descuento);
             if (!m.nombre.trim() || precio === null || precio <= 0) return setError('Escribe el nombre y el precio etiqueta de la pieza.');
             if (!Number.isFinite(desc) || desc < 0 || desc > 100) return setError('El descuento va de 0 a 100.');
-            setPiezas(x => [...x, piezaManual(m.nombre, precio, desc, m.material || null)]);
+            agregarVarias(piezaManual(m.nombre, precio, desc, m.material || null));
             setM({ nombre: '', precio: '', descuento: m.descuento, material: m.material });
             setError(null);
           }}>
@@ -213,10 +237,29 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
             <li key={p.clave} className="linea">
               <div className="linea-desc">
                 <strong>{p.nombre}{p.variante ? ` · ${p.variante}` : ''}</strong>
-                <span className="muted small">{!p.codigo ? 'Fuera de catálogo (no regresa al inventario)' : !p.varianteId ? `${p.codigo} · esa talla/color no está en el inventario (no regresa sola)` : p.codigo} · {dinero(p.precioEtiqueta)}{p.descuento ? ` −${p.descuento}%` : ''}</span>
+                <span className="muted small">{!p.codigo ? 'Fuera de catálogo (no regresa al inventario)' : !p.varianteId ? `${p.codigo} · esa talla/color no está en el inventario (no regresa sola)` : p.codigo} · {dinero(p.precioEtiqueta)}{p.descuento ? ` −${p.descuento}%` : ''}{p.precioCambiado ? ` · precio cambiado (antes ${dinero(p.precioCambiado.antes)}, ${p.precioCambiado.por})` : ''}</span>
+                {precioDe === p.clave && (
+                  <span className="en-linea">
+                    <input inputMode="decimal" value={precioNuevo} onChange={e => setPrecioNuevo(e.target.value)} placeholder="Precio etiqueta" aria-label="Nuevo precio etiqueta" data-sin-confirmar style={{ width: '8em' }} />
+                    <input value={motivoPrecio} onChange={e => setMotivoPrecio(e.target.value)} placeholder="Motivo (ej. lo compró a otro precio)" aria-label="Motivo" data-sin-confirmar />
+                    <button className="btn mini primario" onClick={() => {
+                      const n = leerMonto(precioNuevo);
+                      if (n === null || n <= 0) return setError('Escribe el precio etiqueta, como 450 o 450.50.');
+                      if (!motivoPrecio.trim()) return setError('Escribe el motivo del cambio de precio.');
+                      setPiezas(x => x.map(y => (y.clave === p.clave ? conPrecioCambio(y, n, perfil.nombre, motivoPrecio) : y)));
+                      setPrecioDe(null);
+                      setError(null);
+                    }}>Usar este precio</button>
+                    <button className="btn mini" onClick={() => setPrecioDe(null)}>No</button>
+                  </span>
+                )}
               </div>
               <strong className="linea-importe">{dinero(p.valor)}</strong>
-              <button className="btn mini" onClick={() => setPiezas(x => x.filter(y => y.clave !== p.clave))}>Quitar</button>
+              <span className="acciones-fila">
+                {cambiaPrecio && precioDe !== p.clave && <button className="btn mini" onClick={() => { setPrecioDe(p.clave); setPrecioNuevo(String(p.precioEtiqueta)); setMotivoPrecio(p.precioCambiado?.motivo ?? ''); }}>Cambiar precio</button>}
+                <button className="btn mini" onClick={() => setPiezas(x => [...x, otraIgual(p)])}>+1 igual</button>
+                <button className="btn mini" onClick={() => setPiezas(x => x.filter(y => y.clave !== p.clave))}>Quitar</button>
+              </span>
             </li>
           ))}
           {!piezas.length && <li className="muted vacio">Escanea las piezas que deja.</li>}

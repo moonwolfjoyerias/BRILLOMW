@@ -53,7 +53,7 @@ import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { aplicarCreditos, pagosDeCreditos, piezasPorRegresar, valorCambio } from '../venta/cambios';
 import { RegresarInventarioModal, usePorRegresar } from './RegresarInventario';
-import { leerVenta, useCambiosAbiertos, useSaldoAFavor } from '../venta/accionesVenta';
+import { guardarCambio, leerVenta, useCambiosAbiertos, useSaldoAFavor } from '../venta/accionesVenta';
 import { CambioFisicoModal, CambiosAbiertosModal, GarantiaModal, TicketPresupuesto, TicketVerificacion } from './CajaExtras';
 import { nombrePestana, tieneAlgo, useVentasAbiertas, type VentaAbierta } from '../venta/ventasAbiertas';
 import { PILOTO } from '../piloto';
@@ -157,9 +157,21 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const aFavor = cambio ? valorCambio(cambio.piezas) : 0;
   const hayVenta = carrito.length > 0 || !!cambio;
 
-  /** El cambio físico es de una persona: si cambia la clienta, se suelta (sigue abierto, se retoma después). */
+  /**
+   * El cambio físico es de una persona: si cambia la clienta, se suelta (sigue
+   * abierto, se retoma después). Si se armó ANTES de elegir a la e/l (sin
+   * guardar todavía), se queda en la venta y se guarda a nombre de la e/l que se elija.
+   */
   function cambiarCliente(c: ClienteVenta) {
-    if (cambio && c.personaId !== cliente.personaId) setCambio(null);
+    if (cambio && !cambio.id) {
+      if (c.personaId && c.tipo !== 'publico') {
+        const piezas = cambio.piezas;
+        void guardarCambio(db, { id: null, cliente: c, piezas }, perfil, equipoActual()).then(r => {
+          if (r.error) setAviso(`No se pudo guardar el cambio físico a nombre de ${c.nombre}: ${r.error}`);
+          else setCambio({ id: r.id, piezas });
+        });
+      }
+    } else if (cambio && c.personaId !== cliente.personaId) setCambio(null);
     // Un segundo cambio es de la clienta del certificado; un primer cambio
     // toma los precios del cliente que se elija (con su descuento si es e/l).
     if (carrito.some(l => l.garantia?.numero === 2) && c.personaId !== cliente.personaId) {
@@ -369,13 +381,13 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta}>
                 Vaciar
               </button>
-              <button className="btn primario cobrar" onClick={() => setCobrando(true)} disabled={!hayVenta}>
+              <button className="btn primario cobrar" onClick={() => (cambio && !cambio.id ? setAviso('El cambio físico todavía no tiene dueña: elige a la emprendedora o líder antes de cobrar.') : setCobrando(true))} disabled={!hayVenta}>
                 Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
               </button>
             </AccionesModal>
             <div className="acciones-caja-mosaico">
               <span className="titulo-grupo">Cambios y garantías</span>
-              <button className="btn-mosaico" disabled={!cliente.personaId} title={!cliente.personaId ? 'Solo emprendedoras y líderes dadas de alta' : undefined} onClick={() => setExtra('cambio')}>
+              <button className="btn-mosaico" title={!cliente.personaId ? 'Puedes armarlo antes y elegir después a la emprendedora o líder' : undefined} onClick={() => setExtra('cambio')}>
                 <Icono d="M4 7h11l-3-3M20 17H9l3 3" /> <span>Cambio físico</span>{cambio && <small>{dinero(aFavor)}</small>}
               </button>
               <button className="btn-mosaico" onClick={() => setExtra('abiertos')}>
