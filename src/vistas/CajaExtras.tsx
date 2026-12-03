@@ -233,7 +233,7 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
           </form>
         )}
         <ul className="lineas">
-          {piezas.map(p => (
+          {[...piezas].reverse().map(p => ( // la última que se marcó, hasta arriba
             <li key={p.clave} className="linea">
               <div className="linea-desc">
                 <strong>{p.nombre}{p.variante ? ` · ${p.variante}` : ''}</strong>
