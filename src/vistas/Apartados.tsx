@@ -289,6 +289,31 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
             <div className="dato"><span>Pendientes de depósito</span><strong>{resumen.pendientes}</strong></div>
           </div>
 
+          {/* Pidieron usar su saldo a favor (no mandan comprobante): el equipo lo confirma aquí. */}
+          {(() => {
+            const conSaldo = ventanas.filter(v => (v.estado === 'pendiente_deposito' || v.estado === 'activa') && solicitudSaldo(v));
+            if (!conSaldo.length) return null;
+            return (
+              <div className="aviso-pendiente pidieron-saldo" role="status">
+                <strong>💳 Pidieron usar su saldo a favor ({conSaldo.length})</strong>
+                <p className="small muted">No mandan comprobante: revisa y confirma aquí. Se descuenta de su saldo al confirmar.</p>
+                <ul className="lista-garantia">
+                  {conSaldo.map(v => {
+                    const s = solicitudSaldo(v)!;
+                    return (
+                      <li key={v.id}>
+                        <span><strong>{v.usuarioNombre}</strong> · {dinero(s.monto)} para {s.para === 'deposito' ? 'el depósito' : 'liquidar sus piezas'}</span>
+                        <button className="btn primario mini" onClick={() => setModal(s.para === 'deposito' && v.estado === 'pendiente_deposito' ? { tipo: 'deposito', v } : { tipo: 'liquidar', v })}>
+                          Confirmar con su saldo
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })()}
+
           <div className="filtros">
             <input type="search" placeholder="Buscar por nombre o pieza…" value={busqueda} onChange={e => setBusqueda(e.target.value)} aria-label="Buscar apartado" />
             <select value={filtro} onChange={e => setFiltro(e.target.value as Filtro)} aria-label="Filtrar por estado">
