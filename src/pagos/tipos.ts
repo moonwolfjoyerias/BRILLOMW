@@ -31,7 +31,9 @@ export const TIPOS_BASE: TipoPago[] = [
   { id: 'regalo', nombre: 'Regalo', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
   { id: 'souvenir', nombre: 'Souvenir', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
   // Se registra en el ticket, pero no es dinero que entra.
-  { id: 'concesion', nombre: 'Concesión', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true }
+  { id: 'concesion', nombre: 'Concesión', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
+  // Se escanea su QR o se escribe el código; descuenta de su balance (el dinero entró al venderla).
+  { id: 'tarjeta_regalo', nombre: 'Tarjeta de regalo', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true }
 ];
 
 /** No son tipos de pago configurables (salen del cambio y del saldo de la e/l). */

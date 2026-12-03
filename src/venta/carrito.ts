@@ -1,4 +1,5 @@
 // Carrito y cobro de la caja. Funciones puras (sin Firebase) para probarlas.
+import { leerCodigo, METODO_TARJETA } from '../tarjetas/modelo';
 import { nombreTipo, pideReferencia } from '../pagos/tipos';
 import { precioMayoreo, type Producto } from '../pagina/producto';
 import type { Persona } from '../pagina/persona';
@@ -296,6 +297,8 @@ export interface PagoRegistrado {
   metodo: MetodoPago;
   monto: number;
   referencia: string | null;
+  /** Código de la tarjeta de regalo con que se pagó (metodo tarjeta_regalo). */
+  tarjetaRegalo?: string;
 }
 
 export type ResultadoPagos =
@@ -308,6 +311,10 @@ export const normalizarReferencia = (r: string) => r.trim().toUpperCase().replac
  * Valida los pagos contra el total. Solo el efectivo puede exceder (da
  * cambio); tarjeta y transferencia van exactas y con referencia.
  */
+const registrar = (p: PagoCaptura): PagoRegistrado => p.metodo === METODO_TARJETA
+  ? { metodo: p.metodo, monto: r2(p.monto), referencia: null, tarjetaRegalo: leerCodigo(p.referencia) }
+  : { metodo: p.metodo, monto: r2(p.monto), referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia) : null };
+
 export function validarPagos(total: number, capturados: PagoCaptura[], excedenteASaldo = false): ResultadoPagos {
   const pagos = capturados.filter(p => p.monto > 0);
   // Todo quedó cubierto con cambio físico o saldo a favor: no hay nada que cobrar.
@@ -318,6 +325,9 @@ export function validarPagos(total: number, capturados: PagoCaptura[], excedente
       return { ok: false, error: `Falta el número de referencia del pago con ${nombreMetodo(p.metodo).toLowerCase()}.` };
     }
   }
+  for (const p of pagos) {
+    if (p.metodo === METODO_TARJETA && leerCodigo(p.referencia).length < 6) return { ok: false, error: 'Escanea el QR de la tarjeta de regalo o escribe su código.' };
+  }
   const refs = pagos.filter(p => llevaReferencia(p.metodo)).map(p => `${p.metodo}_${normalizarReferencia(p.referencia)}`);
   if (new Set(refs).size !== refs.length) return { ok: false, error: 'Hay dos pagos con la misma referencia.' };
 
@@ -326,9 +336,9 @@ export function validarPagos(total: number, capturados: PagoCaptura[], excedente
   if (recibido < total) return { ok: false, error: `Faltan ${(total - recibido).toFixed(2)} por cobrar.` };
   // Lo que sobra se guarda como saldo a favor de la e/l: no hay cambio y
   // cada pago se registra completo (el dinero sí entró).
-  const sinDinero = r2(pagos.filter(p => ['gala', 'regalo', 'souvenir'].includes(p.metodo)).reduce((s, p) => s + p.monto, 0));
+  const sinDinero = r2(pagos.filter(p => ['gala', 'regalo', 'souvenir', 'concesion', METODO_TARJETA].includes(p.metodo)).reduce((s, p) => s + p.monto, 0));
   if (excedenteASaldo && recibido > total && sinDinero <= total) {
-    const registradosCompletos: PagoRegistrado[] = pagos.map(p => ({ metodo: p.metodo, monto: r2(p.monto), referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia) : null }));
+    const registradosCompletos: PagoRegistrado[] = pagos.map(registrar);
     return { ok: true, recibido, cambio: 0, excedente: r2(recibido - total), pagos: registradosCompletos };
   }
   if (noEfectivo > total) return { ok: false, error: 'Los pagos que no son en efectivo no pueden pasar del total (solo el efectivo da cambio). Si es emprendedora o líder, guarda lo que sobra como saldo a favor.' };
@@ -340,7 +350,7 @@ export function validarPagos(total: number, capturados: PagoCaptura[], excedente
   const efectivoNeto = r2(efectivoRecibido - cambio);
   const registrados: PagoRegistrado[] = pagos
     .filter(p => p.metodo !== 'efectivo')
-    .map(p => ({ metodo: p.metodo, monto: r2(p.monto), referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia) : null }));
+    .map(registrar);
   if (efectivoNeto > 0) registrados.unshift({ metodo: 'efectivo', monto: efectivoNeto, referencia: null });
 
   return { ok: true, recibido, cambio, excedente: 0, pagos: registrados };

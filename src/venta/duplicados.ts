@@ -12,6 +12,7 @@
 //     de …"), sale de compras y del historial, sus piezas regresan al
 //     inventario y el corte de hoy lleva el ajuste (como al editar un ticket).
 //   - No es doble: no se vuelve a sugerir.
+import { devolverTarjetasTx, leerTarjetasTx, usoDeTarjetas } from '../tarjetas/acciones';
 import {
   collection, doc, getDocs, query, runTransaction, where, type Firestore
 } from '../datos/firestore';
@@ -240,6 +241,8 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       const hoy = fechaLocal(ahora);
       const turnoRef = doc(db, COLECCION_TURNOS, idTurno(hoy, v.caja as IdCaja));
       const turno = await tx.get(turnoRef);
+      const usoTarj = usoDeTarjetas(v.pagos);
+      const saldosTarj = await leerTarjetasTx(tx, db, [...usoTarj.keys()]);
       const saldoAntes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
       if (saldoRef && saldoAntes + deltaSaldo < -0.001) throw new ErrorDuplicado(`Este ticket le guardó $${guardado.toFixed(2)} de saldo a favor que ya usó (le quedan $${saldoAntes.toFixed(2)}). Corrige su saldo primero.`);
 
@@ -287,6 +290,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
 
       // La venta queda cancelada; sale de compras, del historial de la e/l y libera sus referencias.
       tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora.toISOString(), motivo: motivo.trim() } });
+      devolverTarjetasTx(tx, db, usoTarj, saldosTarj, folio, perfil.nombre, ahora.toISOString());
       tx.delete(doc(db, COL_COMPRAS, idCompraVenta(folio)));
       if (indiceRef && indice?.exists()) {
         tx.set(indiceRef, { ...indice.data(), tickets: ((indice.data().tickets as ResumenTicket[]) ?? []).filter(t => t.folio !== folio) });
