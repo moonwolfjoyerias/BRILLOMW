@@ -1864,3 +1864,8 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 }
 .par-tickets { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 8px 0; }
 .ticket-par ul { padding-left: 1.1em; margin: 6px 0; }
+
+.lista-documentos { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.fila-documento { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--borde, rgba(127,127,127,.25)); background: transparent; color: inherit; cursor: pointer; }
+.fila-documento:hover { border-color: var(--morado, #8b4fd1); }
+.editar-movimiento { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; width: 100%; }

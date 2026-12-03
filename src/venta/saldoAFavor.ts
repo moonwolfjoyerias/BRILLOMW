@@ -92,6 +92,75 @@ export async function cambiarFechaSaldo(db: Firestore, movimientoId: string, fec
   }
 }
 
+export interface CambiosMovimiento { tipo: 'abono' | 'uso' | 'quitado'; monto: number; fecha: string; origen: string; folio: string; nota: string }
+
+const efecto = (tipo: string, monto: number) => (tipo === 'abono' ? 1 : -1) * (Number(monto) || 0);
+
+/**
+ * Administración edita un movimiento de saldo a favor (lo que entró o en qué
+ * se gastó): monto, fecha, tipo, origen, ticket y nota. El saldo de la e/l se
+ * recalcula solo con la diferencia; queda registro de quién cambió qué.
+ */
+export async function editarMovimientoSaldo(db: Firestore, m: MovimientoSaldo, c: CambiosMovimiento, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración edita el saldo a favor.';
+  const monto = Math.round((Number(c.monto) || 0) * 100) / 100;
+  if (monto <= 0) return 'El monto debe ser mayor a cero.';
+  if (!/^\d{4}-\d{2}-\d{2}/.test(c.fecha)) return 'Elige la fecha.';
+  return ajustarConMovimiento(db, m.personaId, perfil, equipo, async (tx, saldoAntes) => {
+    const ref = doc(db, COL_SALDO_MOVIMIENTOS, m.id);
+    const s = await tx.get(ref);
+    if (!s.exists()) throw new ErrorSaldo('Ese movimiento ya no existe.');
+    const antes = s.data() as MovimientoSaldo;
+    const delta = Math.round((efecto(c.tipo, monto) - efecto(antes.tipo, antes.monto)) * 100) / 100;
+    const fecha = c.fecha.length === 10 ? `${c.fecha}T12:00:00.000Z` : c.fecha;
+    tx.update(ref, {
+      tipo: c.tipo, monto, fecha, origen: c.origen || null, folio: c.folio.trim() || null, nota: c.nota.trim() || null,
+      fechaOriginal: (antes as { fechaOriginal?: string }).fechaOriginal ?? antes.fecha,
+      editado: { por: perfil.nombre, en: new Date().toISOString(), antes: { tipo: antes.tipo, monto: antes.monto, fecha: antes.fecha } }
+    });
+    return { delta, texto: `Movimiento de saldo editado (${antes.tipo} $${antes.monto} → ${c.tipo} $${monto}); saldo $${saldoAntes} → $${Math.round((saldoAntes + delta) * 100) / 100}` };
+  });
+}
+
+/** Administración borra un movimiento; el saldo se recalcula solo. */
+export async function borrarMovimientoSaldo(db: Firestore, m: MovimientoSaldo, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración edita el saldo a favor.';
+  return ajustarConMovimiento(db, m.personaId, perfil, equipo, async (tx, saldoAntes) => {
+    const ref = doc(db, COL_SALDO_MOVIMIENTOS, m.id);
+    const s = await tx.get(ref);
+    if (!s.exists()) throw new ErrorSaldo('Ese movimiento ya no existe.');
+    const antes = s.data() as MovimientoSaldo;
+    const delta = -efecto(antes.tipo, antes.monto);
+    tx.delete(ref);
+    return { delta, texto: `Movimiento de saldo borrado (${antes.tipo} $${antes.monto} del ${String(antes.fecha).slice(0, 10)}); saldo $${saldoAntes} → $${Math.round((saldoAntes + delta) * 100) / 100}` };
+  });
+}
+
+class ErrorSaldo extends Error {}
+
+async function ajustarConMovimiento(
+  db: Firestore, personaId: string, perfil: PerfilUsuario, equipo: string,
+  cambio: (tx: Parameters<Parameters<typeof runTransaction>[1]>[0], saldoAntes: number) => Promise<{ delta: number; texto: string }>
+): Promise<string | null> {
+  try {
+    await runTransaction(db, async tx => {
+      const saldoRef = doc(db, COL_SALDOS, personaId);
+      const ss = await tx.get(saldoRef);
+      const saldoAntes = Number(ss.exists() ? ss.data().saldo : 0) || 0;
+      const { delta, texto } = await cambio(tx, saldoAntes);
+      const saldo = Math.round((saldoAntes + delta) * 100) / 100;
+      if (saldo < 0) throw new ErrorSaldo(`El saldo quedaría negativo ($${saldo}). Revisa los demás movimientos.`);
+      if (delta) tx.set(saldoRef, { personaId, saldo, actualizadoEn: new Date().toISOString() }, { merge: true });
+      const reg = nuevoRegistroActividad(perfil, 'caja', 'editar_saldo_favor', conOrigen(texto, equipo), equipo, new Date());
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    if (e instanceof ErrorSaldo) return e.message;
+    return 'No se pudo guardar. Revisa la conexión.';
+  }
+}
+
 export async function leerMovimientosSaldo(db: Firestore, personaId: string): Promise<MovimientoSaldo[]> {
   const s = await getDocs(query(collection(db, COL_SALDO_MOVIMIENTOS), where('personaId', '==', personaId)));
   return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<MovimientoSaldo, 'id'>) }));

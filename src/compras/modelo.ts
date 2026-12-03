@@ -10,6 +10,7 @@
 //   pz__<ventanaId>__<piezaId>  confirmación (o rechazo) de una pieza liquidada
 //   vt__<folio>                 compra en la caja de BRILLO
 // `fechaCuenta` es la fecha en que la compra suma (quincena y mes).
+import { saldoCuentaEn, saldoCuentaGlobal } from '../venta/saldoCuentaEstado';
 import { metodosQueCuentan } from '../pagos/tipos';
 import type { Pieza, Ventana } from '../apartados/modelo';
 import type { LineaVendida } from '../venta/registrarVenta';
@@ -147,8 +148,8 @@ export function docPieza(
     personaId: r.ventana.usuarioId,
     personaNombre: r.ventana.usuarioNombre,
     producto: r.pieza.producto,
-    // Lo pagado con saldo a favor no cuenta como compra.
-    monto: Math.max(0, Math.round(((Number(r.pieza.total) || 0) - (r.pieza.pagos ?? []).filter(x => x.metodo === 'saldo_favor').reduce((t, x) => t + (Number(x.monto) || 0), 0)) * 100) / 100),
+    // Lo pagado con saldo a favor cuenta, salvo que Administración lo haya apagado.
+    monto: saldoCuentaGlobal() ? (Number(r.pieza.total) || 0) : Math.max(0, Math.round(((Number(r.pieza.total) || 0) - (r.pieza.pagos ?? []).filter(x => x.metodo === 'saldo_favor').reduce((t, x) => t + (Number(x.monto) || 0), 0)) * 100) / 100),
     estado,
     fechaCuenta: estado === 'confirmada' ? (origen === 'brillo' ? r.fechaLiquidacion : fechaCuentaAlConfirmar(r.fechaLiquidacion, ahora)) : null,
     fechaLiquidacion: r.fechaLiquidacion,
@@ -182,7 +183,7 @@ export const METODOS_QUE_CUENTAN = ['efectivo', 'tarjeta', 'transferencia'] as c
  * efectivo, tarjeta o transferencia (Gala, Regalo y Souvenir no cuentan).
  * null si la venta no es a una e/l o no cuenta nada.
  */
-export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]; totales: Totales; pagos: PagoRegistrado[] }): { normal: number; souvenir: number } | null {
+export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]; totales: Totales; pagos: PagoRegistrado[]; saldoCuenta?: boolean | null }): { normal: number; souvenir: number } | null {
   if (v.cliente.tipo === 'publico' || !v.cliente.personaId) return null;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   let normal = 0;
@@ -197,9 +198,9 @@ export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]
     if (l.material === 'souvenirs') souvenir += l.importe;
     else normal += l.importe;
   });
-  // Cuentan los tipos de pago marcados así en Tipos de pago (por omisión efectivo, tarjeta y transferencia).
-  // Lo pagado con saldo a favor NO cuenta (ni para comisiones, rango, constancia ni rifa).
-  const cuentan: string[] = metodosQueCuentan().filter(m => m !== 'saldo_favor');
+  // Cuentan los tipos de pago marcados así en Tipos de pago (por omisión efectivo, tarjeta y transferencia)
+  // y lo pagado con saldo a favor, salvo que Administración diga que no (general o en este ticket).
+  const cuentan: string[] = [...metodosQueCuentan().filter(m => m !== 'saldo_favor'), ...(saldoCuentaEn(v) ? ['saldo_favor'] : [])];
   const pagado = v.pagos.filter(p => cuentan.includes(p.metodo)).reduce((s, p) => s + p.monto, 0); // el efectivo ya viene neto (sin el cambio)
   const factor = v.totales.total > 0 ? Math.max(0, Math.min(1, pagado / v.totales.total)) : 0;
   normal = r2(normal * factor);

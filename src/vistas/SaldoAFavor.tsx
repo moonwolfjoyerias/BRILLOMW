@@ -14,7 +14,9 @@ import { fechaTicket } from '../venta/ticketFormato';
 import { anchoGuardado } from '../venta/imprimir';
 import {
   abonarSaldo,
+  borrarMovimientoSaldo,
   cambiarFechaSaldo,
+  editarMovimientoSaldo,
   partesDelSaldo,
   abonosRecientes,
   leerMovimientosSaldo,
@@ -98,6 +100,8 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
   const ordenados = (movs ?? []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
   const partes = movs ? partesDelSaldo(movs, saldo) : [];
   const [fechaDe, setFechaDe] = useState<string | null>(null);
+  const [editandoMov, setEditandoMov] = useState<string | null>(null);
+  const [borrando, setBorrando] = useState<string | null>(null);
   const [fechaNueva, setFechaNueva] = useState('');
   const recargar = () => leerMovimientosSaldo(db, personaId).then(setMovs).catch(() => {});
 
@@ -139,19 +143,48 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
       )}
       {movs && (
         ordenados.length ? (
+          <>
+          <p className="small muted">
+            Desde {fechaTicket([...ordenados].reverse().find(m => m.tipo === 'abono')?.fecha ?? ordenados[ordenados.length - 1].fecha)} ·
+            {' '}entró {MXN.format(ordenados.filter(m => m.tipo === 'abono').reduce((t, m) => t + m.monto, 0))} ·
+            {' '}usó {MXN.format(ordenados.filter(m => m.tipo === 'uso').reduce((t, m) => t + m.monto, 0))}
+            {ordenados.some(m => m.tipo === 'quitado') ? ` · quitado ${MXN.format(ordenados.filter(m => m.tipo === 'quitado').reduce((t, m) => t + m.monto, 0))}` : ''}
+          </p>
           <ul className="lineas">
-            {ordenados.slice(0, 12).map(m => (
+            {ordenados.map(m => (
+              editandoMov === m.id ? (
+                <li key={m.id} className="linea"><EditarMovimiento m={m} perfil={perfil} onListo={() => { setEditandoMov(null); void recargar(); }} /></li>
+              ) : (
               <li key={m.id} className="linea">
                 <div>
-                  <strong>{m.tipo === 'abono' ? ORIGENES_SALDO[origenDe(m) ?? 'otro'] : m.tipo === 'uso' ? 'Se usó en una compra' : m.tipo === 'quitado' ? 'Quitado por Administración' : 'Ajuste'}</strong>
+                  <strong>{m.tipo === 'abono' ? ORIGENES_SALDO[origenDe(m) ?? 'otro'] : m.tipo === 'uso' ? (m.folio ? `Se usó en el ticket ${m.folio}` : 'Se usó en una compra') : m.tipo === 'quitado' ? 'Quitado por Administración' : 'Ajuste'}</strong>
                   <span className="muted small bloque">
-                    {fechaTicket(m.fecha)}{m.folio ? ` · Ticket ${m.folio}` : ''}{m.referencia ? ` · Ref. ${m.referencia}` : ''} · {m.por}{m.nota ? ` · ${m.nota}` : ''}
+                    {fechaTicket(m.fecha)}{m.tipo !== 'uso' && m.folio ? ` · Ticket ${m.folio}` : ''}{m.referencia ? ` · Ref. ${m.referencia}` : ''} · {m.por}{m.nota ? ` · ${m.nota}` : ''}
                   </span>
+                  {perfil.rol === 'admin' && (
+                    <span className="en-linea">
+                      <button type="button" className="btn mini" onClick={() => setEditandoMov(m.id)}>Editar</button>
+                      {borrando === m.id ? (
+                        <>
+                          <span className="small">¿Borrar? El saldo se recalcula.</span>
+                          <button type="button" className="btn mini peligro" onClick={async () => {
+                            const err = await borrarMovimientoSaldo(db, m, perfil, equipoActual());
+                            setBorrando(null);
+                            if (err) return setError(err);
+                            void recargar();
+                          }}>Sí, borrar</button>
+                          <button type="button" className="btn mini" onClick={() => setBorrando(null)}>No</button>
+                        </>
+                      ) : <button type="button" className="btn mini peligro" onClick={() => setBorrando(m.id)}>Borrar</button>}
+                    </span>
+                  )}
                 </div>
                 <strong className="linea-importe">{m.tipo === 'uso' || m.tipo === 'quitado' ? '−' : '+'}{MXN.format(m.monto)}</strong>
               </li>
+              )
             ))}
           </ul>
+          </>
         ) : <p className="muted">Todavía no tiene movimientos de saldo a favor.</p>
       )}
       {agregando ? (
@@ -172,6 +205,50 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
         </AccionesModal>
       )}
     </MarcoModal>
+  );
+}
+
+const ORIGENES_EDITABLES: Record<string, string> = { ...ORIGENES_SALDO, excedente: 'Pagó de más (transferencia)', edicion_ticket: 'Ajuste por edición de ticket' };
+
+/** Administración edita un movimiento: tipo, monto, fecha, de dónde vino, ticket y nota (el saldo se recalcula). */
+function EditarMovimiento({ m, perfil, onListo }: { m: MovimientoSaldo; perfil: PerfilUsuario; onListo: () => void }) {
+  const [tipo, setTipo] = useState<'abono' | 'uso' | 'quitado'>(m.tipo === 'abono' || m.tipo === 'quitado' ? m.tipo : 'uso');
+  const [monto, setMonto] = useState(String(m.monto));
+  const [fecha, setFecha] = useState(String(m.fecha).slice(0, 10));
+  const [origen, setOrigen] = useState(String(m.origen ?? (m.tipo === 'abono' ? origenDe(m) ?? 'otro' : '')));
+  const [folio, setFolio] = useState(m.folio ?? '');
+  const [nota, setNota] = useState(m.nota ?? '');
+  const { enviando, error, enviar } = useEnvio();
+  return (
+    <div className="editar-movimiento" data-sin-confirmar>
+      <label className="campo"><span>Tipo</span>
+        <select value={tipo} onChange={e => setTipo(e.target.value as typeof tipo)}>
+          <option value="abono">Entró saldo</option>
+          <option value="uso">Se usó en una compra</option>
+          <option value="quitado">Quitado por Administración</option>
+        </select>
+      </label>
+      <label className="campo"><span>Monto</span><input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} /></label>
+      <label className="campo"><span>Fecha</span><input type="date" value={fecha} onChange={e => setFecha(e.target.value)} /></label>
+      {tipo === 'abono' && (
+        <label className="campo"><span>De dónde vino</span>
+          <select value={origen} onChange={e => setOrigen(e.target.value)}>
+            {Object.entries(ORIGENES_EDITABLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="campo"><span>Ticket (folio)</span><input value={folio} onChange={e => setFolio(e.target.value)} placeholder="26-200-000123" /></label>
+      <label className="campo"><span>Nota</span><input value={nota} onChange={e => setNota(e.target.value)} maxLength={200} /></label>
+      {error && <p className="error small">{error}</p>}
+      <span className="en-linea">
+        <button type="button" className="btn mini" onClick={onListo} disabled={enviando}>No guardar</button>
+        <button type="button" className="btn mini primario" disabled={enviando} onClick={() => void enviar(async () => {
+          const err = await editarMovimientoSaldo(db, m, { tipo, monto: leerMonto(monto) ?? 0, fecha, origen: tipo === 'abono' ? origen : '', folio, nota }, perfil, equipoActual());
+          if (!err) onListo();
+          return err;
+        })}>{enviando ? 'Guardando…' : 'Guardar'}</button>
+      </span>
+    </div>
   );
 }
 

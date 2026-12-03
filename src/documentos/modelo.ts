@@ -5,12 +5,13 @@ import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { CambioFisico } from '../venta/cambios';
 import type { Garantia } from '../venta/garantias';
 
-export type TipoDocumento = 'ventas' | 'cambios' | 'garantias' | 'cortes' | 'reportes';
+export type TipoDocumento = 'ventas' | 'cambios' | 'garantias' | 'cortes' | 'saldos' | 'reportes';
 export const TIPOS_DOCUMENTO: Record<TipoDocumento, string> = {
   ventas: 'Tickets de venta',
   cambios: 'Cambios físicos',
   garantias: 'Garantías',
   cortes: 'Cortes de caja',
+  saldos: 'Saldos a favor',
   reportes: 'Reportes'
 };
 /** Rango máximo por búsqueda (días), para cuidar las lecturas. */

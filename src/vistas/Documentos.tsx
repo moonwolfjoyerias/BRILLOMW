@@ -2,6 +2,7 @@
 // de fechas: ventas (también canceladas), cambios físicos, garantías y
 // cortes. Cada ticket se abre, se reimprime y (Administración, el mismo
 // día) se cancela, igual que en Caja → Ventas.
+import { SaldosDocumentos } from './SaldosDocumentos';
 import { BotonRegresarInventario } from './RegresarInventario';
 import { useState, type FormEvent } from 'react';
 import { collection, getDocs, limit, query, where } from '../datos/firestore';
@@ -74,9 +75,9 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
           getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)))
         ]);
         setRes({ tipo, ventas: sv.docs.map(d => d.data() as VentaRegistrada), turnos: st.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
-      } else {
+      } else if (tipo === 'cortes') {
         const s = await getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)));
-        setRes({ tipo, datos: s.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
+        setRes({ tipo: 'cortes', datos: s.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
       }
     } catch {
       setError('No se pudo buscar. Revisa la conexión.');
@@ -103,11 +104,12 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
           <button key={t} className={tipo === t ? 'nav-boton activo' : 'nav-boton'} onClick={() => { setTipo(t); setRes(null); }}>{TIPOS_DOCUMENTO[t]}</button>
         ))}
       </nav>
-      <form className="filtros-estadisticas" onSubmit={buscar}>
+      {tipo === 'saldos' && <SaldosDocumentos perfil={perfil} />}
+      {tipo !== 'saldos' && <form className="filtros-estadisticas" onSubmit={buscar}>
         <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta} onChange={e => setDesde(e.target.value)} /></label>
         <label className="campo"><span>Hasta</span><input type="date" value={hasta} max={hoy} onChange={e => setHasta(e.target.value)} /></label>
         <button className="btn primario" type="submit" disabled={buscando}>{buscando ? 'Buscando…' : 'Buscar'}</button>
-      </form>
+      </form>}
       {error && <p className="error">{error}</p>}
       {res?.tipo === 'reportes' && <Reportes ventas={res.ventas} turnos={res.turnos} desde={desde} hasta={hasta} />}
       {res && res.tipo !== 'reportes' && (
