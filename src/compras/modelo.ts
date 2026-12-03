@@ -147,7 +147,8 @@ export function docPieza(
     personaId: r.ventana.usuarioId,
     personaNombre: r.ventana.usuarioNombre,
     producto: r.pieza.producto,
-    monto: Number(r.pieza.total) || 0,
+    // Lo pagado con saldo a favor no cuenta como compra.
+    monto: Math.max(0, Math.round(((Number(r.pieza.total) || 0) - (r.pieza.pagos ?? []).filter(x => x.metodo === 'saldo_favor').reduce((t, x) => t + (Number(x.monto) || 0), 0)) * 100) / 100),
     estado,
     fechaCuenta: estado === 'confirmada' ? (origen === 'brillo' ? r.fechaLiquidacion : fechaCuentaAlConfirmar(r.fechaLiquidacion, ahora)) : null,
     fechaLiquidacion: r.fechaLiquidacion,
@@ -196,9 +197,9 @@ export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]
     if (l.material === 'souvenirs') souvenir += l.importe;
     else normal += l.importe;
   });
-  // Cuentan los tipos de pago marcados así en Tipos de pago (por omisión efectivo, tarjeta y transferencia)
-  // y lo pagado con saldo a favor (por ejemplo, comisiones guardadas como saldo): sí es compra.
-  const cuentan: string[] = [...metodosQueCuentan(), 'saldo_favor'];
+  // Cuentan los tipos de pago marcados así en Tipos de pago (por omisión efectivo, tarjeta y transferencia).
+  // Lo pagado con saldo a favor NO cuenta (ni para comisiones, rango, constancia ni rifa).
+  const cuentan: string[] = metodosQueCuentan().filter(m => m !== 'saldo_favor');
   const pagado = v.pagos.filter(p => cuentan.includes(p.metodo)).reduce((s, p) => s + p.monto, 0); // el efectivo ya viene neto (sin el cambio)
   const factor = v.totales.total > 0 ? Math.max(0, Math.min(1, pagado / v.totales.total)) : 0;
   normal = r2(normal * factor);

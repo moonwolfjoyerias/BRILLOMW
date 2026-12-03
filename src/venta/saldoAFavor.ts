@@ -43,6 +43,55 @@ export function abonosRecientes(movs: MovimientoSaldo[], cuantos = 8): Movimient
   return movs.filter(m => m.tipo === 'abono').sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, cuantos);
 }
 
+export interface ParteSaldo { id: string; monto: number; fecha: string | null; origen: string; folio?: string; editable: boolean }
+
+const NOMBRE_ORIGEN: Record<string, string> = { ...ORIGENES_SALDO, excedente: 'Pagó de más (transferencia)', edicion_ticket: 'Ajuste por edición de ticket' };
+
+/**
+ * De dónde viene el saldo que tiene hoy, con la fecha de cada parte: lo que se
+ * usó o se quitó se descuenta de lo más viejo primero. Si los movimientos no
+ * alcanzan a explicar todo el saldo (saldos de antes), sale una parte "sin fecha".
+ */
+export function partesDelSaldo(movs: MovimientoSaldo[], saldo: number): ParteSaldo[] {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const abonos = movs.filter(m => m.tipo === 'abono').sort((a, b) => a.fecha.localeCompare(b.fecha))
+    .map(m => ({ id: m.id, monto: Number(m.monto) || 0, fecha: m.fecha, origen: NOMBRE_ORIGEN[m.origen ?? ''] ?? ORIGENES_SALDO[origenDe(m) ?? 'otro'], folio: m.folio, editable: true }));
+  let salidas = r2(movs.filter(m => m.tipo !== 'abono').reduce((t, m) => t + (Number(m.monto) || 0), 0));
+  for (const a of abonos) {
+    const menos = Math.min(a.monto, salidas);
+    a.monto = r2(a.monto - menos);
+    salidas = r2(salidas - menos);
+  }
+  const partes: ParteSaldo[] = abonos.filter(a => a.monto > 0);
+  const explicado = r2(partes.reduce((t, p) => t + p.monto, 0));
+  if (r2(saldo - explicado) > 0) partes.unshift({ id: 'sin-fecha', monto: r2(saldo - explicado), fecha: null, origen: 'Saldo anterior (sin movimiento registrado)', editable: false });
+  else if (explicado > saldo) {
+    // Hay menos saldo del que explican los movimientos: se recorta de lo más viejo.
+    let sobra = r2(explicado - saldo);
+    for (const p of partes) { const m = Math.min(p.monto, sobra); p.monto = r2(p.monto - m); sobra = r2(sobra - m); }
+  }
+  return partes.filter(p => p.monto > 0).sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''));
+}
+
+/** Administración corrige la fecha de un abono de saldo a favor (queda la fecha original y quién la cambió). */
+export async function cambiarFechaSaldo(db: Firestore, movimientoId: string, fecha: string, perfil: PerfilUsuario): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración cambia la fecha del saldo a favor.';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return 'Elige una fecha.';
+  try {
+    await runTransaction(db, async tx => {
+      const ref = doc(db, COL_SALDO_MOVIMIENTOS, movimientoId);
+      const s = await tx.get(ref);
+      if (!s.exists()) throw new Error('no existe');
+      const antes = String(s.data().fecha ?? '');
+      const nueva = `${fecha}T12:00:00.000Z`;
+      tx.update(ref, { fecha: nueva, fechaOriginal: s.data().fechaOriginal ?? antes, fechaCambiadaPor: perfil.nombre, fechaCambiadaEn: new Date().toISOString() });
+    });
+    return null;
+  } catch {
+    return 'No se pudo cambiar la fecha. Revisa la conexión.';
+  }
+}
+
 export async function leerMovimientosSaldo(db: Firestore, personaId: string): Promise<MovimientoSaldo[]> {
   const s = await getDocs(query(collection(db, COL_SALDO_MOVIMIENTOS), where('personaId', '==', personaId)));
   return s.docs.map(d => ({ id: d.id, ...(d.data() as Omit<MovimientoSaldo, 'id'>) }));

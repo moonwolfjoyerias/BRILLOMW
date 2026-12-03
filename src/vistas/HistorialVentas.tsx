@@ -3,7 +3,7 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
-import { anularDuplicado, bloqueoFusion, fusionarDuplicado, marcarNoDuplicado, planFusion, useDuplicados, type ParDuplicado } from '../venta/duplicados';
+import { anularTicket, marcarNoDuplicado, quedarmeCon, useDuplicados, type ParDuplicado } from '../venta/duplicados';
 import { AccionesModal, MarcoModal } from './Modal';
 import { useRef, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from '../datos/firestore';
@@ -194,7 +194,9 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
           <form className="campo" onSubmit={async e => {
             e.preventDefault();
             setEnviando(true);
-            const err = await cancelarVenta(db, venta.folio, motivo, hoy, perfil, equipoActual());
+            // Del día y con la caja abierta: cancelación normal. Si no (otro día o caja cerrada), se anula con ajuste al corte de hoy.
+            let err = venta.fechaDia === hoy ? await cancelarVenta(db, venta.folio, motivo, hoy, perfil, equipoActual()) : 'otro día';
+            if (err && /otro día|ya se cerró|Solo se cancelan/.test(err)) err = await anularTicket(db, venta.folio, motivo, perfil, equipoActual());
             setEnviando(false);
             if (err) return setError(err);
             setCancelando(false);
@@ -220,7 +222,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             {venta.estado === 'completada' && puedeEditarVentas(perfil.rol) && (
               <button className="btn" onClick={() => { setEditado(false); setEditando(true); }}>Editar ticket</button>
             )}
-            {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && venta.fechaDia === hoy && (
+            {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>
             )}
             {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />}
@@ -245,7 +247,7 @@ export function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
   return (
     <>
       <div className="aviso-pendiente" role="status">
-        <strong>Hay {pares.length} ticket{pares.length === 1 ? '' : 's'} que parece{pares.length === 1 ? '' : 'n'} doble{pares.length === 1 ? '' : 's'}:</strong> piezas que ya se habían pagado en la página y se volvieron a cobrar en la caja.
+        <strong>Hay {pares.length} ticket{pares.length === 1 ? '' : 's'} que parece{pares.length === 1 ? '' : 'n'} repetido{pares.length === 1 ? '' : 's'}:</strong> la misma compra registrada dos veces (pagada en la página y cobrada otra vez en la tienda).
         {' '}<button className="btn primario mini" onClick={() => setAbierto(true)}>Revisar</button>
       </div>
       {abierto && <ModalDobles pares={pares} perfil={perfil} onCambio={recargar} onCerrar={() => setAbierto(false)} />}
@@ -253,66 +255,70 @@ export function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
   );
 }
 
+function TicketDelPar({ v, titulo, ocupado, onQuedar }: { v: VentaRegistrada; titulo: string; ocupado: boolean; onQuedar: () => void }) {
+  return (
+    <div className="tarjeta ticket-par">
+      <p className="small muted">{titulo}</p>
+      <strong>{v.folio}</strong>
+      <p className="small">{nombreCajaDe(v.caja)} · {fechaTicket(v.fechaLocal)} · cobró {v.cobradoPor?.nombre ?? '—'}</p>
+      <ul className="small">
+        {v.lineas.map((l, i) => <li key={i}>{l.cantidad > 1 ? `${l.cantidad} × ` : ''}{l.descripcion} <strong>{pesosMx(l.importe)}</strong></li>)}
+      </ul>
+      <p className="small">Total <strong>{pesosMx(v.totales.total)}</strong> · {v.pagos.map(p => `${p.metodo === 'saldo_favor' ? 'saldo a favor' : p.metodo}${p.referencia ? ` (${p.referencia})` : ''} ${pesosMx(p.monto)}`).join(' · ')}</p>
+      <button className="btn primario" disabled={ocupado} onClick={onQuedar}>Quedarme con este</button>
+    </div>
+  );
+}
+
+const nombreCajaDe = (c: string) => (c === 'caja1' ? 'Caja 1' : c === 'caja2' ? 'Caja 2' : c === 'en_linea' ? 'Caja en línea' : c);
+
 function ModalDobles({ pares, perfil, onCambio, onCerrar }: { pares: ParDuplicado[]; perfil: PerfilUsuario; onCambio: () => void; onCerrar: () => void }) {
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [confirmar, setConfirmar] = useState<{ par: ParDuplicado; accion: 'fusionar' | 'anular' } | null>(null);
-  const hacer = async (par: ParDuplicado, accion: 'fusionar' | 'anular' | 'no') => {
+  const [confirmar, setConfirmar] = useState<{ par: ParDuplicado; conservar: 'linea' | 'caja' } | null>(null);
+  const hacer = async (par: ParDuplicado, que: 'linea' | 'caja' | 'no') => {
     setOcupado(par.caja.folio);
     setError(null);
-    const err = accion === 'fusionar' ? await fusionarDuplicado(db, par, perfil, equipoActual())
-      : accion === 'anular' ? await anularDuplicado(db, par, perfil, equipoActual())
-      : await marcarNoDuplicado(db, par);
+    const err = que === 'no' ? await marcarNoDuplicado(db, par) : await quedarmeCon(db, par, que, perfil, equipoActual());
     setOcupado(null);
     setConfirmar(null);
     if (err) return setError(err);
-    setAviso(accion === 'fusionar' ? `Listo: el ticket ${par.caja.folio} quedó sin las piezas ya pagadas.` : accion === 'anular' ? `Listo: el ticket ${par.caja.folio} quedó anulado.` : 'Listo: ese par ya no se volverá a sugerir.');
+    const queda = que === 'linea' ? par.linea.folio : par.caja.folio;
+    const sale = que === 'linea' ? par.caja.folio : par.linea.folio;
+    setAviso(que === 'no' ? 'Listo: ese par ya no se volverá a sugerir.' : `Listo: se quedó el ticket ${queda} y el ${sale} quedó cancelado (sigue en el historial).`);
     onCambio();
   };
   return (
-    <MarcoModal titulo="Tickets dobles" onCerrar={onCerrar} sinConfirmar clase="modal-amplio">
-      <p className="muted small">Cada par es el ticket de la <strong>Caja en línea</strong> (el pago real por transferencia) y el ticket de la caja donde se volvió a cobrar. Nunca se borra nada: lo anulado queda en el historial como cancelado, y el corte de hoy lleva el ajuste.</p>
+    <MarcoModal titulo="Tickets repetidos" onCerrar={onCerrar} sinConfirmar clase="modal-amplio">
+      <p className="muted small">Cada par es la misma compra registrada dos veces. Elige el ticket que se queda: el otro se cancela (no se borra, queda en el historial como cancelado), sale de compras y ventas, y el corte de hoy lleva el ajuste.</p>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!pares.length && <p className="muted">Ya no hay tickets dobles.</p>}
+      {!pares.length && <p className="muted">Ya no hay tickets repetidos.</p>}
       <ul className="lista-dobles">
-        {pares.map(par => {
-          const plan = planFusion(par.caja, par.repetidas);
-          const bloqueo = plan ? bloqueoFusion(par.caja) : null;
-          return (
-            <li key={`${par.linea.folio}-${par.caja.folio}`} className="tarjeta">
-              <strong>{par.caja.cliente.nombre}</strong>
-              <p className="small">
-                Pagado en la página: ticket <strong>{par.linea.folio}</strong> ({par.linea.fechaDia}, {pesosMx(par.linea.totales.total)})<br />
-                Cobrado otra vez en {par.caja.caja === 'caja1' ? 'Caja 1' : par.caja.caja === 'caja2' ? 'Caja 2' : par.caja.caja}: ticket <strong>{par.caja.folio}</strong> ({par.caja.fechaDia}, {pesosMx(par.caja.totales.total)})
-              </p>
-              {par.porTotal
-                ? <p className="small"><strong>Mismo total y misma e/l</strong>, aunque las piezas se registraron distinto. Revisa los dos tickets antes de decidir: al fusionar o anular se quita todo el ticket de la caja.</p>
-                : <p className="small">Piezas repetidas: {par.repetidas.map(r => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.descripcion}`).join(', ')}</p>}
-              <p className="small muted">
-                {plan
-                  ? bloqueo ? `Fusionar no se puede automático (${bloqueo.toLowerCase()}): edita el ticket a mano o anúlalo.` : `Al fusionar, el ticket ${par.caja.folio} queda con lo que sí se compró en la caja: ${pesosMx(plan.total)}.`
-                  : `Todo el ticket ${par.caja.folio} estaba pagado: fusionar lo anula.`}
-              </p>
-              {confirmar?.par === par ? (
-                <div className="confirmar-peligro">
-                  <p>{confirmar.accion === 'fusionar' ? '¿Fusionar? Se quitan del ticket de la caja las piezas ya pagadas (regresan al inventario) y se ajustan compra y corte.' : `¿Anular el ticket ${par.caja.folio}? Sale de compras y ventas, sus piezas regresan al inventario y el corte de hoy lleva el ajuste.`}</p>
-                  <div className="acciones">
-                    <button className="btn" onClick={() => setConfirmar(null)} disabled={!!ocupado}>No</button>
-                    <button className="btn primario" onClick={() => void hacer(par, confirmar.accion)} disabled={!!ocupado}>{ocupado ? 'Guardando…' : 'Sí'}</button>
-                  </div>
+        {pares.map(par => (
+          <li key={`${par.linea.folio}-${par.caja.folio}`} className="tarjeta">
+            <strong>{par.caja.cliente.nombre}</strong>
+            {par.porTotal && <p className="small">Mismo total y misma e/l, aunque las piezas se registraron distinto: revisa bien.</p>}
+            {confirmar?.par === par ? (
+              <div className="confirmar-peligro">
+                <p>¿Quedarte con el ticket <strong>{confirmar.conservar === 'linea' ? par.linea.folio : par.caja.folio}</strong> y cancelar el <strong>{confirmar.conservar === 'linea' ? par.caja.folio : par.linea.folio}</strong>?</p>
+                <div className="acciones">
+                  <button className="btn" onClick={() => setConfirmar(null)} disabled={!!ocupado}>No</button>
+                  <button className="btn primario" onClick={() => void hacer(par, confirmar.conservar)} disabled={!!ocupado}>{ocupado ? 'Guardando…' : 'Sí'}</button>
                 </div>
-              ) : (
-                <div className="acciones izquierda">
-                  <button className="btn primario" disabled={!!ocupado || !!bloqueo} onClick={() => setConfirmar({ par, accion: 'fusionar' })}>Fusionar</button>
-                  <button className="btn peligro" disabled={!!ocupado} onClick={() => setConfirmar({ par, accion: 'anular' })}>Anular el de la caja</button>
-                  <button className="btn" disabled={!!ocupado} onClick={() => void hacer(par, 'no')}>No es doble</button>
+              </div>
+            ) : (
+              <>
+                <div className="par-tickets">
+                  <TicketDelPar v={par.linea} titulo="Pagado en la página" ocupado={!!ocupado} onQuedar={() => setConfirmar({ par, conservar: 'linea' })} />
+                  <TicketDelPar v={par.caja} titulo="Cobrado en la tienda" ocupado={!!ocupado} onQuedar={() => setConfirmar({ par, conservar: 'caja' })} />
                 </div>
-              )}
-            </li>
-          );
-        })}
+                <button className="btn mini" disabled={!!ocupado} onClick={() => void hacer(par, 'no')}>No es repetido</button>
+              </>
+            )}
+          </li>
+        ))}
       </ul>
     </MarcoModal>
   );

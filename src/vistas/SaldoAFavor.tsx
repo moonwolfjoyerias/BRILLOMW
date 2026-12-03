@@ -14,6 +14,8 @@ import { fechaTicket } from '../venta/ticketFormato';
 import { anchoGuardado } from '../venta/imprimir';
 import {
   abonarSaldo,
+  cambiarFechaSaldo,
+  partesDelSaldo,
   abonosRecientes,
   leerMovimientosSaldo,
   origenDe,
@@ -94,12 +96,47 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
   }, [personaId, saldo]);
 
   const ordenados = (movs ?? []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const partes = movs ? partesDelSaldo(movs, saldo) : [];
+  const [fechaDe, setFechaDe] = useState<string | null>(null);
+  const [fechaNueva, setFechaNueva] = useState('');
+  const recargar = () => leerMovimientosSaldo(db, personaId).then(setMovs).catch(() => {});
 
   return (
     <MarcoModal titulo={`Saldo a favor · ${cliente.nombre}`} onCerrar={onCerrar}>
       <p className="saldo-grande">{MXN.format(saldo)} <span className="muted small">disponible</span></p>
       {error && <p className="error">{error}</p>}
       {!movs && !error && <p className="muted">Cargando movimientos…</p>}
+      {partes.length > 0 && (
+        <>
+          <h3>De dónde viene su saldo</h3>
+          <ul className="lineas">
+            {partes.map(p => (
+              <li key={p.id} className="linea">
+                <div>
+                  <strong>{p.origen}</strong>
+                  <span className="muted small bloque">{p.fecha ? fechaTicket(p.fecha) : 'Sin fecha'}{p.folio ? ` · Ticket ${p.folio}` : ''}</span>
+                  {perfil.rol === 'admin' && p.editable && (fechaDe === p.id ? (
+                    <span className="en-linea">
+                      <input type="date" value={fechaNueva} onChange={e => setFechaNueva(e.target.value)} aria-label="Nueva fecha" />
+                      <button type="button" className="btn mini primario" onClick={async () => {
+                        const err = await cambiarFechaSaldo(db, p.id, fechaNueva, perfil);
+                        if (err) return setError(err);
+                        setFechaDe(null);
+                        void recargar();
+                      }}>Guardar fecha</button>
+                      <button type="button" className="btn mini" onClick={() => setFechaDe(null)}>No</button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn mini" onClick={() => { setFechaDe(p.id); setFechaNueva((p.fecha ?? '').slice(0, 10)); }}>Cambiar fecha</button>
+                  ))}
+                </div>
+                <strong className="linea-importe">{MXN.format(p.monto)}</strong>
+              </li>
+            ))}
+          </ul>
+          <h3>Movimientos</h3>
+        </>
+      )}
       {movs && (
         ordenados.length ? (
           <ul className="lineas">

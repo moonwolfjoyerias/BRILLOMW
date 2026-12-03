@@ -17,6 +17,8 @@ import {
 } from '../datos/firestore';
 import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte, type IdCaja } from '../caja/turno';
 import { COL_COMPRAS, idCompraVenta } from '../compras/modelo';
+import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from './cambios';
+import { COL_GARANTIAS, type Garantia } from './garantias';
 import { nuevoRegistroActividad, conOrigen } from '../pagina/actividad';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -184,11 +186,28 @@ export async function fusionarDuplicado(db: Firestore, par: ParDuplicado, perfil
 
 class ErrorDuplicado extends Error {}
 
-/** Anula el ticket de la caja (queda cancelado, no se borra) y lleva el ajuste al corte de hoy. */
-export async function anularDuplicado(db: Firestore, par: ParDuplicado, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  if (perfil.rol !== 'admin') return 'Solo Administración anula tickets dobles.';
-  const folio = par.caja.folio;
+/** Tickets repetidos: se queda el que elige Administración y el otro se anula. */
+export function quedarmeCon(db: Firestore, par: ParDuplicado, conservar: 'linea' | 'caja', perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const queda = conservar === 'linea' ? par.linea : par.caja;
+  const sale = conservar === 'linea' ? par.caja : par.linea;
+  return anularTicket(db, sale.folio, `Repetido del ticket ${queda.folio} (se conservó ese)`, perfil, equipo, 'anular_venta_repetida');
+}
+
+/** Compatibilidad: anula el ticket de la caja del par. */
+export const anularDuplicado = (db: Firestore, par: ParDuplicado, perfil: PerfilUsuario, equipo: string) => quedarmeCon(db, par, 'linea', perfil, equipo);
+
+/**
+ * Anula (cancela) cualquier ticket, de cualquier día (solo Administración):
+ * queda en el historial como cancelado con el motivo, sale de compras y del
+ * historial de la e/l, sus piezas regresan al inventario, se devuelve el
+ * saldo a favor que usó (y se quita el que guardó), se corrige su garantía y
+ * el corte de hoy de esa caja lleva el ajuste (como al editar un ticket).
+ */
+export async function anularTicket(db: Firestore, folio: string, motivo: string, perfil: PerfilUsuario, equipo: string, accion = 'anular_venta'): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración anula tickets.';
+  if (!motivo.trim()) return 'Escribe el motivo.';
   const ajusteRef = doc(collection(db, COLECCION_AJUSTES_VENTA));
+  let persona: { id: string; fecha: string } | null = null;
   try {
     await runTransaction(db, async tx => {
       const ref = doc(db, COLECCION_VENTAS, folio);
@@ -196,27 +215,35 @@ export async function anularDuplicado(db: Firestore, par: ParDuplicado, perfil: 
       if (!s.exists()) throw new ErrorDuplicado('Ese ticket ya no existe.');
       const v = s.data() as VentaRegistrada;
       if (v.estado !== 'completada') throw new ErrorDuplicado('Ese ticket ya estaba cancelado.');
-      if (v.cambioFisico || v.saldoAFavor || v.pagos.some(p => p.metodo === 'saldo_favor' || p.metodo === 'cambio_fisico') || v.lineas.some(l => l.garantia)) {
-        throw new ErrorDuplicado('Ese ticket tiene saldo a favor, cambio físico o garantía: edítalo a mano.');
-      }
+      if (v.cambioFisico) throw new ErrorDuplicado('Ese ticket tiene un cambio físico: edítalo (quita las piezas) en lugar de anularlo.');
       // Lecturas
       const vendidas = v.lineas.filter(l => !l.esServicio && l.productoId && l.varianteId);
       const ids = [...new Set(vendidas.map(l => l.productoId!))];
       const productos = new Map<string, Record<string, unknown> | undefined>();
       for (const id of ids) { const p = await tx.get(doc(db, 'productos', id)); productos.set(id, p.exists() ? p.data() : undefined); }
       const partes = ids.length ? await partesResumenTx(tx, db) : null;
-      const persona = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
-      const indiceRef = persona ? doc(db, COL_TICKETS_PERSONA, idIndicePersona(persona, v.fechaDia)) : null;
+      const pid = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
+      const indiceRef = pid ? doc(db, COL_TICKETS_PERSONA, idIndicePersona(pid, v.fechaDia)) : null;
       const indice = indiceRef ? await tx.get(indiceRef) : null;
       const refs = v.pagos.filter(p => p.referencia).map(p => doc(db, COLECCION_REFERENCIAS, `${p.metodo}_${p.referencia}`));
       const refsSnap = [];
       for (const r of refs) refsSnap.push(await tx.get(r));
+      const usado = r2(v.pagos.filter(p => p.metodo === 'saldo_favor').reduce((t, p) => t + p.monto, 0));
+      const guardado = r2(Number(v.saldoAFavor?.guardado ?? v.excedenteASaldo ?? 0) || 0);
+      const deltaSaldo = r2(usado - guardado);
+      const saldoRef = pid && deltaSaldo ? doc(db, COL_SALDOS, pid) : null;
+      const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
+      const garantias = v.lineas.filter(l => l.garantia).map(l => l.garantia!);
+      const garantiasSnap: Awaited<ReturnType<typeof tx.get>>[] = [];
+      for (const g of garantias) garantiasSnap.push(await tx.get(doc(db, COL_GARANTIAS, g.folio)));
       const ahora = new Date();
       const hoy = fechaLocal(ahora);
       const turnoRef = doc(db, COLECCION_TURNOS, idTurno(hoy, v.caja as IdCaja));
       const turno = await tx.get(turnoRef);
+      const saldoAntes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
+      if (saldoRef && saldoAntes + deltaSaldo < -0.001) throw new ErrorDuplicado(`Este ticket le guardó $${guardado.toFixed(2)} de saldo a favor que ya usó (le quedan $${saldoAntes.toFixed(2)}). Corrige su saldo primero.`);
 
-      // Inventario: las piezas regresan (se habían descontado con el pedido y otra vez en la caja).
+      // Inventario: las piezas regresan.
       for (const id of ids) {
         const prod = productos.get(id);
         if (!prod) continue;
@@ -226,14 +253,14 @@ export async function anularDuplicado(db: Firestore, par: ParDuplicado, perfil: 
           if (!va) continue;
           const antes = Number(va.stock) || 0;
           va.stock = antes + l.cantidad;
-          anotarMovimiento(tx, db, { productoId: id, varianteId: l.varianteId!, producto: prod, tipo: 'ajuste', cantidad: l.cantidad, antes, despues: antes + l.cantidad, referencia: folio, motivo: `Ticket ${folio} anulado (doble de ${par.linea.folio})`, por: perfil.nombre }, ahora);
+          anotarMovimiento(tx, db, { productoId: id, varianteId: l.varianteId!, producto: prod, tipo: 'ajuste', cantidad: l.cantidad, antes, despues: antes + l.cantidad, referencia: folio, motivo: `Ticket ${folio} anulado: ${motivo.trim()}`, por: perfil.nombre }, ahora);
         }
         const cambio = { variantes, disponible: variantes.some(x => (Number(x.stock) || 0) > 0) };
         tx.update(doc(db, 'productos', id), cambio);
         escribirEnResumen(tx, db, partes, id, { ...prod, ...cambio });
       }
 
-      // Corte: el ajuste va al corte de hoy de esa caja (como al editar un ticket).
+      // Corte: el ajuste va al corte de hoy de esa caja.
       const vacia = { ...v, totales: { ...v.totales, piezas: 0, total: 0, totalEtiqueta: 0, descuentoMayoreo: 0, descuentoManual: 0, baseSinIva: 0, iva: 0, totalSouvenirs: 0 }, pagos: [], cambio: 0, excedenteASaldo: 0 } as VentaRegistrada;
       const ajuste: AjusteVentaCorte = {
         id: ajusteRef.id, fechaDia: hoy, fechaVenta: v.fechaDia, caja: v.caja, folio, por: perfil.nombre, en: ahora.toISOString(),
@@ -242,18 +269,34 @@ export async function anularDuplicado(db: Firestore, par: ParDuplicado, perfil: 
       tx.set(ajusteRef, ajuste);
       if (turno.exists()) tx.update(turnoRef, { numAjustesVenta: (Number(turno.data().numAjustesVenta) || 0) + 1 });
 
+      // Saldo a favor: regresa lo que usó y se quita lo que guardó.
+      if (saldoRef && pid) {
+        const movId = `${folio}__anulado`;
+        tx.set(saldoRef, { personaId: pid, personaNombre: v.cliente.nombre, saldo: r2(saldoAntes + deltaSaldo), actualizadoEn: ahora.toISOString(), ...(deltaSaldo < 0 ? { ultimoMovimiento: movId } : {}) }, { merge: true });
+        tx.set(doc(db, COL_SALDO_MOVIMIENTOS, movId), { personaId: pid, tipo: deltaSaldo > 0 ? 'abono' : 'uso', monto: Math.abs(deltaSaldo), folio, origen: 'edicion_ticket', motivo: `Ticket ${folio} anulado`, fecha: ahora.toISOString(), por: perfil.nombre });
+      }
+      // Garantía: se quita el cambio de este ticket (la garantía se reabre).
+      garantias.forEach((g, i) => {
+        const gs = garantiasSnap[i];
+        if (!gs.exists()) return;
+        const actual = gs.data() as Garantia;
+        const cambios = actual.cambios.filter(c => c.folioVenta !== folio);
+        if (!cambios.length) tx.delete(doc(db, COL_GARANTIAS, g.folio));
+        else tx.set(doc(db, COL_GARANTIAS, g.folio), { ...actual, cambios, estado: cambios.length >= 2 ? 'terminada' : 'abierta' });
+      });
+
       // La venta queda cancelada; sale de compras, del historial de la e/l y libera sus referencias.
-      const motivo = `Duplicado del ticket ${par.linea.folio} (ya pagado en la página)`;
-      tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora.toISOString(), motivo } });
+      tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora.toISOString(), motivo: motivo.trim() } });
       tx.delete(doc(db, COL_COMPRAS, idCompraVenta(folio)));
       if (indiceRef && indice?.exists()) {
         tx.set(indiceRef, { ...indice.data(), tickets: ((indice.data().tickets as ResumenTicket[]) ?? []).filter(t => t.folio !== folio) });
       }
       refsSnap.forEach((r, i) => { if (r.exists() && r.data().folio === folio) tx.delete(refs[i]); });
-      const reg = nuevoRegistroActividad(perfil, 'caja', 'anular_venta_doble', conOrigen(`Ticket ${folio} anulado: ${motivo}`, equipo), equipo, ahora);
+      const reg = nuevoRegistroActividad(perfil, 'caja', accion, conOrigen(`Ticket ${folio} anulado: ${motivo.trim()}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
+      if (pid) persona = { id: pid, fecha: v.fechaLocal };
     });
-    if (par.caja.cliente.tipo !== 'publico' && par.caja.cliente.personaId) avisarCompra(par.caja.cliente.personaId, par.caja.fechaLocal);
+    if (persona) avisarCompra((persona as { id: string }).id, (persona as { fecha: string }).fecha);
     return null;
   } catch (e) {
     if (e instanceof ErrorDuplicado) return e.message;
