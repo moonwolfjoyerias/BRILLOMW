@@ -64,7 +64,30 @@ function ticketParaImprimir(): HTMLElement | null {
 
 function cargadas(doc: Document): Promise<void> {
   const imgs = [...doc.images].filter(i => !i.complete);
-  return Promise.all(imgs.map(i => new Promise<void>(r => { i.onload = i.onerror = () => r(); }))).then(() => undefined);
+  // También las hojas de estilo que no se pudieron copiar como texto: sin
+  // esperarlas, el ticket salía sin formato (otra letra, importes pegados
+  // al texto) y con el alto mal medido (cortado arriba).
+  const hojas = [...doc.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(l => !l.sheet);
+  const esperar = [
+    ...imgs.map(i => new Promise<void>(r => { i.onload = i.onerror = () => r(); })),
+    ...hojas.map(l => new Promise<void>(r => { l.onload = l.onerror = () => r(); }))
+  ];
+  // Por si alguna nunca avisa: máximo 3 segundos.
+  return Promise.race([Promise.all(esperar).then(() => undefined), new Promise<void>(r => setTimeout(r, 3000))]);
+}
+
+/** Los estilos de BRILLO como texto (así el ticket ya trae su formato al instante). */
+function estilosComoTexto(): string {
+  const partes: string[] = [];
+  for (const hoja of [...document.styleSheets]) {
+    try {
+      partes.push(`<style>${[...hoja.cssRules].map(r => r.cssText).join('\n')}</style>`);
+    } catch {
+      // Hoja de otro sitio (no se puede leer): se enlaza y se espera a que cargue.
+      if (hoja.href) partes.push(`<link rel="stylesheet" href="${hoja.href}">`);
+    }
+  }
+  return partes.join('');
 }
 
 /**
@@ -162,7 +185,7 @@ function imprimirEn(ancho: AnchoTicket, html: string) {
   const doc = marco.contentDocument;
   if (!win || !doc) { marco.remove(); window.print(); return; }
 
-  const estilos = [...document.querySelectorAll('style, link[rel="stylesheet"]')].map(n => n.outerHTML).join('');
+  const estilos = estilosComoTexto();
   doc.open();
   doc.write(`<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><base href="${document.baseURI}">${estilos}
 <style id="hoja-ticket">
@@ -174,7 +197,7 @@ function imprimirEn(ancho: AnchoTicket, html: string) {
   let hecho = false;
   const quitar = () => { if (!hecho) { hecho = true; setTimeout(() => marco.remove(), 500); } };
 
-  void cargadas(doc).then(() => {
+  void cargadas(doc).then(() => new Promise<void>(r => win.requestAnimationFrame(() => r()))).then(() => {
     const ticket = doc.querySelector<HTMLElement>('.ticket');
     doc.querySelectorAll('.ticket').forEach(t => t.classList.toggle('t58', ancho === 58));
     const hoja0 = doc.getElementById('hoja-ticket');

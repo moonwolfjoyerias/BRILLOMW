@@ -46,7 +46,7 @@ export function EncabezadoTienda() {
   return (
     <div className="t-centro">
       <div className="t-lema">{TIENDA.lema}</div>
-      <img src="./imagotipo-ticket.jpg" alt="" className="t-imagotipo" />
+      <img src="./isotipo-ticket.png" alt="MW Joyería" className="t-imagotipo" />
       <div className="t-tienda">{TIENDA.nombre}</div>
       {TIENDA.lineasEncabezado.map(l => (
         <div key={l}>{l}</div>
