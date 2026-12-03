@@ -84,6 +84,8 @@ export interface LineaGarantia {
   /** Valor de la pieza nueva para esta clienta (con su descuento si es e/l). */
   valorNueva: number;
   diferencia: number;
+  /** En un segundo cambio: todas las piezas que regresa (si se llevó varias en el primero). */
+  regresadas?: { productoId: string | null; varianteId: string | null; codigo: string; nombre: string; variante: string; precioEtiqueta: number; valor: number }[];
 }
 
 export function lineaDeProducto(p: Producto, varianteId: string): LineaCarrito {

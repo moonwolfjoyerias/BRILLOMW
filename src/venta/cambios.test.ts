@@ -63,7 +63,7 @@ describe('Garantías', () => {
     const g1 = G.garantiaDespues(null, l1, ana, '26-200-000001', 'Fer', '2026-10-30T10:00:00Z');
     expect(g1).toMatchObject({ folio: 'CERT-1', valorOriginal: 200, estado: 'abierta' });
     expect(G.validarCambio(1, g1, 'ANIX0001')).toMatch(/ya tiene un primer cambio/);
-    expect(G.validarCambio(2, g1, 'ANIX0001')).toMatch(/no es la que se llevó/);
+    expect(G.validarCambio(2, g1, 'ANIX0001')).toMatch(/Falta regresar/);
     expect(G.validarCambio(2, g1, 'pulx0002')).toBeNull();
     // El segundo cambio sigue usando el valor original (200), no el de la pulsera.
     const vuelta = G.piezaGarantia(pulsera, 'v1', ana);
@@ -157,5 +157,27 @@ describe('precio de una pieza del cambio físico', () => {
     const o = otraIgual(p, 9);
     expect(o.clave).not.toBe(p.clave);
     expect(otraIgual(o, 10).clave.split('|#').length).toBe(2);
+  });
+});
+
+describe('Garantía con varias piezas', () => {
+  const regresada = G.piezaGarantia(anillo, 'v1', ana); // vale 200
+  it('el valor original se reparte entre las piezas: se paga lo que pasen en total', () => {
+    // Se lleva dos aretes (120 c/u = 240): paga 40.
+    const ls = G.lineasDeGarantia([{ p: arete, v: 'v1' }, { p: arete, v: 'v1' }], 'CERT-9', 1, regresada, regresada.valor, ana);
+    expect(ls.map(l => l.clave)).toEqual(['garantia-CERT-9-0', 'garantia-CERT-9-1']);
+    expect(ls.map(l => l.garantia!.diferencia)).toEqual([0, 40]);
+    expect(calcularTotales(ls, ana).total).toBe(40);
+    // Uno solo, más barato: no se paga ni sobra.
+    expect(G.lineasDeGarantia([{ p: arete, v: 'v1' }], 'CERT-9', 1, regresada, regresada.valor, ana)[0].garantia!.diferencia).toBe(0);
+  });
+  it('un solo cambio en el registro; para el segundo hay que regresar todas', () => {
+    const ls = G.lineasDeGarantia([{ p: arete, v: 'v1' }, { p: pulsera, v: 'v1' }], 'CERT-9', 1, regresada, regresada.valor, ana);
+    const g = G.garantiaDespuesVarias(null, ls, ana, '26-200-000001', 'Fer', '2026-12-05T10:00:00Z');
+    expect(g.cambios).toHaveLength(1);
+    expect(g.cambios[0].nuevas?.map(x => x.codigo)).toEqual(['AREX0003', 'PULX0002']);
+    expect(g.cambios[0].diferencia).toBe(ls.reduce((t, l) => t + l.garantia!.diferencia, 0));
+    expect(G.validarCambio(2, g, ['AREX0003'])).toMatch(/Falta regresar Pulsera/);
+    expect(G.validarCambio(2, g, ['pulx0002', 'AREX0003'])).toBeNull();
   });
 });

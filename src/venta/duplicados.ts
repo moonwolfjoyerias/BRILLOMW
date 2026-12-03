@@ -234,7 +234,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       const deltaSaldo = r2(usado - guardado);
       const saldoRef = pid && deltaSaldo ? doc(db, COL_SALDOS, pid) : null;
       const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
-      const garantias = v.lineas.filter(l => l.garantia).map(l => l.garantia!);
+      const garantias = [...new Map(v.lineas.filter(l => l.garantia).map(l => [l.garantia!.folio, l.garantia!])).values()];
       const garantiasSnap: Awaited<ReturnType<typeof tx.get>>[] = [];
       for (const g of garantias) garantiasSnap.push(await tx.get(doc(db, COL_GARANTIAS, g.folio)));
       const ahora = new Date();

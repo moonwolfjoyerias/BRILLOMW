@@ -13,7 +13,7 @@ import { leerMonto } from '../caja/turno';
 import { calcularTotales, precioUnitario, type ClienteVenta, type LineaCarrito } from '../venta/carrito';
 import { certificadosAEntregar, conPrecioCambio, otraIgual, piezaDeCambio, piezaManual, piezaOtraVariante, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
 import { puede } from '../sesion/permisos';
-import { COL_GARANTIAS, lineaDeGarantia, normalizarFolio, piezaGarantia, validarCambio, valorPara, type Garantia, type PiezaGarantia } from '../venta/garantias';
+import { COL_GARANTIAS, lineasDeGarantia, normalizarFolio, piezaGarantia, piezasDelUltimoCambio, validarCambio, valorPara, type Garantia, type PiezaGarantia } from '../venta/garantias';
 import { descartarCambio, guardarCambio } from '../venta/accionesVenta';
 import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { fechaTicket, renglonPieza, alfabetico } from '../venta/ticketFormato';
@@ -330,7 +330,7 @@ export function CambiosAbiertosModal({ cambios, perfil, onRetomar, onCerrar }: {
 export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
   cliente: ClienteVenta;
   productos: Producto[];
-  onAgregar: (l: LineaCarrito, cliente: ClienteVenta) => string | null;
+  onAgregar: (l: LineaCarrito[], cliente: ClienteVenta) => string | null;
   onCerrar: () => void;
 }) {
   const [numero, setNumero] = useState<1 | 2>(1);
@@ -338,21 +338,29 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
   const [previa, setPrevia] = useState<Garantia | null>(null);
   const [regresada, setRegresada] = useState<PiezaGarantia | null>(null);
   const [manual, setManual] = useState({ nombre: '', precio: '', descuento: cliente.tipo === 'publico' ? '0' : '60' });
-  const [nueva, setNueva] = useState<{ p: Producto; v: string } | null>(null);
-  const [confirmada, setConfirmada] = useState(false);
+  // Las piezas que se lleva (puede ser más de una).
+  const [nuevas, setNuevas] = useState<{ p: Producto; v: string }[]>([]);
+  // Segundo cambio: las piezas que regresa (hay que regresar todas las que se llevó).
+  const [devueltas, setDevueltas] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
 
   const clienteG = numero === 2 && previa ? previa.cliente : cliente;
   const valorOriginal = numero === 2 && previa ? previa.valorOriginal : regresada?.valor ?? null;
-  const linea = nueva && regresada && valorOriginal !== null ? lineaDeGarantia(nueva.p, nueva.v, normalizarFolio(folio), numero, regresada, valorOriginal, clienteG) : null;
+  const porRegresar = numero === 2 && previa ? piezasDelUltimoCambio(previa) : [];
+  const confirmada = numero === 2 && previa ? validarCambio(2, previa, devueltas) === null : false;
+  const lineas = nuevas.length && regresada && valorOriginal !== null
+    ? lineasDeGarantia(nuevas, normalizarFolio(folio), numero, regresada, valorOriginal, clienteG, porRegresar.length > 1 ? porRegresar : undefined)
+    : [];
+  const totalNuevas = lineas.reduce((t, l) => t + (l.garantia?.valorNueva ?? 0), 0);
+  const diferencia = lineas.reduce((t, l) => t + (l.garantia?.diferencia ?? 0), 0);
 
   function cambiarNumero(n: 1 | 2) {
     setNumero(n);
     setPrevia(null);
     setRegresada(null);
-    setNueva(null);
-    setConfirmada(false);
+    setNuevas([]);
+    setDevueltas([]);
     setError(null);
   }
 
@@ -363,7 +371,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
     try {
       const s = await getDoc(doc(db, COL_GARANTIAS, f));
       const g = s.exists() ? (s.data() as Garantia) : null;
-      const err = validarCambio(numero, g, numero === 2 && g ? g.cambios[g.cambios.length - 1].nueva.codigo : '');
+      const err = validarCambio(numero, g, numero === 2 && g ? piezasDelUltimoCambio(g).map(x => x.codigo) : '');
       if (err) return setError(err);
       setError(null);
       if (numero === 2 && g) {
@@ -396,7 +404,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
         <label className="campo">
           <span>Folio del certificado de garantía</span>
           <span className="en-linea">
-            <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setConfirmada(false); }} autoFocus />
+            <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setDevueltas([]); }} autoFocus />
             <button className="btn" onClick={() => void buscarFolio()} disabled={buscando}>{buscando ? 'Revisando…' : numero === 1 ? 'Validar' : 'Buscar'}</button>
           </span>
         </label>
@@ -427,38 +435,59 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
           <div className="nota-apartado small">
             <p><strong>{previa.cliente.nombre}</strong> · valor original {dinero(previa.valorOriginal)}</p>
             <p>Primera pieza: {previa.cambios[0].regresada.nombre} {previa.cambios[0].regresada.codigo && `(${previa.cambios[0].regresada.codigo})`}</p>
-            <p>Se llevó en el primer cambio: <strong>{regresada?.nombre}</strong> {regresada?.codigo && `(${regresada.codigo})`}</p>
+            <p>Se llevó en el primer cambio{porRegresar.length > 1 ? ' (hay que regresar todas)' : ''}:</p>
+            <ul>
+              {porRegresar.map((x, i) => {
+                const ya = devueltas.filter(c => c.toUpperCase() === x.codigo.toUpperCase()).length > porRegresar.slice(0, i).filter(y => y.codigo === x.codigo).length;
+                return <li key={i}>{ya ? '✓ ' : ''}<strong>{x.nombre}</strong> {x.codigo && `(${x.codigo})`}</li>;
+              })}
+            </ul>
             {!confirmada ? (
-              <CampoPieza etiqueta="Confirma la pieza que regresa (escanea su etiqueta)" productos={productos} onPieza={p => {
-                const err = validarCambio(2, previa, p.codigo);
-                if (err) setError(err);
-                else { setConfirmada(true); setError(null); }
+              <CampoPieza etiqueta={`Escanea la pieza que regresa (${devueltas.length} de ${porRegresar.length})`} productos={productos} onPieza={p => {
+                const falta = porRegresar.filter(x => x.codigo).map(x => x.codigo.toUpperCase());
+                devueltas.forEach(c => { const k = falta.indexOf(c.toUpperCase()); if (k >= 0) falta.splice(k, 1); });
+                if (!falta.includes(p.codigo.toUpperCase())) return setError(`Esa pieza (${p.codigo}) no es de las que se llevó en el primer cambio, o ya la escaneaste.`);
+                setDevueltas(d => [...d, p.codigo]);
+                setError(null);
               }} />
-            ) : <p className="chip ok">Pieza confirmada</p>}
+            ) : <p className="chip ok">{porRegresar.length > 1 ? 'Todas las piezas confirmadas' : 'Pieza confirmada'}</p>}
           </div>
         )}
 
         {regresada && (numero === 1 || confirmada) && (
-          <CampoPieza etiqueta="Pieza que se lleva" productos={productos} soloConExistencias onPieza={(p, v) => setNueva({ p, v })} />
+          <CampoPieza etiqueta={nuevas.length ? 'Agregar otra pieza que se lleva' : 'Pieza que se lleva'} productos={productos} soloConExistencias onPieza={(p, v) => setNuevas(n => [...n, { p, v }])} />
         )}
 
-        {linea?.garantia && (
-          <dl className="totales">
-            <dt>Se lleva</dt><dd>{linea.nombre}{linea.variante ? ` · ${linea.variante}` : ''}</dd>
-            <dt>Precio etiqueta</dt><dd>{dinero(linea.precioEtiqueta)}</dd>
-            <dt>Valor original</dt><dd>{dinero(linea.garantia.valorOriginal)}</dd>
-            <dt className="total">Diferencia a pagar</dt><dd className="total">{dinero(linea.garantia.diferencia)}</dd>
-          </dl>
+        {lineas.length > 0 && (
+          <>
+            <ul className="lineas">
+              {[...lineas].reverse().map((l, ri) => {
+                const i = lineas.length - 1 - ri;
+                return (
+                  <li key={l.clave} className="linea">
+                    <div className="linea-desc"><strong>{l.nombre}{l.variante ? ` · ${l.variante}` : ''}</strong><span className="muted small">{l.codigo} · vale {dinero(l.garantia!.valorNueva)}</span></div>
+                    <button className="btn mini" onClick={() => setNuevas(n => n.filter((_, j) => j !== i))}>Quitar</button>
+                  </li>
+                );
+              })}
+            </ul>
+            <dl className="totales">
+              <dt>Se lleva</dt><dd>{lineas.length} pieza{lineas.length === 1 ? '' : 's'} · {dinero(totalNuevas)}</dd>
+              <dt>Valor original</dt><dd>−{dinero(valorOriginal ?? 0)}</dd>
+              <dt className="total">Diferencia a pagar</dt><dd className="total">{dinero(diferencia)}</dd>
+            </dl>
+            {totalNuevas < (valorOriginal ?? 0) && <p className="muted small">Las piezas valen menos que el valor original: no se paga nada y lo que sobra no se guarda.</p>}
+          </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <AccionesModal>
-          <button className="btn primario" disabled={!linea || !normalizarFolio(folio) || (numero === 2 && !previa)} onClick={async () => {
-            if (!linea) return;
+          <button className="btn primario" disabled={!lineas.length || !normalizarFolio(folio) || (numero === 2 && (!previa || !confirmada))} onClick={async () => {
+            if (!lineas.length) return;
             // Se vuelve a validar el folio justo antes de agregarlo.
             const s = await getDoc(doc(db, COL_GARANTIAS, normalizarFolio(folio))).catch(() => null);
-            const err = validarCambio(numero, s?.exists() ? (s.data() as Garantia) : null, regresada?.codigo ?? '');
+            const err = validarCambio(numero, s?.exists() ? (s.data() as Garantia) : null, numero === 2 ? devueltas : regresada?.codigo ?? '');
             if (err) return setError(err);
-            const e2 = onAgregar(linea, clienteG);
+            const e2 = onAgregar(lineas, clienteG);
             if (e2) setError(e2);
           }}>Agregar a la venta</button>
         </AccionesModal>

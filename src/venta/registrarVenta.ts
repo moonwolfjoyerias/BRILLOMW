@@ -27,7 +27,7 @@ import {
   type Totales
 } from './carrito';
 import { COL_CAMBIOS, COL_SALDO_MOVIMIENTOS, COL_SALDOS, valorCambio, type CambioEnVenta, type CambioFisico } from './cambios';
-import { COL_GARANTIAS, garantiaDespues, validarCambio, type Garantia } from './garantias';
+import { COL_GARANTIAS, garantiaDespuesVarias, validarCambio, type Garantia } from './garantias';
 import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket, type ResumenTicket } from './historial';
 
 import { anotarMovimiento } from '../stock/acciones';
@@ -289,7 +289,8 @@ export async function registrarVenta(
       const r = descontarExistencias(actuales, lineas, perfil.rol === 'encargado');
       if (!r.ok) throw new ErrorVenta(r.error);
       for (const l of lineasGarantia) {
-        const err = validarCambio(l.garantia!.numero, garantias.get(l.garantia!.folio) ?? null, l.garantia!.regresada.codigo);
+        const g = l.garantia!;
+        const err = validarCambio(g.numero, garantias.get(g.folio) ?? null, g.regresadas?.length ? g.regresadas.map(x => x.codigo) : g.regresada.codigo);
         if (err) throw new ErrorVenta(`Garantía ${l.garantia!.folio}: ${err}`);
       }
       // Cambio físico: se usa el que está guardado (alguien pudo agregar piezas).
@@ -416,8 +417,12 @@ export async function registrarVenta(
         if (aSaldoCambio > 0) mov('abono', 'abono', aSaldoCambio, 'cambio_fisico');
         if (excedente > 0) mov('excedente', 'abono', excedente, 'excedente');
       }
-      for (const l of lineasGarantia) {
-        const g = garantiaDespues(garantias.get(l.garantia!.folio) ?? null, l, cliente, folio, perfil.nombre, v.fechaLocal);
+      // Un solo cambio por garantía aunque se lleve varias piezas.
+      const porFolio = new Map<string, typeof lineasGarantia>();
+      lineasGarantia.forEach(l => porFolio.set(l.garantia!.folio, [...(porFolio.get(l.garantia!.folio) ?? []), l]));
+      for (const ls of porFolio.values()) {
+        const l = ls[0];
+        const g = garantiaDespuesVarias(garantias.get(l.garantia!.folio) ?? null, ls, cliente, folio, perfil.nombre, v.fechaLocal);
         tx.set(doc(db, COL_GARANTIAS, l.garantia!.folio), g);
       }
       if (indiceRef) {
