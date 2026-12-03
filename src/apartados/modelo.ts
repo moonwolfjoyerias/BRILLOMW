@@ -299,6 +299,8 @@ export function confirmarDeposito(
   const faltante = depositoFaltante(ventana);
   if (!Number.isFinite(d.monto) || d.monto <= 0 || d.monto < faltante) return { ok: false, error: `El monto mínimo del depósito es $${faltante} MXN.` };
   if (d.metodo === 'transferencia' && !d.referencia) return { ok: false, error: 'La referencia es obligatoria para una transferencia.' };
+  // Con saldo a favor se paga solo el depósito: queda como depósito del apartado, aparte de su saldo.
+  if (d.metodo === 'saldo_favor' && Math.round(d.monto * 100) !== Math.round(faltante * 100)) return { ok: false, error: `Con saldo a favor se paga solo el depósito ($${faltante}).` };
   const v = copia(ventana);
   const r = regla(v.categoria);
   // Como la página: el crédito previo que ya traía aplicado se suma.
@@ -410,7 +412,7 @@ export function aplicarExcedente(ventana: Ventana, usuario: string, ahora = new 
   for (const p of conSaldo) {
     if (restante <= 0) break;
     const aplicado = Math.min(restante, p.saldo);
-    p.pagos.push({ monto: aplicado, tipo: 'excedente_aplicado', metodo: null, referencia: null, fecha });
+    p.pagos.push({ monto: aplicado, tipo: 'excedente_aplicado', metodo: ventana.metodoDeposito === 'saldo_favor' ? 'saldo_favor' : null, referencia: null, fecha });
     p.saldo -= aplicado;
     restante -= aplicado;
   }
@@ -469,9 +471,16 @@ export function liquidar(
 
   const fecha = ahoraISO(ahora);
   const ids = new Set(c.seleccionadas.map(p => p.id));
+  // El depósito que se aplica a la compra se anota aparte (si se pagó con saldo a favor, no cuenta como compra).
+  let deposito = c.hayDeposito && decision === 'aplicar' ? Number(v.depositoApartadoDisponible || 0) : 0;
+  const metodoDep = v.metodoDeposito === 'saldo_favor' ? 'saldo_favor' : null;
   for (const p of v.apartados) {
     if (!ids.has(p.id)) continue;
-    p.pagos.push({ monto: p.saldo, tipo: 'liquidacion', metodo: c.monto > 0 ? pago.metodo : null, referencia: c.monto > 0 ? pago.referencia : null, fecha });
+    const dep = r2(Math.min(p.saldo, deposito));
+    deposito = r2(deposito - dep);
+    if (dep > 0) p.pagos.push({ monto: dep, tipo: 'liquidacion', metodo: metodoDep, referencia: null, fecha });
+    const resto = r2(p.saldo - dep);
+    if (resto > 0 || dep === 0) p.pagos.push({ monto: resto, tipo: 'liquidacion', metodo: c.monto > 0 ? pago.metodo : null, referencia: c.monto > 0 ? pago.referencia : null, fecha });
     p.saldo = 0;
     p.estado = 'liquidada';
   }

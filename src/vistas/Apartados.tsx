@@ -911,6 +911,7 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
     const m = leerMonto(monto);
     if (m === null || m <= 0 || m < minimo) return setError(`El monto mínimo del depósito es $${minimo} MXN.`);
     if (metodo === 'saldo_favor' && m > saldo) return setError(`Su saldo a favor es de ${dinero(saldo)}.`);
+    if (metodo === 'saldo_favor' && m !== minimo) return setError(`Con saldo a favor se paga solo el depósito (${dinero(minimo)}): queda como depósito del apartado, aparte de su saldo.`);
     const ref = metodo === 'transferencia' ? referencia.trim() : '';
     if (metodo === 'transferencia' && !ref) return setError('La referencia es obligatoria para una transferencia.');
     if (ref && referenciaUsada(ventanas, ref)) return setError('Ese número de referencia ya se usó en otro apartado.');
