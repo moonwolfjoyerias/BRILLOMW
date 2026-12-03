@@ -154,7 +154,7 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
   inicial: { id: string | null; piezas: PiezaCambio[] };
   productos: Producto[];
   perfil: PerfilUsuario;
-  onGuardado: (c: { id: string; piezas: PiezaCambio[] } | null) => void;
+  onGuardado: (c: { id: string | null; piezas: PiezaCambio[] } | null) => void;
   onCerrar: () => void;
   onImprimir: (piezas: PiezaCambio[]) => void;
 }) {
@@ -177,7 +177,14 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
   const [enviando, setEnviando] = useState(false);
   const total = valorCambio(piezas);
 
+  const sinDuena = !cliente.personaId || cliente.tipo === 'publico';
   async function guardar(imprimir: boolean) {
+    // Todavía sin e/l: se queda en la venta y se guarda al elegirla.
+    if (sinDuena) {
+      if (imprimir) onImprimir(piezas);
+      onGuardado({ id: null, piezas });
+      return;
+    }
     setEnviando(true);
     // El id se fija aquí para que el siguiente guardado actualice el mismo cambio.
     const r = await guardarCambio(db, { id: inicial.id, cliente, piezas }, perfil, equipoActual());
@@ -191,9 +198,10 @@ export function CambioFisicoModal({ cliente, inicial, productos, perfil, onGuard
     <div className="modal-fondo">
       <div className="modal" role="dialog" aria-modal="true" aria-label="Cambio físico">
         <div className="modal-cabeza">
-          <h2>Cambio físico · {cliente.nombre}</h2>
+          <h2>Cambio físico · {sinDuena ? 'sin emprendedora todavía' : cliente.nombre}</h2>
           <div className="modal-cabeza-botones"><div className="modal-ranura" /><button className="btn" onClick={onCerrar} disabled={enviando}>Cerrar</button></div>
         </div>
+        {sinDuena && <p className="aviso-pendiente small">Puedes armarlo ya. Se guarda a nombre de la emprendedora o líder en cuanto la elijas en la venta (antes de cobrar).</p>}
         <p className="muted small">Solo piezas intactas y con etiqueta. Cada pieza vale su precio de hoy con su descuento. El cambio queda abierto hasta cerrar la venta: se pueden agregar más piezas.</p>
         <label className="campo campo-corto"><span>Piezas iguales</span>
           <input inputMode="numeric" value={cuantas} onChange={e => setCuantas(e.target.value.replace(/\D/g, ''))} aria-label="Cuántas piezas iguales" data-sin-confirmar />
