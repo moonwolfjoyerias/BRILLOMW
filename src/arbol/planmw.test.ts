@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ascensoPrimeraVez, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente } from './planmw';
+import { ascensoPrimeraVez, ascensosPorConfirmar, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente } from './planmw';
 import type { Miembro } from './modelo';
 
 /** Líder con 5 directas (con una nieta cada una); en 2026-11 alcanza Plata, en 2026-10 no. */
@@ -45,5 +45,15 @@ describe('Plan MW desde el árbol', () => {
     l[1].portalPersonaId = 'P-D1';
     const m = personasPorMiembro(l, [{ id: 'P-L', usuario: 'mw0001' }, { id: 'P-D1' }, { id: 'P-N2', nombre: 'Nieta', apellidos: '2' }]);
     expect([m.get('L')?.id, m.get('d1')?.id, m.get('n2')?.id, m.get('n3')]).toEqual(['P-L', 'P-D1', 'P-N2', undefined]);
+  });
+  it('ascensos por confirmar: rango registrado en la página menor al logrado', () => {
+    const l = equipo();
+    const personas = [{ id: 'P-L', usuario: 'mw0001', tipo: 'lider', estado: 'activa', rangoActualKey: 'sin_rango' }];
+    const [a] = ascensosPorConfirmar(l, personas, ['2026-11']);
+    expect([a.persona.id, a.registrado, a.nuevo]).toEqual(['P-L', 'sin_rango', 'plata']);
+    expect(ascensosPorConfirmar(l, [{ ...personas[0], rangoActualKey: 'plata' }], ['2026-11'])).toEqual([]);
+    expect(ascensosPorConfirmar(l, personas, ['2026-10'])).toEqual([]);
+    // Lo que la página dejó pendiente también cuenta.
+    expect(ascensosPorConfirmar(l, [{ ...personas[0], ascensoPendiente: { rangoKey: 'plata' } }], ['2026-10'])[0].nuevo).toBe('plata');
   });
 });

@@ -20,9 +20,9 @@ export async function confirmarAscenso(db: Firestore, personaId: string, rangoNu
       if (!s.exists()) throw new ErrorPlan('Esa persona ya no existe.');
       const p = normalizarPersonaAdmin(s.id, s.data());
       if (p.tipo !== 'lider') throw new ErrorPlan('Solo una Líder sube de rango.');
-      // Solo el siguiente rango (si alguien ya la subió mientras tanto, no se repite).
+      // Solo hacia arriba (si alguien ya la subió mientras tanto, no se repite).
       const i = RANGOS_MW.findIndex(r => r.key === p.rangoActualKey);
-      if (RANGOS_MW[i + 1]?.key !== rangoNuevo) throw new ErrorPlan(`Su rango ya cambió (ahora es ${rangoLabel(p.rangoActualKey)}). Revisa de nuevo.`);
+      if (!(RANGOS_MW.findIndex(r => r.key === rangoNuevo) > i)) throw new ErrorPlan(`Su rango ya cambió (ahora es ${rangoLabel(p.rangoActualKey)}). Revisa de nuevo.`);
       tx.set(doc(db, 'personas', s.id), aplicarAscenso({ ...s.data(), id: s.id }, rangoNuevo, ahora));
       const nombre = nombreCompletoPersona(p);
       const r = nuevoRegistroActividad(perfil, 'personas', 'ascenso_rango', conOrigen(`${nombre} subió de rango: ${rangoLabel(p.rangoActualKey)} → ${rangoLabel(rangoNuevo)}`, equipo), equipo, ahora);

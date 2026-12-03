@@ -13,12 +13,10 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol, useArbol } from '../arbol/acciones';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
 import { sincronizarPuntos } from '../compras/sincronizar';
-import { excelComisiones, excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones, excelRifa } from '../arbol/excel';
+import { excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones } from '../arbol/excel';
 import {
   comisionesDelMes,
-  datosRifa,
   etiquetaMes,
-  fechaSorteoRifa,
   fijarPagado,
   fijarRangoManual,
   fijarRastreo,
@@ -35,25 +33,26 @@ import {
   type Miembro,
   type RangoKey
 } from '../arbol/modelo';
+type Comision = NonNullable<ReturnType<typeof comisionesDelMes>>;
 import { AuditoriaRango, ComisionesLider, mxn, pts, ResumenLineas } from './ArbolDetalle';
 import { EditarArbol, ElegirPersona, type Guardar } from './ArbolEditar';
 import { VincularPagina } from './ArbolVincular';
 import { PagoComprobante, RangosYLogros } from './PlanMWArbol';
 import { PlanConstanciaVista } from './PlanConstancia';
+import { useComisiones } from '../comisiones/acciones';
+import { clavePago, infoSubPeriodo, periodoPorPagar } from '../comisiones/modelo';
+import type { SubPeriodo } from '../planmw/modelo';
+import { usePersonasAdmin } from '../personas/acciones';
+import type { PersonaAdmin } from '../personas/modelo';
+import { personasPorMiembro } from '../arbol/planmw';
 import { Rifa } from './Rifa';
 
 type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular';
 type Ventana = { tipo: 'auditoria' | 'lineas' | 'comisiones' | 'pago'; id: string } | null;
 
-const PESTANAS: [Pestana, string][] = [
-  ['arbol', 'Árbol completo'],
-  ['comisiones', 'Comisiones'],
-  ['rangos', 'Rangos y logros'],
-  ['constancia', 'Constancia'],
-  ['rifa', 'Rifa del mes'],
-  ['reportes', 'Reportes e historiales'],
-  ['editar', 'Editar árbol'],
-  ['vincular', 'Vincular con la página']
+const GRUPOS: { titulo: string; pestanas: [Pestana, string][] }[] = [
+  { titulo: 'Pagos y premios', pestanas: [['comisiones', 'Comisiones'], ['rangos', 'Rangos y logros'], ['constancia', 'Constancia'], ['rifa', 'Rifa del mes']] },
+  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página']] }
 ];
 /** Pestañas que no usan el mes del árbol (tienen el suyo). */
 const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular']);
@@ -62,26 +61,36 @@ const fechaHora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('e
 
 export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   const arbol = useArbol(dbEquipo);
-  const [pestana, setPestana] = useState<Pestana>('arbol');
+  const [pestana, setPestana] = useState<Pestana>('comisiones');
+  // Abre en el último periodo que ya cerró (el que toca pagar).
+  const porPagar = useMemo(() => periodoPorPagar(), []);
   const [mk, setMk] = useState<string>('');
+  const [sub, setSub] = useState<SubPeriodo | 'mes'>(porPagar.sub);
   const [ventana, setVentana] = useState<Ventana>(null);
   const miembros = arbol.estado === 'listo' ? arbol.miembros : null;
   const meses = useMemo(() => (miembros ? mesesConPuntos(miembros) : []), [miembros]);
-  useEffect(() => { if (meses.length && !meses.includes(mk)) setMk(meses[0]); }, [meses, mk]);
+  useEffect(() => { if (meses.length && !meses.includes(mk)) setMk(meses.includes(porPagar.mk) ? porPagar.mk : meses[0]); }, [meses, mk, porPagar]);
 
   if (perfil.rol !== 'admin') return <p className="muted">Solo Administración maneja el Plan MW.</p>;
 
   const navegacion = (
-    <nav className="pestanas" aria-label="Secciones del Plan MW">
-      {PESTANAS.map(([k, t]) => (
-        <button key={k} className={pestana === k ? 'nav-boton activo' : 'nav-boton'} aria-current={pestana === k ? 'page' : undefined} onClick={() => setPestana(k)}>{t}</button>
+    <nav className="pestanas pestanas-plan" aria-label="Secciones del Plan MW">
+      {GRUPOS.map(g => (
+        <div key={g.titulo} className="grupo-pestanas">
+          <span className="grupo-titulo">{g.titulo}</span>
+          <div className="grupo-botones">
+            {g.pestanas.map(([k, t]) => (
+              <button key={k} className={pestana === k ? 'nav-boton activo' : 'nav-boton'} aria-current={pestana === k ? 'page' : undefined} onClick={() => setPestana(k)}>{t}</button>
+            ))}
+          </div>
+        </div>
       ))}
     </nav>
   );
   const encabezado = (
     <div className="encabezado-seccion">
       <h1>Plan MW</h1>
-      <p className="muted">Árbol, comisiones, rangos, constancia y rifa. Rangos, comisiones y boletos salen del árbol de mi-equipo.</p>
+      <p className="muted">Rangos, comisiones y boletos salen del árbol de mi-equipo.</p>
     </div>
   );
 
@@ -110,22 +119,21 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       {encabezado}
       {navegacion}
       {!SIN_MES.has(pestana) && (
-        <div className="filtros-estadisticas">
+        <div className="filtros-estadisticas barra-mes-plan">
           <label className="campo"><span>Mes</span>
             <select value={mk} onChange={e => setMk(e.target.value)}>{meses.map(m => <option key={m} value={m}>{etiquetaMes(m)}</option>)}</select>
           </label>
-          <div className="muted small arbol-meta">
-            <span>{miembros.length} personas</span>
-            <span>Árbol actualizado: {fechaHora(arbol.meta.lastTreeUpdate)}</span>
-            <span>Puntos actualizados: {fechaHora(arbol.meta.lastPointsUpdate)}</span>
-          </div>
-          <PuntosDesdeBrillo mk={mk} rol={perfil.rol} />
+          <details className="detalle-puntos">
+            <summary className="muted small">Puntos al {fechaHora(arbol.meta.lastPointsUpdate)} · {miembros.length} personas</summary>
+            <div className="muted small arbol-meta"><span>Árbol actualizado: {fechaHora(arbol.meta.lastTreeUpdate)}</span></div>
+            <PuntosDesdeBrillo mk={mk} rol={perfil.rol} />
+          </details>
         </div>
       )}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} />}
-      {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} guardar={guardar} abrir={setVentana} />}
-      {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
-      {pestana === 'reportes' && <Reportes miembros={miembros} mk={mk} />}
+      {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} />}
+      {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
+      {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
       {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
 
@@ -261,15 +269,30 @@ function FichaPersona({ miembros, m, mk, abrir, verDesde }: { miembros: Miembro[
 
 // ------------------------------------------------------------ Comisiones por líder
 
-function Comisiones({ miembros, mk, guardar, abrir }: { miembros: Miembro[]; mk: string; guardar: Guardar; abrir: (v: Ventana) => void }) {
+type VerPeriodo = SubPeriodo | 'mes';
+
+function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: Miembro[]; mk: string; sub: VerPeriodo; setSub: (s: VerPeriodo) => void; guardar: Guardar; abrir: (v: Ventana) => void }) {
   const [busca, setBusca] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
+  const com = useComisiones(db);
+  const per = usePersonasAdmin(db, false);
+  const personaDe = useMemo(() => (per.estado === 'listo' ? personasPorMiembro(miembros, per.personas) : new Map<string, PersonaAdmin>()), [per, miembros]);
   const filas = useMemo(() => lideres(miembros).map(m => ({ m, c: comisionesDelMes(miembros, m.id, mk)! })), [miembros, mk]);
   const q = normalizarNombre(busca);
   const vistas = q ? filas.filter(f => normalizarNombre(f.m.fullName).includes(q)) : filas;
-  const total = filas.reduce((s, f) => s + redondear2(f.c.total), 0);
-  const pagado = filas.filter(f => f.m.commissionPaid?.[mk]).reduce((s, f) => s + redondear2(f.c.total), 0);
+
+  // Lo de cada líder en el periodo elegido.
+  const monto = (c: Comision) => redondear2(sub === 'p1' ? c.periodo1.totalComision : sub === 'p2' ? c.periodo2.totalComision : c.total);
+  const pagoDe = (m: Miembro, s: SubPeriodo) => {
+    const p = personaDe.get(m.id);
+    return p && com.estado === 'listo' ? com.pagos[clavePago(p.id, mk, s)] : undefined;
+  };
+  const pagado = (m: Miembro) => (sub === 'mes' ? !!m.commissionPaid?.[mk] : pagoDe(m, sub)?.estado === 'pagada');
+  const conMonto = filas.filter(f => monto(f.c) > 0);
+  const total = filas.reduce((s, f) => s + monto(f.c), 0);
+  const yaPagado = filas.filter(f => pagado(f.m)).reduce((s, f) => s + monto(f.c), 0);
+  const info = sub === 'mes' ? null : infoSubPeriodo(mk, sub);
 
   async function cambiar(m: Miembro, que: string, f: (l: Miembro[]) => string | null, desc: string) {
     setError(null);
@@ -280,61 +303,96 @@ function Comisiones({ miembros, mk, guardar, abrir }: { miembros: Miembro[]; mk:
   }
 
   return (
-    <div>
+    <div className="comisiones-plan">
+      <div className="periodo-comisiones" role="tablist" aria-label="Periodo">
+        {(['p1', 'p2', 'mes'] as VerPeriodo[]).map(k => (
+          <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? 'nav-boton activo' : 'nav-boton'} onClick={() => setSub(k)}>
+            {k === 'mes' ? 'Mes completo' : infoSubPeriodo(mk, k).label}
+            <span className="muted small bloque">{k === 'mes' ? etiquetaMes(mk) : `se paga el ${infoSubPeriodo(mk, k).fechaPago}`}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="resumen-apartados resumen-comisiones">
+        <div className="dato"><span>A pagar</span><strong>{mxn(total)}</strong><small className="muted">{conMonto.length} de {filas.length} líderes con comisión</small></div>
+        <div className="dato"><span>Pagado</span><strong>{mxn(yaPagado)}</strong></div>
+        <div className={`dato${total - yaPagado > 0.009 ? ' alerta' : ''}`}><span>Pendiente</span><strong>{mxn(total - yaPagado)}</strong></div>
+      </div>
+
       <div className="filtros-estadisticas no-fija">
         <label className="campo"><span>Buscar líder</span><input type="search" value={busca} onChange={e => setBusca(e.target.value)} /></label>
-        <div className="muted small arbol-meta">
-          <span>{filas.length} líderes</span>
-          <span>Total neto: <b>{mxn(total)}</b></span>
-          <span>Pagado: <b>{mxn(pagado)}</b> · Pendiente: <b>{mxn(total - pagado)}</b></span>
-        </div>
-        <button className="btn" onClick={() => setError(excelPagoComisiones(miembros, mk))}>Descargar pago de comisiones</button>
+        <button className="btn" onClick={() => setError(excelPagoComisiones(miembros, mk, sub === 'mes' ? undefined : { sub, etiqueta: info!.label, estado: m => (pagado(m) ? 'Pagado' : 'Pendiente') }))}>Descargar Excel de pago</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="muted small">Comisiones de {etiquetaMes(mk)} con el rango logrado en el mes anterior (o el capturado a mano). Montos netos, sin IVA.</p>
+      <p className="muted small">
+        {info ? `${info.label} de ${etiquetaMes(mk)} · se paga el ${info.fechaPago}. ` : `${etiquetaMes(mk)} completo. `}
+        Con el rango logrado en el mes anterior (o el capturado a mano). Montos netos, sin IVA.
+        {sub !== 'mes' && ' "Pagado" sale de los pagos registrados en "Pagar".'}
+      </p>
       <div className="tabla-desplazable">
         <table className="tabla tabla-comisiones-arbol">
-          <thead><tr><th>Líder</th><th>Rango vigente</th><th>Rango manual</th><th className="num">Neto P1</th><th className="num">Neto P2</th><th className="num">Total</th><th>Pagado</th><th>Clave de rastreo</th><th></th></tr></thead>
+          <thead>
+            <tr>
+              <th>Líder</th><th>Rango que se paga</th>
+              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado (mi-equipo)</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
+              <th></th>
+            </tr>
+          </thead>
           <tbody>
-            {vistas.map(({ m, c }) => (
-              <tr key={m.id}>
-                <td><strong>{m.fullName}</strong><div className="muted small">{c.equipo.length} en su equipo</div></td>
-                <td>{c.rangoInfo.rango.label}{c.esManual && <span className="muted small"> (manual)</span>}</td>
-                <td>
-                  <select value={m.manualRank?.[mk] ?? ''} disabled={guardando === m.id + 'rango_manual'} onChange={e => {
-                    const k = e.target.value as RangoKey | '';
-                    void cambiar(m, 'rango_manual', l => fijarRangoManual(l, m.id, mk, k), `Árbol: rango manual de ${m.fullName} en ${etiquetaMes(mk)}: ${k ? RANGOS.find(r => r.key === k)?.label : 'calculado'}`);
-                  }}>
-                    <option value="">Calculado</option>
-                    {RANGOS.slice().reverse().map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-                  </select>
-                </td>
-                <td className="num">{mxn(c.periodo1.totalComision)}{c.periodo1.gated && <div className="error small">sin compra mínima</div>}</td>
-                <td className="num">{mxn(c.periodo2.totalComision)}{c.periodo2.gated && <div className="error small">sin compra mínima</div>}</td>
-                <td className="num"><strong>{mxn(c.total)}</strong></td>
-                <td>
-                  <label className="check"><input type="checkbox" checked={!!m.commissionPaid?.[mk]} disabled={guardando === m.id + 'pagado'} onChange={e => {
-                    const v = e.target.checked;
-                    void cambiar(m, 'pagado', l => fijarPagado(l, m.id, mk, v), `Árbol: comisión de ${m.fullName} (${etiquetaMes(mk)}) marcada como ${v ? 'pagada' : 'pendiente'}`);
-                  }} /> {m.commissionPaid?.[mk] ? 'Pagado' : 'Pendiente'}</label>
-                </td>
-                <td>
-                  <input className="input-rastreo" defaultValue={m.commissionTracking?.[mk] ?? ''} key={`${m.id}-${mk}-${m.commissionTracking?.[mk] ?? ''}`} placeholder="SPEI…" onBlur={e => {
-                    const v = e.target.value.trim();
-                    if (v === (m.commissionTracking?.[mk] ?? '')) return;
-                    void cambiar(m, 'rastreo', l => fijarRastreo(l, m.id, mk, v), `Árbol: clave de rastreo de ${m.fullName} (${etiquetaMes(mk)}): ${v || 'borrada'}`);
-                  }} />
-                </td>
-                <td>
-                  <div className="acciones izquierda sin-margen">
-                    <button className="btn mini" onClick={() => abrir({ tipo: 'comisiones', id: m.id })}>Ver</button>
-                    <button className="btn mini primario" onClick={() => abrir({ tipo: 'pago', id: m.id })}>Pago y comprobante</button>
-                    <button className="btn mini" onClick={() => abrir({ tipo: 'auditoria', id: m.id })}>Auditoría</button>
-                    <button className="btn mini" onClick={() => excelComisiones(miembros, m.id, mk)}>Excel</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {vistas.map(({ m, c }) => {
+              const p = sub === 'mes' ? undefined : pagoDe(m, sub);
+              const periodo = sub === 'p1' ? c.periodo1 : c.periodo2;
+              return (
+                <tr key={m.id} className={monto(c) > 0 ? '' : 'fila-apagada'}>
+                  <td><strong>{m.fullName}</strong><div className="muted small">{c.equipo.length} en su equipo</div></td>
+                  <td>
+                    <select value={m.manualRank?.[mk] ?? ''} disabled={guardando === m.id + 'rango_manual'} aria-label={`Rango de ${m.fullName}`} onChange={e => {
+                      const k = e.target.value as RangoKey | '';
+                      void cambiar(m, 'rango_manual', l => fijarRangoManual(l, m.id, mk, k), `Árbol: rango manual de ${m.fullName} en ${etiquetaMes(mk)}: ${k ? RANGOS.find(r => r.key === k)?.label : 'calculado'}`);
+                    }}>
+                      <option value="">{c.esManual ? 'Calculado' : `${c.rangoInfo.rango.label} (calculado)`}</option>
+                      {RANGOS.slice().reverse().map(r => <option key={r.key} value={r.key}>{r.label} (a mano)</option>)}
+                    </select>
+                  </td>
+                  {sub === 'mes' ? (
+                    <>
+                      <td className="num">{mxn(c.periodo1.totalComision)}{c.periodo1.gated && <div className="error small">sin compra mínima</div>}</td>
+                      <td className="num">{mxn(c.periodo2.totalComision)}{c.periodo2.gated && <div className="error small">sin compra mínima</div>}</td>
+                      <td className="num"><strong>{mxn(c.total)}</strong></td>
+                      <td>
+                        <label className="check"><input type="checkbox" checked={!!m.commissionPaid?.[mk]} disabled={guardando === m.id + 'pagado'} onChange={e => {
+                          const v = e.target.checked;
+                          void cambiar(m, 'pagado', l => fijarPagado(l, m.id, mk, v), `Árbol: comisión de ${m.fullName} (${etiquetaMes(mk)}) marcada como ${v ? 'pagada' : 'pendiente'}`);
+                        }} /> {m.commissionPaid?.[mk] ? 'Pagado' : 'Pendiente'}</label>
+                      </td>
+                      <td>
+                        <input className="input-rastreo" defaultValue={m.commissionTracking?.[mk] ?? ''} key={`${m.id}-${mk}-${m.commissionTracking?.[mk] ?? ''}`} placeholder="SPEI…" onBlur={e => {
+                          const v = e.target.value.trim();
+                          if (v === (m.commissionTracking?.[mk] ?? '')) return;
+                          void cambiar(m, 'rastreo', l => fijarRastreo(l, m.id, mk, v), `Árbol: clave de rastreo de ${m.fullName} (${etiquetaMes(mk)}): ${v || 'borrada'}`);
+                        }} />
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="num"><strong>{mxn(periodo.totalComision)}</strong>{periodo.gated && <div className="error small">sin compra mínima</div>}</td>
+                      <td>
+                        {p?.estado === 'pagada'
+                          ? <span className="chip ok">Pagada {p.fechaPago ? new Date(p.fechaPago).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : ''}</span>
+                          : !personaDe.get(m.id) && per.estado === 'listo' ? <span className="muted small">Sin vincular con la página</span>
+                            : periodo.totalComision > 0 ? <span className="chip pendiente">Pendiente</span> : <span className="muted small">—</span>}
+                      </td>
+                    </>
+                  )}
+                  <td>
+                    <div className="acciones izquierda sin-margen">
+                      <button className="btn mini" onClick={() => abrir({ tipo: 'comisiones', id: m.id })}>Detalle</button>
+                      <button className="btn mini primario" onClick={() => abrir({ tipo: 'pago', id: m.id })}>Pagar</button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -345,11 +403,10 @@ function Comisiones({ miembros, mk, guardar, abrir }: { miembros: Miembro[]; mk:
 
 // ------------------------------------------------------------ Reportes e historiales
 
-function Reportes({ miembros, mk }: { miembros: Miembro[]; mk: string }) {
+function Reportes({ miembros }: { miembros: Miembro[] }) {
   const [error, setError] = useState<string | null>(null);
   const rangos = useMemo(() => historialRangos(miembros, 6), [miembros]);
   const comisiones = useMemo(() => historialComisiones(miembros, 6), [miembros]);
-  const rifa = useMemo(() => datosRifa(miembros, mk), [miembros, mk]);
   return (
     <div className="arbol-reportes">
       {error && <p className="error" role="alert">{error}</p>}
@@ -372,22 +429,6 @@ function Reportes({ miembros, mk }: { miembros: Miembro[]; mk: string }) {
           </table>
         </div>
         <div className="acciones"><button className="btn" onClick={() => setError(excelHistorialComisiones(miembros))}>Descargar Excel</button></div>
-      </details>
-      <details className="tarjeta-caja">
-        <summary><h3>Rifa por puntos — compras de {etiquetaMes(mk)}</h3></summary>
-        <p className="muted small">Un boleto al llegar a 3,000 puntos en el mes y uno más por cada 1,000 extra. Rifa del {fechaSorteoRifa(mk)}.</p>
-        {rifa.filas.length ? (
-          <div className="tabla-desplazable">
-            <table className="tabla">
-              <thead><tr><th>Nombre</th><th className="num">Puntos del mes</th><th className="num">Boletos</th><th className="num">Números</th></tr></thead>
-              <tbody>{rifa.filas.map(f => <tr key={f.miembro.id}><td>{f.miembro.fullName}</td><td className="num">{pts(f.total)}</td><td className="num">{f.boletos}</td><td className="num">{f.desde === f.hasta ? f.desde : `${f.desde}–${f.hasta}`}</td></tr>)}</tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="muted small">Nadie alcanzó los 3,000 puntos ese mes.</p>
-        )}
-        <p className="small">Total de boletos: <b>{rifa.totalBoletos}</b></p>
-        <div className="acciones"><button className="btn" disabled={!rifa.filas.length} onClick={() => setError(excelRifa(miembros, mk))}>Descargar Excel</button></div>
       </details>
     </div>
   );

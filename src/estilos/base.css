@@ -1908,3 +1908,26 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .garantia-subtotal { margin: auto 0 0; font-size: .9rem; }
 .garantia-total { margin-top: 12px; padding: 12px 14px; border-radius: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: rgba(107, 47, 160, .1); }
 .garantia-total strong { font-size: 1.4rem; }
+
+/* Plan MW: navegación por grupos, periodo de comisiones, ascensos */
+.pestanas-plan { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: flex-end; }
+.pestanas-plan .grupo-pestanas { display: flex; flex-direction: column; gap: 4px; }
+.pestanas-plan .grupo-titulo { font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--mw-text-muted); }
+.pestanas-plan .grupo-botones { display: flex; flex-wrap: wrap; gap: 6px; }
+.barra-mes-plan { align-items: flex-end; }
+.detalle-puntos { flex: 1 1 260px; min-width: 0; }
+.detalle-puntos summary { cursor: pointer; padding: 8px 0; }
+.periodo-comisiones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 14px; }
+.periodo-comisiones .nav-boton { text-align: left; padding: 10px 12px; border: 1px solid var(--mw-border); border-radius: var(--radius); }
+.periodo-comisiones .nav-boton .bloque { display: block; font-weight: 400; }
+.resumen-comisiones { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.resumen-comisiones .dato small { display: block; margin-top: 2px; }
+.resumen-comisiones .dato.alerta strong { color: var(--mw-danger, #a8322d); }
+.tabla-comisiones-arbol tr.fila-apagada td { opacity: .55; }
+.ascensos-confirmar { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px 14px; margin: 0 0 18px; }
+.ascensos-confirmar.hay { border-color: var(--mw-gold, #CB924F); background: rgba(203, 146, 79, .08); }
+.ascensos-confirmar h3 { margin-top: 0; }
+.ascensos-confirmar .logro-rango { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  .periodo-comisiones, .resumen-comisiones { grid-template-columns: 1fr; }
+}

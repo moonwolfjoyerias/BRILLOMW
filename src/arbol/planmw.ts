@@ -85,6 +85,37 @@ export function ascensoPrimeraVez(miembros: Miembro[], liderId: string, mk: stri
   return ORDEN_RANGO[ahora.key] > ORDEN_RANGO[mejorAntes.key] ? ahora : null;
 }
 
+export interface AscensoPorConfirmar<P> { persona: P; lider: Miembro; registrado: string; nuevo: string; motivo: string }
+
+const A_PAGINA: Record<RangoKey, string> = { sinRango: 'sin_rango', plata: 'plata', oro: 'oro', diamante: 'diamante', corona: 'corona' };
+const ORDEN_PAGINA = ['sin_rango', 'plata', 'oro', 'diamante', 'corona'];
+
+/**
+ * Líderes cuyo rango registrado en la página es menor al que ya lograron en el
+ * árbol (en alguno de `meses`) o al que la página dejó pendiente: son las que
+ * la página avisa con "cumple los requisitos para subir… confirma su ascenso".
+ */
+export function ascensosPorConfirmar<P extends PersonaParaVinculo & { tipo?: string; rangoActualKey?: string; ascensoPendiente?: { rangoKey: string } | null }>(
+  miembros: Miembro[], personas: P[], meses: string[]
+): AscensoPorConfirmar<P>[] {
+  const out: AscensoPorConfirmar<P>[] = [];
+  for (const [miembroId, persona] of personasPorMiembro(miembros, personas)) {
+    if (persona.tipo !== 'lider' || persona.estado === 'inactiva') continue;
+    const lider = miembros.find(m => m.id === miembroId)!;
+    const registrado = persona.rangoActualKey || 'sin_rango';
+    let nuevo = registrado;
+    let motivo = '';
+    for (const mk of meses) {
+      const k = A_PAGINA[rangoDelMes(miembros, miembroId, mk).rango.key];
+      if (ORDEN_PAGINA.indexOf(k) > ORDEN_PAGINA.indexOf(nuevo)) { nuevo = k; motivo = `Lo logró en el árbol (${mk})`; }
+    }
+    const pend = persona.ascensoPendiente?.rangoKey;
+    if (pend && ORDEN_PAGINA.indexOf(pend) > ORDEN_PAGINA.indexOf(nuevo)) { nuevo = pend; motivo = 'Detectado por la página'; }
+    if (ORDEN_PAGINA.indexOf(nuevo) > ORDEN_PAGINA.indexOf(registrado)) out.push({ persona, lider, registrado, nuevo, motivo });
+  }
+  return out.sort((a, b) => a.lider.fullName.localeCompare(b.lider.fullName));
+}
+
 interface PersonaParaVinculo { id: string; usuario?: string; nombre?: string; apellidos?: string; estado?: string }
 
 /** miembroId → persona de la página (por vínculo, membresía o nombre, como buscarPersonaEnArbol). */

@@ -20,22 +20,56 @@ import { HITOS_CONSTANCIA, nombreCompletoPersona } from '../personas/modelo';
 import { pagarBono, registrarPago, useComisiones, useDestinoComision } from '../comisiones/acciones';
 import { clavePago, infoSubPeriodo, montoBonoRango } from '../comisiones/modelo';
 import { boletosPorPuntos, buscarPersonaEnArbol, comisionesDelMes, etiquetaMes, mesKey, puntosPeriodo, rangoDelMes, subarbol, type ComisionPeriodo, type Miembro } from '../arbol/modelo';
-import { ascensoPrimeraVez, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente, requisitosPara } from '../arbol/planmw';
+import { ascensoPrimeraVez, ascensosPorConfirmar, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente, requisitosPara } from '../arbol/planmw';
+import { confirmarAscenso } from '../planmw/acciones';
+import { rangoLabel } from '../personas/modelo';
+import { mesTiendaHoy } from '../compras/sincronizar';
 import { mxn, pts } from './ArbolDetalle';
 
 const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 // ------------------------------------------------------------ Rangos y logros
 
-export function RangosYLogros({ miembros, mk, abrirAuditoria }: { miembros: Miembro[]; mk: string; abrirAuditoria: (id: string) => void }) {
+export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria }: { miembros: Miembro[]; mk: string; perfil: PerfilUsuario; abrirAuditoria: (id: string) => void }) {
   const [verTodas, setVerTodas] = useState(false);
+  const per = usePersonasAdmin(db, false);
+  const { enviando, error, enviar } = useEnvio();
   const proximos = useMemo(() => proximosRangos(miembros, mk), [miembros, mk]);
   const logros = useMemo(() => logrosDelMes(miembros, mk), [miembros, mk]);
+  // Mismo criterio que los avisos de la página: el mes en curso (y el elegido).
+  const porConfirmar = useMemo(
+    () => (per.estado === 'listo' ? ascensosPorConfirmar(miembros, per.personas, [...new Set([mk, mesTiendaHoy()])]) : []),
+    [per, miembros, mk]
+  );
   const cerca = proximos.filter(p => p.listo || p.progresoPct >= 70);
   const lista = verTodas ? proximos : cerca;
   return (
     <div className="rangos-logros">
-      <h3>Logros de {etiquetaMes(mk)}</h3>
+      <section className={`ascensos-confirmar${porConfirmar.length ? ' hay' : ''}`}>
+        <h3>Ascensos por confirmar {porConfirmar.length > 0 && <span className="chip pendiente">{porConfirmar.length}</span>}</h3>
+        <p className="muted small">Las que ya lograron un rango mayor al que tienen registrado en su cuenta (son los avisos de "cumple los requisitos para subir"). Al confirmar, su cuenta sube de rango, queda en su historial y se le avisa.</p>
+        {per.estado === 'cargando' ? <p className="muted small">Revisando cuentas…</p>
+          : !porConfirmar.length ? <p className="muted small">No hay ascensos pendientes.</p>
+            : (
+              <ul className="lista-filas">
+                {porConfirmar.map(a => (
+                  <li key={a.persona.id} className="logro-rango">
+                    <span><strong>{a.lider.fullName}</strong>: <span className={`rango-${a.registrado}`}>{rangoLabel(a.registrado)}</span> → <span className={`rango-${a.nuevo}`}><b>{rangoLabel(a.nuevo)}</b></span> <span className="muted small">· {a.motivo}</span></span>
+                    <span className="acciones izquierda sin-margen">
+                      <button className="btn mini" onClick={() => abrirAuditoria(a.lider.id)}>Auditoría</button>
+                      <button className="btn mini primario" disabled={enviando} onClick={() => {
+                        if (!window.confirm(`¿Confirmas que ${a.lider.fullName} sube a ${rangoLabel(a.nuevo)}? Se le avisa en su portal.`)) return;
+                        void enviar(() => confirmarAscenso(db, a.persona.id, a.nuevo, perfil, equipoActual()));
+                      }}>Confirmar ascenso</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+        {error && <p className="error" role="alert">{error}</p>}
+      </section>
+
+      <h3>Subieron de rango en {etiquetaMes(mk)} <span className="muted small">(contra el mes anterior)</span></h3>
       {logros.length ? (
         <ul className="lista-filas">
           {logros.map(l => (

@@ -119,3 +119,11 @@ describe('Configuración de Admin en comisiones', () => {
     expect(C.montoBonoRango('oro', '2026-11', config)).toBe(3500);
   });
 });
+
+describe('Periodo que toca pagar', () => {
+  it('del 1 al 15: Periodo 2 del mes anterior; del 16 en adelante: Periodo 1 del mes', () => {
+    expect(C.periodoPorPagar(new Date('2026-12-03T18:00:00Z'))).toEqual({ mk: '2026-11', sub: 'p2' });
+    expect(C.periodoPorPagar(new Date('2027-01-10T18:00:00Z'))).toEqual({ mk: '2026-12', sub: 'p2' });
+    expect(C.periodoPorPagar(new Date('2026-12-16T18:00:00Z'))).toEqual({ mk: '2026-12', sub: 'p1' });
+  });
+});
