@@ -2,6 +2,7 @@
 // corte parcial en vivo; al cerrarla se cuenta el efectivo y queda el corte
 // final (esperado contra contado). También aquí se registran las entradas y
 // salidas de efectivo durante el día.
+import { dineroQueEntro } from '../pagos/tipos';
 import { pagosEnCaja, usePedidosPagados } from '../pedidos/pagados';
 import { hayConteo, limpiarConteo, textoConteo, totalConteo, type Conteo } from '../caja/denominaciones';
 import { Denominaciones } from './Denominaciones';
@@ -194,6 +195,10 @@ function Resumen({ r }: { r: ResumenCorte }) {
       <dd className="muted small">{$(r.iva)}</dd>
       <dt className="total">Total vendido</dt>
       <dd className="total">{$(r.total)}</dd>
+      <dt className="total">Dinero que entró</dt>
+      <dd className="total">{$(dineroQueEntro(r.porMetodo))}</dd>
+      {(r.porMetodo.saldo_favor?.monto ?? 0) !== 0 && (<><dt>Pagado con saldo a favor (no es dinero)</dt><dd>{$(r.porMetodo.saldo_favor.monto)}</dd></>)}
+      {(r.porMetodo.cambio_fisico?.monto ?? 0) !== 0 && (<><dt>Pagado con cambio físico (no es dinero)</dt><dd>{$(r.porMetodo.cambio_fisico.monto)}</dd></>)}
       {r.excedenteASaldo > 0 && (
         <>
           <dt>Pagado de más → saldo a favor</dt>

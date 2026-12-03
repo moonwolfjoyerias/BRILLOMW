@@ -7,7 +7,7 @@ afterEach(() => fijarTiposPago(TIPOS_BASE));
 
 describe('Tipos de pago', () => {
   it('sin configuración: los de siempre', () => {
-    expect(combinarTipos(null).map(t => t.id)).toEqual(['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir']);
+    expect(combinarTipos(null).map(t => t.id)).toEqual(['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir', 'concesion']);
     expect(metodosQueCuentan()).toEqual(['efectivo', 'tarjeta', 'transferencia']);
   });
   it('efectivo siempre activo y sin referencia; se agregan propios; internos no', () => {
@@ -23,7 +23,7 @@ describe('Tipos de pago', () => {
   });
   it('validar: nombres únicos y no reservados; id desde el nombre', () => {
     expect(idDeTipo('  Mercado Págó ')).toBe('mercado_pago');
-    expect(validarTipos([...TIPOS_BASE, { id: 'gala', nombre: 'Gala 2', activo: true, pideReferencia: false, cuentaRecompensas: false, base: false }])).toMatch(/dos tipos/);
+    expect(validarTipos([...TIPOS_BASE, { id: 'gala', nombre: 'Gala 2', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: true, base: false }])).toMatch(/dos tipos/);
   });
   it('la caja pide la referencia del tipo propio y el corte lo suma', () => {
     fijarTiposPago(combinarTipos([{ id: 'vales', nombre: 'Vales', pideReferencia: true }]));
@@ -34,5 +34,13 @@ describe('Tipos de pago', () => {
     expect(corte.porMetodo.vales).toEqual({ monto: 100, pagos: 1 });
     expect(metodosDelCorte(corte)).toContain('vales');
     expect(corte.referencias[0]).toMatchObject({ metodo: 'vales', referencia: 'V-1' });
+  });
+});
+
+describe('dinero que entra', () => {
+  it('concesión, gala, saldo a favor y cambio físico no son dinero; efectivo, tarjeta y transferencia sí', async () => {
+    const { dineroQueEntro, fijarTiposPago: fijar, combinarTipos: combinar } = await import('./tipos');
+    fijar(combinar([]));
+    expect(dineroQueEntro({ efectivo: { monto: 100 }, tarjeta: { monto: 50 }, transferencia: { monto: 25 }, concesion: { monto: 300 }, gala: { monto: 10 }, saldo_favor: { monto: 200 }, cambio_fisico: { monto: 40 } })).toBe(175);
   });
 });
