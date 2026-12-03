@@ -236,7 +236,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
 const pesosMx = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
 
 /** Administración: tickets dobles de pagos de la página (Caja en línea + Caja 1/2). */
-function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
+export function AvisoDobles({ perfil }: { perfil: PerfilUsuario }) {
   const { pares, error, revisadas, recargar } = useDuplicados(db, true);
   const [abierto, setAbierto] = useState(false);
   if (error) return <p className="error small">{error}</p>;

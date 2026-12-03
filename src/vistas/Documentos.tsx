@@ -14,7 +14,7 @@ import { COL_GARANTIAS, type Garantia } from '../venta/garantias';
 import { nombreMetodo } from '../venta/carrito';
 import { tiposPago } from '../pagos/tipos';
 import { fechaTicket } from '../venta/ticketFormato';
-import { DetalleVenta } from './HistorialVentas';
+import { AvisoDobles, DetalleVenta } from './HistorialVentas';
 import { Reportes } from './Reportes';
 import {
   diasEntre,
@@ -97,6 +97,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
         </div>
         <BotonRegresarInventario perfil={perfil} />
       </div>
+      {perfil.rol === 'admin' && <AvisoDobles perfil={perfil} />}
       <nav className="pestanas" aria-label="Tipo de documento">
         {(Object.keys(TIPOS_DOCUMENTO) as TipoDocumento[]).map(t => (
           <button key={t} className={tipo === t ? 'nav-boton activo' : 'nav-boton'} onClick={() => { setTipo(t); setRes(null); }}>{TIPOS_DOCUMENTO[t]}</button>
