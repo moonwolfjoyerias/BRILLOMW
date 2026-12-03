@@ -22,6 +22,18 @@ const POR_LOTE = 200;
 const MAX_BYTES_PARTE = 950000;
 
 export interface Avance { hechos: number; total: number }
+export interface Fallido { codigo: string; nombre: string; motivo: string }
+
+/** Por qué no se pudo escribir (el código de Firebase en palabras). */
+export function motivoError(e: unknown): { motivo: string; detener: boolean } {
+  const code = String((e as { code?: string })?.code ?? '');
+  if (code.includes('permission-denied')) return { motivo: 'sin permiso (revisa que tu cuenta tenga el módulo Catálogo)', detener: false };
+  if (code.includes('not-found')) return { motivo: 'ese producto ya no existe (se borró); vuelve a abrir la carga para darlo de alta como nuevo', detener: false };
+  if (code.includes('unavailable') || code.includes('deadline-exceeded') || (typeof navigator !== 'undefined' && navigator.onLine === false)) return { motivo: 'sin conexión', detener: true };
+  if (code.includes('resource-exhausted')) return { motivo: 'Firebase pidió esperar (demasiadas escrituras seguidas)', detener: true };
+  if (code.includes('invalid-argument')) return { motivo: `un dato no es válido (${String((e as Error)?.message ?? '').slice(0, 120)})`, detener: false };
+  return { motivo: `${code || 'error'}: ${String((e as Error)?.message ?? e).slice(0, 120)}`, detener: false };
+}
 
 export async function aplicarImportacion(
   db: Firestore,
@@ -29,7 +41,7 @@ export async function aplicarImportacion(
   perfil: PerfilUsuario,
   equipo: string,
   alAvanzar: (a: Avance) => void = () => {}
-): Promise<{ ok: true; nuevos: number; actualizados: number } | { ok: false; error: string; hechos: number }> {
+): Promise<{ ok: true; nuevos: number; actualizados: number; fallidos: Fallido[] } | { ok: false; error: string; hechos: number }> {
   const ahora = new Date();
   const fecha = ahora.toISOString();
   const origen = `BRILLO (${equipo}) · carga masiva`;
@@ -85,39 +97,66 @@ export async function aplicarImportacion(
     }
   }
 
+  // Un lote con sus productos, movimientos y su parte del resumen.
+  const escribir = async (grupo: Escritura[], base: number) => {
+    const lote = writeBatch(db);
+    const porParte = new Map<string, Record<string, unknown>>();
+    grupo.forEach((e, j) => {
+      const ref = doc(db, 'productos', e.id);
+      if (e.nuevo) lote.set(ref, e.doc);
+      else lote.update(ref, e.doc);
+      if (e.mov) lote.set(doc(db, COL_MOVIMIENTOS_STOCK, idMovimiento(ahora, `${e.id}_${base + j}`)), e.mov);
+      if (partes && /^[A-Za-z0-9_-]+$/.test(e.id)) {
+        const p = parteResumen(e.id, partes);
+        porParte.set(p, { ...(porParte.get(p) ?? {}), [e.id]: e.resumen });
+      }
+    });
+    porParte.forEach((productos, p) => {
+      lote.set(doc(db, COL_RESUMEN, p), { productos }, { mergeFields: Object.keys(productos).map(id => `productos.${id}`) });
+    });
+    await lote.commit();
+  };
+
   let hechos = 0;
-  try {
-    for (let i = 0; i < escrituras.length; i += POR_LOTE) {
-      const grupo = escrituras.slice(i, i + POR_LOTE);
-      const lote = writeBatch(db);
-      const porParte = new Map<string, Record<string, unknown>>();
-      grupo.forEach((e, j) => {
-        const ref = doc(db, 'productos', e.id);
-        if (e.nuevo) lote.set(ref, e.doc);
-        else lote.update(ref, e.doc);
-        if (e.mov) lote.set(doc(db, COL_MOVIMIENTOS_STOCK, idMovimiento(ahora, `${e.id}_${i + j}`)), e.mov);
-        if (partes && /^[A-Za-z0-9_-]+$/.test(e.id)) {
-          const p = parteResumen(e.id, partes);
-          porParte.set(p, { ...(porParte.get(p) ?? {}), [e.id]: e.resumen });
+  const fallidos: Fallido[] = [];
+  const okEscrituras: Escritura[] = [];
+  const nombreDe = (e: Escritura) => ({ codigo: String(e.doc.codigo ?? e.resumen.codigo ?? ''), nombre: String(e.doc.nombre ?? e.resumen.nombre ?? e.id) });
+  for (let i = 0; i < escrituras.length; i += POR_LOTE) {
+    const grupo = escrituras.slice(i, i + POR_LOTE);
+    try {
+      await escribir(grupo, i);
+      okEscrituras.push(...grupo);
+    } catch (e) {
+      const m = motivoError(e);
+      if (m.detener) {
+        return { ok: false, hechos, error: `Se detuvo la importación después de ${hechos} de ${escrituras.length} productos: ${m.motivo}. Vuelve a subir el mismo archivo: lo ya importado se reconoce y no se duplica.` };
+      }
+      // Algo de ese lote falló: se reintenta uno por uno para saltar solo lo que falla.
+      for (let j = 0; j < grupo.length; j++) {
+        try {
+          await escribir([grupo[j]], i + j);
+          okEscrituras.push(grupo[j]);
+        } catch (e2) {
+          const m2 = motivoError(e2);
+          if (m2.detener) return { ok: false, hechos: hechos + j, error: `Se detuvo la importación después de ${hechos + j} de ${escrituras.length} productos: ${m2.motivo}. Vuelve a subir el mismo archivo: lo ya importado se reconoce y no se duplica.` };
+          fallidos.push({ ...nombreDe(grupo[j]), motivo: m2.motivo });
         }
-      });
-      porParte.forEach((productos, p) => {
-        lote.set(doc(db, COL_RESUMEN, p), { productos }, { mergeFields: Object.keys(productos).map(id => `productos.${id}`) });
-      });
-      await lote.commit();
-      hechos += grupo.length;
-      alAvanzar({ hechos, total: escrituras.length });
+      }
+      // Si TODO falló por permiso, no tiene caso seguir.
+      if (!okEscrituras.length && fallidos.length === grupo.length && fallidos.every(f => f.motivo.startsWith('sin permiso'))) {
+        return { ok: false, hechos: 0, error: 'Firebase no dejó guardar: tu cuenta no tiene permiso para el Catálogo. Pide a Administración que te dé el módulo Catálogo (Usuarios y seguridad) o importa con una cuenta de Administración.' };
+      }
     }
-  } catch {
-    return { ok: false, hechos, error: `Se detuvo la importación después de ${hechos} de ${escrituras.length} productos (sin conexión o sin permiso). Vuelve a subir el mismo archivo: lo ya importado se reconoce y no se duplica.` };
+    hechos += grupo.length;
+    alAvanzar({ hechos, total: escrituras.length });
   }
 
-  const nuevos = escrituras.filter(e => e.nuevo).length;
-  const actualizados = escrituras.length - nuevos;
+  const nuevos = okEscrituras.filter(e => e.nuevo).length;
+  const actualizados = okEscrituras.length - nuevos;
   // Todo lo importado ya está en el resumen: la página no necesita volver a
   // leer estos productos uno por uno (solo lo cambiado DESPUÉS de esta hora).
   if (partes) await setDoc(doc(db, 'catalogoMeta', 'resumen'), { generadoEn: fecha }, { merge: true }).catch(() => {});
   const reg = nuevoRegistroActividad(perfil, 'stock', 'importar_aronium', conOrigen(`Carga masiva de inventario: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
   await setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
-  return { ok: true, nuevos, actualizados };
+  return { ok: true, nuevos, actualizados, fallidos };
 }

@@ -107,7 +107,7 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
     setError(null);
     setAvance({ hechos: 0, total: decisiones.length });
     const r = await aplicarImportacion(db, decisiones, perfil, equipoActual(), setAvance);
-    if (r.ok) setResultado(`Listo: ${plural(r.nuevos, 'producto nuevo', 'productos nuevos')} y ${plural(r.actualizados, 'actualizado', 'actualizados')}. Los nuevos quedaron como "solo tienda" (no salen en el catálogo).`);
+    if (r.ok) setResultado(`Listo: ${plural(r.nuevos, 'producto nuevo', 'productos nuevos')} y ${plural(r.actualizados, 'actualizado', 'actualizados')}. Los nuevos quedaron como "solo tienda" (no salen en el catálogo).${r.fallidos.length ? `\n\nNo se pudieron importar ${r.fallidos.length}:\n${r.fallidos.slice(0, 30).map(f => `• ${f.codigo} ${f.nombre}: ${f.motivo}`).join('\n')}${r.fallidos.length > 30 ? `\n…y ${r.fallidos.length - 30} más` : ''}` : ''}`);
     else setError(r.error);
   }
 
@@ -199,7 +199,7 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
       )}
 
       {avance && !resultado && !error && <p role="status">Importando… {avance.hechos.toLocaleString('es-MX')} de {avance.total.toLocaleString('es-MX')}</p>}
-      {resultado && <p className="aviso-ok" role="status">{resultado}</p>}
+      {resultado && <p className="aviso-ok" role="status" style={{ whiteSpace: 'pre-line' }}>{resultado}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>{resultado ? 'Cerrar' : 'Cancelar'}</button>
