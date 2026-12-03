@@ -3,8 +3,11 @@
 // venta tocó: existencias (con su Historial de Stock), la compra del Plan MW,
 // el historial de tickets de la e/l (la anterior y la nueva), las
 // referencias de pago y la Actividad (quién cambió qué y por qué).
-// El folio no cambia. Los tickets con saldo a favor, garantías, promociones
-// o que vienen de un pedido en línea solo permiten cambiar los comentarios.
+// El folio no cambia. Se puede editar cualquier ticket: con saldo a favor
+// (el saldo de la e/l se ajusta solo, con su movimiento), con promociones
+// (cada pieza conserva el descuento de promoción que tenía), con garantía
+// (se puede cambiar la diferencia o quitarla; su registro se actualiza) y
+// los de pedidos en línea.
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, runTransaction, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -15,7 +18,8 @@ import { avisarCompra } from '../compras/avisoCompra';
 import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
 import { calcularTotales, llevaReferencia, nombreMetodo, normalizarReferencia, type ClienteVenta, type LineaCarrito, type PagoRegistrado } from './carrito';
 import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte } from '../caja/turno';
-import { COL_CAMBIOS, piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from './cambios';
+import { COL_CAMBIOS, COL_SALDOS, COL_SALDO_MOVIMIENTOS, piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from './cambios';
+import { COL_GARANTIAS, type Garantia } from './garantias';
 import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket, type ResumenTicket } from './historial';
 import { COLECCION_REFERENCIAS, COLECCION_VENTAS, lineasVendidas, type LineaVendida, type VentaRegistrada } from './registrarVenta';
 
@@ -24,11 +28,6 @@ export const puedeEditarVentas = (rol: PerfilUsuario['rol']) => rol === 'admin';
 /** Por qué solo se pueden cambiar los comentarios (null = se puede editar todo). */
 export function soloComentarios(v: VentaRegistrada): string | null {
   if (v.estado !== 'completada') return 'La venta está cancelada.';
-  if (v.origen !== 'pos') return 'Viene de un pedido en línea.';
-  if (v.saldoAFavor || v.excedenteASaldo) return 'Usó o dejó saldo a favor.';
-  if (v.lineas.some(l => l.garantia)) return 'Tiene un cambio por garantía.';
-  if (v.promociones?.length) return 'Tiene promociones aplicadas.';
-  if (v.pagos.some(p => p.metodo === 'saldo_favor')) return 'Se pagó con saldo a favor.';
   return null;
 }
 
@@ -53,8 +52,39 @@ export function carritoDesdeVenta(v: VentaRegistrada, descuentoActual: (producto
     ...(l.tipoServicio ? { tipoServicio: l.tipoServicio } : {}),
     disponible: null,
     ...(l.noComisionable ? { noComisionable: true } : {}),
-    ...(l.descuentoManual ? { descuentoManual: l.descuentoManual } : {})
+    ...(l.descuentoManual ? { descuentoManual: l.descuentoManual } : {}),
+    ...(l.precioCambiado ? { precioCambiado: l.precioCambiado } : {}),
+    ...(l.garantia ? { garantia: l.garantia } : {})
   }));
+}
+
+/**
+ * Promociones al editar: cada pieza que se queda conserva el descuento de
+ * promoción que tenía (por pieza); las que se agregan, sin promoción.
+ */
+export function promosEdicion(v: Pick<VentaRegistrada, 'lineas'>, carrito: Pick<LineaCarrito, 'clave' | 'cantidad'>[]): { porLinea: Record<string, number>; total: number } {
+  const porPieza = new Map<string, number>();
+  v.lineas.forEach((l, i) => {
+    if (!l.descuentoPromocion || !l.cantidad) return;
+    const k = l.productoId && l.varianteId ? `${l.productoId}|${l.varianteId}` : `servicio-${i}`;
+    porPieza.set(k, l.descuentoPromocion / l.cantidad);
+  });
+  const porLinea: Record<string, number> = {};
+  let total = 0;
+  carrito.forEach(l => {
+    const u = porPieza.get(l.clave);
+    if (!u) return;
+    porLinea[l.clave] = Math.round(u * l.cantidad * 100) / 100;
+    total += porLinea[l.clave];
+  });
+  return { porLinea, total: Math.round(total * 100) / 100 };
+}
+
+/** Saldo a favor de un ticket: lo usado (pagos con saldo) y lo guardado (cambio físico a saldo + excedente). */
+export function saldoDeTicket(pagos: Pick<PagoRegistrado, 'metodo' | 'monto'>[], cambioFisico: Pick<CambioEnVenta, 'aSaldo'> | null | undefined, excedente: number) {
+  const usado = Math.round(pagos.filter(p => p.metodo === 'saldo_favor').reduce((t, p) => t + p.monto, 0) * 100) / 100;
+  const guardado = Math.round(((Number(cambioFisico?.aSaldo) || 0) + (Number(excedente) || 0)) * 100) / 100;
+  return { usado, guardado };
 }
 
 /** Piezas que regresan (+) o salen (−) del inventario por la edición, por producto|variante. */
@@ -160,8 +190,10 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       const comentarios = e.comentarios.trim().slice(0, 300);
       const bloqueo = soloComentarios(v);
 
-      const lineas = bloqueo ? v.lineas : lineasVendidas(e.carrito, e.cliente);
-      const totales = bloqueo ? v.totales : calcularTotales(e.carrito, e.cliente);
+      const promos = promosEdicion(v, e.carrito);
+      const conPromos = promos.total > 0 ? promos : undefined;
+      const lineas = bloqueo ? v.lineas : lineasVendidas(e.carrito, e.cliente, conPromos);
+      const totales = bloqueo ? v.totales : calcularTotales(e.carrito, e.cliente, conPromos);
       const cliente = bloqueo ? v.cliente : e.cliente;
       let cambioFisico = bloqueo ? v.cambioFisico : ('cambioFisico' in e ? e.cambioFisico ?? undefined : v.cambioFisico);
       if (!bloqueo && v.cambioFisico && !cambioFisico) throw new ErrorEdicion('El cambio físico debe conservarse; puedes quitar piezas que se registraron de más.');
@@ -202,7 +234,9 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         if (!lineas.length) throw new ErrorEdicion('El ticket necesita al menos una pieza. Para quitarlo todo, cancela la venta.');
         if (cliente.tipo !== 'publico' && !cliente.personaId && !cliente.sinAlta) throw new ErrorEdicion('Elige a la emprendedora o líder.');
         const suma = Math.round(pagosFinal.reduce((t, p) => t + p.monto, 0) * 100);
-        if (suma !== Math.round(totales.total * 100)) throw new ErrorEdicion(`Los pagos ($${(suma / 100).toFixed(2)}) no cuadran con el total ($${totales.total.toFixed(2)}).`);
+        const excedente = Number(v.excedenteASaldo) || 0;
+        if (suma !== Math.round(totales.total * 100) + Math.round(excedente * 100)) throw new ErrorEdicion(`Los pagos ($${(suma / 100).toFixed(2)}) no cuadran con el total ($${totales.total.toFixed(2)}${excedente > 0 ? ` + $${excedente.toFixed(2)} que se guardaron a su saldo` : ''}).`);
+        if (pagosFinal.some(p => p.metodo === 'saldo_favor') && (cliente.tipo === 'publico' || !cliente.personaId)) throw new ErrorEdicion('Solo una emprendedora o líder puede pagar con saldo a favor.');
         const sinRef = pagosFinal.find(p => llevaReferencia(p.metodo) && !p.referencia);
         if (sinRef) throw new ErrorEdicion(`Falta la referencia del pago con ${nombreMetodo(sinRef.metodo)}.`);
         const pagoCambio = pagosFinal.find(p => p.metodo === 'cambio_fisico')?.monto ?? 0;
@@ -251,6 +285,36 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         const si = await tx.get(refIndice(pid));
         indices.set(pid, si.exists() ? ((si.data().tickets as ResumenTicket[]) ?? []) : []);
       }
+      // Garantías: las del ticket original (se quitan o cambian su diferencia).
+      const garantiasAntes = v.lineas.filter(l => l.garantia).map(l => l.garantia!);
+      const garantiasDocs = new Map<string, Garantia | null>();
+      for (const g of garantiasAntes) {
+        const gs = await tx.get(doc(db, COL_GARANTIAS, g.folio));
+        garantiasDocs.set(g.folio, gs.exists() ? (gs.data() as Garantia) : null);
+      }
+      // Saldo a favor: lo que el ticket usó y guardó antes y después, por e/l.
+      const excedenteV = Number(v.excedenteASaldo) || 0;
+      const sAntes = saldoDeTicket(v.pagos, v.cambioFisico, excedenteV);
+      const sDespues = saldoDeTicket(pagosFinal, cambioFisico, excedenteV);
+      const deltas = new Map<string, number>();
+      const sumar = (pid: string | null, n: number) => { if (pid && n) deltas.set(pid, Math.round(((deltas.get(pid) ?? 0) + n) * 100) / 100); };
+      sumar(personaAntes, sAntes.usado - sAntes.guardado);
+      sumar(personaDespues, sDespues.guardado - sDespues.usado);
+      [...deltas].forEach(([k, n]) => { if (!n) deltas.delete(k); });
+      const saldos = new Map<string, number>();
+      for (const pid of deltas.keys()) {
+        const ss = await tx.get(doc(db, COL_SALDOS, pid));
+        saldos.set(pid, Number(ss.exists() ? ss.data().saldo : 0) || 0);
+      }
+      for (const [pid, n] of deltas) {
+        if (Math.round(((saldos.get(pid) ?? 0) + n) * 100) < 0) throw new ErrorEdicion(`No le alcanza el saldo a favor: tiene $${(saldos.get(pid) ?? 0).toFixed(2)} y el ticket necesita $${(-n).toFixed(2)} más.`);
+      }
+      if (personaDespues && (sDespues.usado > 0 || sDespues.guardado > 0)) {
+        nueva.saldoAFavor = { usado: sDespues.usado, guardado: sDespues.guardado, saldoFinal: Math.round(((saldos.get(personaDespues) ?? 0) + (deltas.get(personaDespues) ?? 0)) * 100) / 100 };
+      } else {
+        delete nueva.saldoAFavor;
+      }
+      if (!lineas.some(l => l.descuentoPromocion)) delete nueva.promociones;
       const diferencia = diferenciaCorteVenta(v, nueva);
       const tieneAjuste = Object.values(diferencia).some(x => typeof x === 'number' && x !== 0) ||
         Object.values(diferencia.porMetodo).some(x => x !== 0);
@@ -288,7 +352,29 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       // 3) La venta (mismo folio) con el registro de la edición.
       const edicion = { por: perfil.nombre, rol: perfil.rol, en: ahora.toISOString(), motivo: e.motivo.trim().slice(0, 300), cambios };
       const ediciones = [...(v.ediciones ?? []), edicion];
-      tx.update(ref, { cliente, lineas, totales, pagos: pagosFinal, recibido: nueva.recibido, cambio: nueva.cambio, comentarios, ...(cambioFisico ? { cambioFisico } : {}), ediciones });
+      tx.update(ref, {
+        cliente, lineas, totales, pagos: pagosFinal, recibido: nueva.recibido, cambio: nueva.cambio, comentarios, ...(cambioFisico ? { cambioFisico } : {}), ediciones,
+        saldoAFavor: nueva.saldoAFavor ?? null, promociones: nueva.promociones ?? []
+      });
+      // Saldo a favor: la diferencia se ajusta sola, con su movimiento.
+      for (const [pid, n] of deltas) {
+        const saldo = Math.round(((saldos.get(pid) ?? 0) + n) * 100) / 100;
+        const nombre = pid === personaDespues ? cliente.nombre : v.cliente.nombre;
+        const movId = `${folio}__edicion__${ahora.getTime()}`;
+        tx.set(doc(db, COL_SALDOS, pid), { personaId: pid, personaNombre: nombre, saldo, actualizadoEn: ahora.toISOString(), ...(n < 0 ? { ultimoMovimiento: movId } : {}) }, { merge: true });
+        tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${movId}__${pid}`), { personaId: pid, tipo: n > 0 ? 'abono' : 'uso', monto: Math.abs(n), folio, origen: 'edicion_ticket', motivo: `Ajuste por edición del ticket ${folio}`, fecha: ahora.toISOString(), por: perfil.nombre });
+      }
+      // Garantías: si se quitó el renglón, se quita ese cambio (la garantía se reabre); si cambió la diferencia, se corrige.
+      for (const g of garantiasAntes) {
+        const actual = garantiasDocs.get(g.folio);
+        if (!actual) continue;
+        const nuevaLinea = lineas.find(l => l.garantia?.folio === g.folio);
+        const cambios = nuevaLinea
+          ? actual.cambios.map(c => (c.folioVenta === folio ? { ...c, diferencia: nuevaLinea.garantia!.diferencia } : c))
+          : actual.cambios.filter(c => c.folioVenta !== folio);
+        if (!cambios.length) tx.delete(doc(db, COL_GARANTIAS, g.folio));
+        else tx.set(doc(db, COL_GARANTIAS, g.folio), { ...actual, cambios, estado: cambios.length >= 2 ? 'terminada' : 'abierta' });
+      }
       if (cambioRef && cambioSnap?.exists() && cambioFisico) {
         tx.update(cambioRef, { piezas: cambioFisico.piezas, actualizadoEn: ahora.toISOString() });
       }
