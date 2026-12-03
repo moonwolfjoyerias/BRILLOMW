@@ -63,6 +63,8 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
       <div className="tarjetas-datos">
         <div className="tarjeta-dato"><span className="muted">Ventas</span><strong>{n(r.ventas)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Total vendido</span><strong>{$(r.total)}</strong></div>
+        <div className="tarjeta-dato"><span className="muted">Dinero que entró</span><strong>{$(r.dineroEntro)}</strong></div>
+        {r.pagadoConSaldo > 0 && <div className="tarjeta-dato"><span className="muted">Pagado con saldo a favor</span><strong>{$(r.pagadoConSaldo)}</strong></div>}
         <div className="tarjeta-dato"><span className="muted">Ticket promedio</span><strong>{$(r.ticketPromedio)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Piezas</span><strong>{n(r.piezas)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Canceladas</span><strong>{n(r.canceladas)}</strong></div>

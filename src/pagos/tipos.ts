@@ -17,17 +17,21 @@ export interface TipoPago {
   activo: boolean;
   pideReferencia: boolean;
   cuentaRecompensas: boolean;
+  /** Es dinero que entra (cuenta en "Dinero que entró" del corte y los reportes). */
+  esDinero: boolean;
   /** Los de siempre no se borran ni se renombran (solo se activan o desactivan). */
   base: boolean;
 }
 
 export const TIPOS_BASE: TipoPago[] = [
-  { id: 'efectivo', nombre: 'Efectivo', activo: true, pideReferencia: false, cuentaRecompensas: true, base: true },
-  { id: 'tarjeta', nombre: 'Tarjeta (terminal)', activo: true, pideReferencia: true, cuentaRecompensas: true, base: true },
-  { id: 'transferencia', nombre: 'Transferencia', activo: true, pideReferencia: true, cuentaRecompensas: true, base: true },
-  { id: 'gala', nombre: 'Gala', activo: true, pideReferencia: false, cuentaRecompensas: false, base: true },
-  { id: 'regalo', nombre: 'Regalo', activo: true, pideReferencia: false, cuentaRecompensas: false, base: true },
-  { id: 'souvenir', nombre: 'Souvenir', activo: true, pideReferencia: false, cuentaRecompensas: false, base: true }
+  { id: 'efectivo', nombre: 'Efectivo', activo: true, pideReferencia: false, cuentaRecompensas: true, esDinero: true, base: true },
+  { id: 'tarjeta', nombre: 'Tarjeta (terminal)', activo: true, pideReferencia: true, cuentaRecompensas: true, esDinero: true, base: true },
+  { id: 'transferencia', nombre: 'Transferencia', activo: true, pideReferencia: true, cuentaRecompensas: true, esDinero: true, base: true },
+  { id: 'gala', nombre: 'Gala', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
+  { id: 'regalo', nombre: 'Regalo', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
+  { id: 'souvenir', nombre: 'Souvenir', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true },
+  // Se registra en el ticket, pero no es dinero que entra.
+  { id: 'concesion', nombre: 'Concesión', activo: true, pideReferencia: false, cuentaRecompensas: false, esDinero: false, base: true }
 ];
 
 /** No son tipos de pago configurables (salen del cambio y del saldo de la e/l). */
@@ -45,12 +49,13 @@ export function combinarTipos(guardados: unknown): TipoPago[] {
       // Efectivo: siempre activo, sin referencia (da cambio).
       activo: b.id === 'efectivo' ? true : g.activo !== false,
       pideReferencia: b.id === 'efectivo' ? false : !!g.pideReferencia,
-      cuentaRecompensas: g.cuentaRecompensas ?? b.cuentaRecompensas
+      cuentaRecompensas: g.cuentaRecompensas ?? b.cuentaRecompensas,
+      esDinero: b.id === 'efectivo' ? true : g.esDinero ?? b.esDinero
     };
   });
   const propios = lista
     .filter(t => t && typeof t.id === 'string' && !TIPOS_BASE.some(b => b.id === t.id) && !(METODOS_INTERNOS as readonly string[]).includes(t.id!))
-    .map(t => ({ id: t.id!, nombre: String(t.nombre || t.id), activo: t.activo !== false, pideReferencia: !!t.pideReferencia, cuentaRecompensas: !!t.cuentaRecompensas, base: false }));
+    .map(t => ({ id: t.id!, nombre: String(t.nombre || t.id), activo: t.activo !== false, pideReferencia: !!t.pideReferencia, cuentaRecompensas: !!t.cuentaRecompensas, esDinero: t.esDinero !== false, base: false }));
   return [...base, ...propios];
 }
 
@@ -91,4 +96,11 @@ export const tiposPago = () => vigentes;
 export const metodosCapturables = () => vigentes.filter(t => t.activo).map(t => t.id);
 export const pideReferencia = (metodo: string) => vigentes.some(t => t.id === metodo && t.pideReferencia);
 export const metodosQueCuentan = () => vigentes.filter(t => t.cuentaRecompensas).map(t => t.id);
+/** Formas de pago que son dinero que entra (saldo a favor y cambio físico nunca lo son). */
+export const metodosDinero = () => vigentes.filter(t => t.esDinero).map(t => t.id);
+/** Lo que de verdad entró en dinero, de un resumen por forma de pago. */
+export function dineroQueEntro(porMetodo: Record<string, { monto: number } | undefined>): number {
+  const ids = metodosDinero();
+  return Math.round(Object.entries(porMetodo).filter(([m]) => ids.includes(m)).reduce((t, [, x]) => t + (Number(x?.monto) || 0), 0) * 100) / 100;
+}
 export const nombreTipo = (metodo: string) => vigentes.find(t => t.id === metodo)?.nombre;

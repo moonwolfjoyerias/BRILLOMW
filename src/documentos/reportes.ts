@@ -1,6 +1,7 @@
 // Reportes de Documentos (por rango de fechas), puros para probarlos:
 // tipo de pago, tipo de pago por cliente, por usuario (quien cobró),
 // descuentos manuales, piezas más vendidas y movimientos de efectivo.
+import { dineroQueEntro } from '../pagos/tipos';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { TurnoCaja } from '../caja/turno';
 
@@ -40,6 +41,10 @@ export interface Reporte {
   total: number;
   piezas: number;
   ticketPromedio: number;
+  /** Lo que entró en dinero (sin saldo a favor, cambio físico, gala, regalo, souvenir ni concesión). */
+  dineroEntro: number;
+  /** Lo pagado con saldo a favor (no es dinero que entra). */
+  pagadoConSaldo: number;
   porMetodo: FilaMetodo[];
   porCliente: FilaGrupo[];
   porUsuario: FilaGrupo[];
@@ -106,6 +111,8 @@ export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = 
     piezas: ventas.reduce((s, v) => s + v.totales.piezas, 0),
     ticketPromedio: ventas.length ? r2(total / ventas.length) : 0,
     porMetodo: [...metodos.values()].sort((a, b) => b.monto - a.monto),
+    dineroEntro: dineroQueEntro(Object.fromEntries([...metodos.values()].map(x => [x.metodo, { monto: x.monto }]))),
+    pagadoConSaldo: r2(metodos.get('saldo_favor')?.monto ?? 0),
     porCliente: agrupar(ventas, tipoCliente),
     porUsuario: agrupar(ventas, v => v.cobradoPor?.nombre || 'Sin nombre'),
     porCaja: agrupar(ventas, v => v.caja),

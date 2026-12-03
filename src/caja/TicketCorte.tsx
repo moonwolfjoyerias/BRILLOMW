@@ -1,4 +1,5 @@
 // Ticket del corte de caja (por caja o general), en papel de 58 u 80 mm.
+import { dineroQueEntro } from '../pagos/tipos';
 import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { TIENDA } from '../venta/tienda';
 import { fechaTicket } from '../venta/ticketFormato';
@@ -57,6 +58,9 @@ export function TicketCorte({
       <Fila izq="Subtotal:" der={$(c.baseSinIva)} />
       <Fila izq="Impuestos 16%:" der={$(c.iva)} />
       <Fila izq="TOTAL VENDIDO:" der={$(c.total)} fuerte />
+      <Fila izq="DINERO QUE ENTRÓ:" der={$(dineroQueEntro(c.porMetodo))} fuerte />
+      {(c.porMetodo.saldo_favor?.monto ?? 0) !== 0 && <Fila izq="Pagado con saldo a favor:" der={$(c.porMetodo.saldo_favor.monto)} />}
+      {(c.porMetodo.cambio_fisico?.monto ?? 0) !== 0 && <Fila izq="Pagado con cambio físico:" der={$(c.porMetodo.cambio_fisico.monto)} />}
       {c.ajustesEdicion > 0 && <Fila izq="Ajustes de tickets:" der={String(c.ajustesEdicion)} />}
       <Fila izq="E/L (mayoreo):" der={$(c.totalMayoreo)} />
       <Fila izq="Público general:" der={$(c.totalPublico)} />
