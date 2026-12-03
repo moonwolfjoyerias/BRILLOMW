@@ -17,7 +17,7 @@ import type { VentaRegistrada } from '../venta/registrarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-interface FilaPago { metodo: MetodoPago; monto: string; referencia: string }
+interface FilaPago { metodo: MetodoPago; monto: string; referencia: string; tarjetaRegalo?: string }
 
 export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: VentaRegistrada; perfil: PerfilUsuario; onCerrar: () => void; onListo: (v: VentaRegistrada) => void }) {
   const catalogo = useCatalogo();
@@ -27,7 +27,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const [cliente, setCliente] = useState<ClienteVenta>(venta.cliente);
   const [carrito, setCarrito] = useState<LineaCarrito[]>(() => carritoDesdeVenta(venta, id => productos.find(p => p.id === id)?.descuento));
   const [cambioFisico, setCambioFisico] = useState<CambioEnVenta | null>(venta.cambioFisico ?? null);
-  const [pagos, setPagos] = useState<FilaPago[]>(venta.pagos.map(p => ({ metodo: p.metodo, monto: p.monto.toFixed(2), referencia: p.referencia ?? '' })));
+  const [pagos, setPagos] = useState<FilaPago[]>(venta.pagos.map(p => ({ metodo: p.metodo, monto: p.monto.toFixed(2), referencia: p.referencia ?? '', tarjetaRegalo: p.tarjetaRegalo })));
   const [comentarios, setComentarios] = useState(venta.comentarios ?? '');
   const [motivo, setMotivo] = useState('');
   const [buscaCliente, setBuscaCliente] = useState('');
@@ -89,7 +89,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         setError(null);
         const r = await editarVenta(db, venta.folio, {
           cliente, carrito, comentarios, motivo, cambioFisico,
-          pagos: pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, referencia: p.referencia || null }))
+          pagos: pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0, referencia: p.referencia || null, ...(p.tarjetaRegalo ? { tarjetaRegalo: p.tarjetaRegalo } : {}) }))
         }, perfil, equipoActual());
         setEnviando(false);
         if (!r.ok) return setError(r.error);
@@ -187,8 +187,8 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
           <fieldset className="editar-seccion">
             <legend>Forma de pago</legend>
             {pagos.map((p, i) => (
-              p.metodo === 'cambio_fisico'
-                ? <div key={i} className="fila-pago-editar"><span>{nombreMetodo(p.metodo)} · {MXN.format(Number(p.monto) || 0)}</span></div>
+              p.metodo === 'cambio_fisico' || p.metodo === 'tarjeta_regalo'
+                ? <div key={i} className="fila-pago-editar"><span>{nombreMetodo(p.metodo)}{p.tarjetaRegalo ? ` ${p.tarjetaRegalo}` : ''} · {MXN.format(Number(p.monto) || 0)}</span></div>
                 : (
                   <div key={i} className="fila-pago-editar">
                     <select value={p.metodo} onChange={e => setPagos(ps => ps.map((x, j) => (j === i ? { ...x, metodo: e.target.value as MetodoPago } : x)))} aria-label="Forma de pago">

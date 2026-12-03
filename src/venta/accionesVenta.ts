@@ -1,5 +1,6 @@
 // Lo que se hace sobre ventas ya cobradas y sobre los cambios físicos
 // abiertos. Cada acción es UNA transacción con su registro en Actividad.
+import { devolverTarjetasTx, leerTarjetasTx, usoDeTarjetas } from '../tarjetas/acciones';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento } from '../stock/acciones';
@@ -192,6 +193,8 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     const pedidoId = (v as unknown as { pedidoId?: string }).pedidoId;
     const pedidoRef = enLinea && pedidoId ? doc(db, 'pedidosPagados', pedidoId) : null;
     const pedidoSnap = pedidoRef ? await tx.get(pedidoRef) : null;
+    const usoTarj = usoDeTarjetas(v.pagos);
+    const saldosTarj = await leerTarjetasTx(tx, db, [...usoTarj.keys()]);
 
     // Existencias: lo vendido regresa; si las piezas del cambio ya se habían
     // regresado al inventario, salen otra vez (el cambio vuelve a quedar abierto).
@@ -287,6 +290,7 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     }
     const ahora = new Date().toISOString();
     tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora, motivo: motivo.trim() } });
+    devolverTarjetasTx(tx, db, usoTarj, saldosTarj, folio, perfil.nombre, ahora);
     if (pedidoRef && pedidoSnap?.exists()) {
       const hist = (pedidoSnap.data().historial as unknown[]) ?? [];
       tx.update(pedidoRef, { estado: 'cancelado', actualizadoEn: ahora, historial: [...hist, { estado: 'cancelado', por: perfil.nombre, rol: perfil.rol, en: ahora, nota: `Venta ${folio} cancelada: ${motivo.trim()}` }] });

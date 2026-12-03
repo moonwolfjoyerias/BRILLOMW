@@ -1,4 +1,6 @@
 import { Miniatura } from './Miniatura';
+import { doc, getDoc } from '../datos/firestore';
+import { COL_TARJETAS, leerCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta } from '../tarjetas/modelo';
 import { pagosEnCaja, terminarPagoEnCaja, usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import { sonar } from '../caja/sonidos';
 import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
@@ -1120,7 +1122,10 @@ function Cobro({
               ))}
             </select>
             <input inputMode="decimal" value={f.monto} onChange={e => cambiarFila(i, { monto: e.target.value })} aria-label="Monto" placeholder="Monto" />
-            {llevaReferencia(f.metodo) ? (
+            {f.metodo === METODO_TARJETA ? (
+              <CampoTarjetaRegalo valor={f.referencia} falta={Math.max(0, Math.round((total - (recibido - (leerMonto(f.monto) ?? 0))) * 100) / 100)}
+                onCodigo={t => cambiarFila(i, { referencia: t })} onMonto={m => cambiarFila(i, { monto: String(m) })} />
+            ) : llevaReferencia(f.metodo) ? (
               <input value={f.referencia} onChange={e => cambiarFila(i, { referencia: e.target.value })} aria-label="Número de referencia" placeholder="Núm. de referencia *" />
             ) : (
               <span className="muted small">Si pagan con más, escribe lo recibido.</span>
@@ -1331,5 +1336,34 @@ function ModalDescuento({ titulo, actual, esMayoreo, por, onCerrar, onAplicar }:
         <button type="submit" className="btn primario">Aplicar descuento</button>
       </AccionesModal>
     </MarcoModal>
+  );
+}
+
+/** En el cobro: escanear el QR de la tarjeta de regalo (o escribir su código) y ver su balance. */
+function CampoTarjetaRegalo({ valor, falta, onCodigo, onMonto }: { valor: string; falta: number; onCodigo: (t: string) => void; onMonto: (m: number) => void }) {
+  const codigo = leerCodigo(valor);
+  const [info, setInfo] = useState<{ codigo: string; texto: string; ok: boolean } | null>(null);
+  const hoy = fechaLocal();
+  useEffect(() => {
+    if (codigo.length < 12) { setInfo(null); return; }
+    let vivo = true;
+    getDoc(doc(db, COL_TARJETAS, codigo)).then(sn => {
+      if (!vivo) return;
+      const t = sn.exists() ? normalizarTarjeta(codigo, sn.data()) : null;
+      const problema = problemaTarjeta(t, 0, hoy);
+      if (problema || !t) return setInfo({ codigo, texto: problema ?? 'No existe.', ok: false });
+      setInfo({ codigo, texto: `Balance ${dinero(t.saldo)} · para ${t.para}${t.venceEl ? ` · vence ${t.venceEl}` : ''}`, ok: true });
+      onMonto(Math.min(t.saldo, falta));
+    }).catch(() => vivo && setInfo({ codigo, texto: 'No se pudo revisar la tarjeta. Revisa la conexión.', ok: false }));
+    return () => { vivo = false; };
+    // Solo al cambiar de tarjeta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codigo]);
+  return (
+    <span className="campo-tarjeta">
+      <input value={valor} onChange={e => onCodigo(e.target.value)} aria-label="Código de la tarjeta de regalo" placeholder="Escanea el QR o escribe el código" data-sin-confirmar />
+      <BotonCamara titulo="Escanear tarjeta de regalo" etiqueta="📷" className="btn mini" onCodigo={t => onCodigo(t)} />
+      {info && info.codigo === codigo && <span className={info.ok ? 'chip ok' : 'error small'}>{info.texto}</span>}
+    </span>
   );
 }

@@ -1,4 +1,5 @@
 import { BotonRegresarInventario } from './RegresarInventario';
+import { TarjetasRegalo } from './TarjetasRegalo';
 import { escucharSaldoCuenta } from '../venta/saldoCuenta';
 import { BotonImportarAronium } from './ImportarAronium';
 import { puedeMoverStock } from '../stock/acciones';
@@ -40,7 +41,7 @@ import { PILOTO } from '../piloto';
 import { useTablasTarjetas } from './tablasTarjetas';
 import { Pedidos } from './Pagados';
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'compras' | 'estadisticas' | 'cuenta' | 'configuracion';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'compras' | 'estadisticas' | 'cuenta' | 'configuracion';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -67,7 +68,8 @@ function menuPara(perfil: PerfilUsuario): { titulo: string | null; items: Item[]
         // Caja y venta van juntas: abrir la caja del día y cobrar en la misma pestaña (Staff no cobra).
         ...(cobra && ve('vender') ? [{ id: 'vender' as const, nombre: 'Caja' }] : []),
         ...(ve('apartados') ? [{ id: 'apartados' as const, nombre: 'Pedidos' }] : []),
-        ...(cobra && ve('documentos') ? [{ id: 'documentos' as const, nombre: 'Documentos' }] : [])
+        ...(cobra && ve('documentos') ? [{ id: 'documentos' as const, nombre: 'Documentos' }] : []),
+        ...(admin ? [{ id: 'tarjetas' as const, nombre: 'Tarjetas de regalo' }] : [])
       ]
     },
     {
@@ -268,6 +270,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           {seccion === 'promociones' && <Promociones perfil={perfil} />}
           {seccion === 'apartados' && <Pedidos perfil={perfil} />}
           {seccion === 'compras' && <ConfirmarCompras perfil={perfil} />}
+          {seccion === 'tarjetas' && <TarjetasRegalo perfil={perfil} />}
           {seccion === 'deseos' && <ListaDeseos perfil={perfil} />}
           {seccion === 'actividadesStaff' && <ActividadesStaff perfil={perfil} />}
           {seccion === 'calendario' && <Calendario perfil={perfil} />}

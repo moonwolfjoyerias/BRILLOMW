@@ -2,6 +2,8 @@
 // caja abierta + existencias reales + referencias no usadas → descuenta
 // existencias en `productos` (la colección de la página), asigna folio y
 // guarda la venta. Si algo falla, no se guarda nada.
+import { codigoBonito, COL_TARJETAS, METODO_TARJETA, normalizarTarjeta, problemaTarjeta, type TarjetaRegalo } from '../tarjetas/modelo';
+import { anotarMovTarjeta } from '../tarjetas/acciones';
 import { nuevoAviso } from '../pagina/avisos';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
@@ -232,6 +234,14 @@ export async function registrarVenta(
       }
       const cambioRef = datos.cambioId ? doc(db, COL_CAMBIOS, datos.cambioId) : null;
       const cambioSnap = cambioRef ? await tx.get(cambioRef) : null;
+      // Tarjetas de regalo con que se paga (una puede venir en varios pagos).
+      const usoTarjetas = new Map<string, number>();
+      pagos.filter(p => p.metodo === METODO_TARJETA && p.tarjetaRegalo).forEach(p => usoTarjetas.set(p.tarjetaRegalo!, Math.round(((usoTarjetas.get(p.tarjetaRegalo!) ?? 0) + p.monto) * 100) / 100));
+      const tarjetas = new Map<string, TarjetaRegalo | null>();
+      for (const c of usoTarjetas.keys()) {
+        const s = await tx.get(doc(db, COL_TARJETAS, c));
+        tarjetas.set(c, s.exists() ? normalizarTarjeta(c, s.data()) : null);
+      }
       const saldoRef = personaId ? doc(db, COL_SALDOS, personaId) : null;
       const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
       const garantias = new Map<string, Garantia | null>();
@@ -262,6 +272,10 @@ export async function registrarVenta(
       }
       if (!turno.exists() || turno.data().estado !== 'abierta') {
         throw new ErrorVenta('Esta caja no está abierta. Si ya se hizo el corte de hoy, ya no se puede cobrar en ella.');
+      }
+      for (const [c, monto] of usoTarjetas) {
+        const problema = problemaTarjeta(tarjetas.get(c) ?? null, monto, fechaDia);
+        if (problema) throw new ErrorVenta(`Tarjeta de regalo ${codigoBonito(c)}: ${problema}`);
       }
       // Lo pagado (efectivo neto, tarjeta, transferencia, saldo, cambio físico…) debe sumar el total exacto
       // (más lo que sobró, si se guarda como saldo a favor).
@@ -387,6 +401,11 @@ export async function registrarVenta(
       }
       for (const { p, ref } of refsPago) {
         tx.set(ref, { metodo: p.metodo, referencia: p.referencia, monto: p.monto, folio, fechaDia, fecha: serverTimestamp() });
+      }
+      for (const [c, monto] of usoTarjetas) {
+        const t = tarjetas.get(c)!;
+        tx.update(doc(db, COL_TARJETAS, c), { saldo: Math.round((t.saldo - monto) * 100) / 100, actualizadoEn: v.fechaLocal });
+        anotarMovTarjeta(tx, db, { codigo: c, tipo: 'uso', monto, folio, nota: `Compra ${folio}`, fecha: v.fechaLocal, por: perfil.nombre }, `uso__${folio}`);
       }
       if (cambioRef && cambio) tx.update(cambioRef, { estado: 'cerrado', folioVenta: folio, actualizadoEn: v.fechaLocal });
       if (saldoRef && (usoSaldo > 0 || aSaldo > 0)) {

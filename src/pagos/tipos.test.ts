@@ -7,7 +7,7 @@ afterEach(() => fijarTiposPago(TIPOS_BASE));
 
 describe('Tipos de pago', () => {
   it('sin configuración: los de siempre', () => {
-    expect(combinarTipos(null).map(t => t.id)).toEqual(['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir', 'concesion']);
+    expect(combinarTipos(null).map(t => t.id)).toEqual(['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir', 'concesion', 'tarjeta_regalo']);
     expect(metodosQueCuentan()).toEqual(['efectivo', 'tarjeta', 'transferencia']);
   });
   it('efectivo siempre activo y sin referencia; se agregan propios; internos no', () => {

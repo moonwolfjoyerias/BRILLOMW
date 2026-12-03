@@ -175,7 +175,7 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
   if (!e.motivo.trim()) return { ok: false, error: 'Escribe por qué se edita el ticket.' };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, error: 'Sin conexión a internet. Para guardar se necesita conexión.' };
   const pagos = e.pagos
-    .map(p => ({ metodo: p.metodo, monto: Math.round(Number(p.monto) * 100) / 100, referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia ?? '') || null : null }))
+    .map(p => ({ metodo: p.metodo, monto: Math.round(Number(p.monto) * 100) / 100, referencia: llevaReferencia(p.metodo) ? normalizarReferencia(p.referencia ?? '') || null : null, ...(p.tarjetaRegalo ? { tarjetaRegalo: p.tarjetaRegalo } : {}) }))
     .filter(p => p.monto > 0);
   let personas: string[] = [];
   let fecha = '';
@@ -237,6 +237,8 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         const excedente = Number(v.excedenteASaldo) || 0;
         if (suma !== Math.round(totales.total * 100) + Math.round(excedente * 100)) throw new ErrorEdicion(`Los pagos ($${(suma / 100).toFixed(2)}) no cuadran con el total ($${totales.total.toFixed(2)}${excedente > 0 ? ` + $${excedente.toFixed(2)} que se guardaron a su saldo` : ''}).`);
         if (pagosFinal.some(p => p.metodo === 'saldo_favor') && (cliente.tipo === 'publico' || !cliente.personaId)) throw new ErrorEdicion('Solo una emprendedora o líder puede pagar con saldo a favor.');
+        const tarj = (ps: PagoRegistrado[]) => JSON.stringify(ps.filter(p => p.metodo === 'tarjeta_regalo').map(p => [p.tarjetaRegalo, p.monto]).sort());
+        if (tarj(pagosFinal) !== tarj(v.pagos)) throw new ErrorEdicion('Los pagos con tarjeta de regalo no se cambian al editar: para corregirlos, cancela el ticket (el crédito regresa a la tarjeta) y cóbralo de nuevo.');
         const sinRef = pagosFinal.find(p => llevaReferencia(p.metodo) && !p.referencia);
         if (sinRef) throw new ErrorEdicion(`Falta la referencia del pago con ${nombreMetodo(sinRef.metodo)}.`);
         const pagoCambio = pagosFinal.find(p => p.metodo === 'cambio_fisico')?.monto ?? 0;
