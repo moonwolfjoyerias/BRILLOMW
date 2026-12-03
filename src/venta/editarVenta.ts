@@ -288,7 +288,8 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         indices.set(pid, si.exists() ? ((si.data().tickets as ResumenTicket[]) ?? []) : []);
       }
       // Garantías: las del ticket original (se quitan o cambian su diferencia).
-      const garantiasAntes = v.lineas.filter(l => l.garantia).map(l => l.garantia!);
+      // Una por folio (una garantía puede llevar varias piezas).
+      const garantiasAntes = [...new Map(v.lineas.filter(l => l.garantia).map(l => [l.garantia!.folio, l.garantia!])).values()];
       const garantiasDocs = new Map<string, Garantia | null>();
       for (const g of garantiasAntes) {
         const gs = await tx.get(doc(db, COL_GARANTIAS, g.folio));
@@ -370,9 +371,14 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       for (const g of garantiasAntes) {
         const actual = garantiasDocs.get(g.folio);
         if (!actual) continue;
-        const nuevaLinea = lineas.find(l => l.garantia?.folio === g.folio);
-        const cambios = nuevaLinea
-          ? actual.cambios.map(c => (c.folioVenta === folio ? { ...c, diferencia: nuevaLinea.garantia!.diferencia } : c))
+        const delFolio = lineas.filter(l => l.garantia?.folio === g.folio);
+        const nuevas = delFolio.map(l => ({ productoId: l.productoId, varianteId: l.varianteId, codigo: l.codigo, nombre: l.nombre, variante: l.variante, precioEtiqueta: l.precioEtiqueta, valor: l.garantia!.valorNueva }));
+        const cambios = delFolio.length
+          ? actual.cambios.map(c => {
+            if (c.folioVenta !== folio) return c;
+            const { nuevas: _, ...resto } = c;
+            return { ...resto, nueva: nuevas[0], ...(nuevas.length > 1 ? { nuevas } : {}), diferencia: Math.round(delFolio.reduce((t, l) => t + l.garantia!.diferencia, 0) * 100) / 100 };
+          })
           : actual.cambios.filter(c => c.folioVenta !== folio);
         if (!cambios.length) tx.delete(doc(db, COL_GARANTIAS, g.folio));
         else tx.set(doc(db, COL_GARANTIAS, g.folio), { ...actual, cambios, estado: cambios.length >= 2 ? 'terminada' : 'abierta' });

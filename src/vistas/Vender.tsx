@@ -61,7 +61,7 @@ import { nombrePestana, tieneAlgo, useVentasAbiertas, type VentaAbierta } from '
 import { PILOTO } from '../piloto';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
-import { garantiaParaCliente } from '../venta/garantias';
+import { garantiaParaCliente, repartirGarantias } from '../venta/garantias';
 import { calcularPromociones, SIN_PROMOCIONES } from '../promociones/modelo';
 import { usePromociones } from '../promociones/acciones';
 import { metodosCapturables } from '../pagos/tipos';
@@ -181,7 +181,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       return;
     }
     setCliente(c);
-    if (carrito.some(l => l.garantia)) setCarrito(cs => cs.map(l => garantiaParaCliente(l, c, productos)));
+    if (carrito.some(l => l.garantia)) setCarrito(cs => repartirGarantias(cs.map(l => garantiaParaCliente(l, c, productos))));
   }
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const personasCaja = usePersonas();
@@ -586,13 +586,13 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           cliente={cliente}
           productos={productos}
           onCerrar={() => setExtra(null)}
-          onAgregar={(l, clienteG) => {
+          onAgregar={(ls, clienteG) => {
             if (clienteG.personaId !== cliente.personaId) {
               if (carrito.length || cambio) return `Esta garantía es de ${clienteG.nombre}. Cobra o vacía la venta en curso primero.`;
               setCliente(clienteG);
             }
-            if (carrito.some(x => x.clave === l.clave)) return 'Esa garantía ya está en la venta.';
-            setCarrito(c => [...c, l]);
+            if (carrito.some(x => x.garantia && ls.some(l => l.garantia?.folio === x.garantia!.folio))) return 'Esa garantía ya está en la venta.';
+            setCarrito(c => [...c, ...ls]);
             setExtra(null);
             return null;
           }}

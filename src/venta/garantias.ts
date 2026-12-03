@@ -10,6 +10,9 @@
 //   original. Si la nueva cuesta menos, no se paga ni se deja saldo.
 // - La pieza defectuosa NO vuelve a la venta: se guarda (zirconias).
 // - Después del segundo cambio la garantía queda terminada.
+// - Se puede llevar VARIAS piezas en un cambio: el valor original se reparte
+//   entre ellas (se paga solo lo que pasen del valor original, en total).
+//   Para el segundo cambio hay que regresar TODAS las que se llevó.
 import { precioMayoreo, type Producto } from '../pagina/producto';
 import type { ClienteVenta, LineaCarrito } from './carrito';
 
@@ -33,10 +36,21 @@ export interface CambioGarantia {
   fecha: string;
   folioVenta: string;
   regresada: PiezaGarantia;
+  /** En el segundo cambio, todas las que regresó (si se llevó varias en el primero). */
+  regresadas?: PiezaGarantia[];
+  /** La primera pieza que se llevó (las de antes solo tienen esta). */
   nueva: PiezaGarantia;
+  /** Todas las piezas que se llevó en este cambio. */
+  nuevas?: PiezaGarantia[];
   diferencia: number;
   por: string;
 }
+
+/** Las piezas que se llevó en el último cambio (las que hay que regresar en el segundo). */
+export const piezasDelUltimoCambio = (g: Pick<Garantia, 'cambios'>): PiezaGarantia[] => {
+  const u = g.cambios[g.cambios.length - 1];
+  return u ? (u.nuevas?.length ? u.nuevas : [u.nueva]) : [];
+};
 
 export interface Garantia {
   /** Folio del certificado (id del documento). */
@@ -71,15 +85,63 @@ export function piezaGarantia(p: Producto, varianteId: string, cliente: ClienteV
 export const diferenciaGarantia = (valorNueva: number, valorOriginal: number) => r2(Math.max(0, valorNueva - valorOriginal));
 
 /** ¿Se puede hacer este cambio con lo que ya hay guardado de ese folio? Devuelve el error, o null. */
-export function validarCambio(numero: 1 | 2, existente: Garantia | null, codigoRegresada: string): string | null {
+export function validarCambio(numero: 1 | 2, existente: Garantia | null, codigosRegresados: string | string[]): string | null {
   if (numero === 1) return existente ? 'Ese folio de certificado ya tiene un primer cambio. Usa "Segundo cambio".' : null;
   if (!existente) return 'No hay un primer cambio con ese folio. Revisa el folio o usa "Primer cambio".';
   if (existente.estado === 'terminada' || existente.cambios.length >= 2) return 'Esa garantía ya tuvo sus dos cambios.';
-  const ultima = existente.cambios[existente.cambios.length - 1].nueva;
-  if (ultima.codigo && codigoRegresada.trim().toUpperCase() !== ultima.codigo.toUpperCase()) {
-    return `La pieza que regresa no es la que se llevó en el primer cambio (${ultima.nombre}, código ${ultima.codigo}).`;
+  // Hay que regresar TODAS las piezas que se llevó en el primer cambio.
+  const quedan = (Array.isArray(codigosRegresados) ? codigosRegresados : [codigosRegresados]).map(c => c.trim().toUpperCase());
+  for (const p of piezasDelUltimoCambio(existente)) {
+    if (!p.codigo) continue;
+    const i = quedan.indexOf(p.codigo.toUpperCase());
+    if (i < 0) return `Falta regresar ${p.nombre} (código ${p.codigo}), que se llevó en el primer cambio: hay que regresar todas para hacer válida la garantía.`;
+    quedan.splice(i, 1);
   }
   return null;
+}
+
+/**
+ * Reparte el valor original de cada garantía entre las piezas que se lleva
+ * (en orden): cada renglón paga lo que pase del crédito que le tocó. En
+ * total se paga lo que las nuevas pasen del valor original (nunca menos de 0).
+ */
+export function repartirGarantias(carrito: LineaCarrito[]): LineaCarrito[] {
+  const credito = new Map<string, number>();
+  return carrito.map(l => {
+    const g = l.garantia;
+    if (!g) return l;
+    const queda = credito.has(g.folio) ? credito.get(g.folio)! : g.valorOriginal;
+    const usa = Math.min(queda, g.valorNueva);
+    credito.set(g.folio, r2(queda - usa));
+    return { ...l, garantia: { ...g, diferencia: r2(Math.max(0, g.valorNueva - usa)) } };
+  });
+}
+
+/** Varias piezas que se lleva en un mismo cambio (un renglón por pieza, con el valor repartido). */
+export function lineasDeGarantia(
+  piezas: { p: Producto; v: string }[], folio: string, numero: 1 | 2, regresada: PiezaGarantia, valorOriginal: number, cliente: ClienteVenta,
+  regresadas?: PiezaGarantia[]
+): LineaCarrito[] {
+  const lineas = piezas.map(({ p, v }, i) => {
+    const l = lineaDeGarantia(p, v, folio, numero, regresada, valorOriginal, cliente);
+    return { ...l, clave: `garantia-${folio}-${i}`, garantia: { ...l.garantia!, ...(regresadas && regresadas.length > 1 ? { regresadas } : {}) } };
+  });
+  return repartirGarantias(lineas);
+}
+
+/** Cómo queda el documento de una garantía después de cobrar este cambio (todas sus piezas). */
+export function garantiaDespuesVarias(existente: Garantia | null, lineas: LineaCarrito[], cliente: ClienteVenta, folioVenta: string, por: string, ahora: string): Garantia {
+  const base = garantiaDespues(existente, lineas[0], cliente, folioVenta, por, ahora);
+  const nuevas = lineas.map(l => ({ productoId: l.productoId, varianteId: l.varianteId, codigo: l.codigo, nombre: l.nombre, variante: l.variante, precioEtiqueta: l.precioEtiqueta, valor: l.garantia!.valorNueva }));
+  const ultimo = base.cambios[base.cambios.length - 1];
+  const g = lineas[0].garantia!;
+  base.cambios[base.cambios.length - 1] = {
+    ...ultimo,
+    ...(nuevas.length > 1 ? { nuevas } : {}),
+    ...(g.regresadas && g.regresadas.length > 1 ? { regresadas: g.regresadas } : {}),
+    diferencia: r2(lineas.reduce((t, l) => t + l.garantia!.diferencia, 0))
+  };
+  return base;
 }
 
 /** Línea de la venta: la pieza nueva sale del inventario y se cobra solo la diferencia. */
