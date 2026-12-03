@@ -159,10 +159,17 @@ export async function ejecutarAccion(
         // Ya se atendió lo que pidió desde la página.
         (nueva as Ventana & { solicitudSaldo?: unknown }).solicitudSaldo = null;
         const idMov = `apartado__${nueva.id}__${ahora.getTime()}`;
-        tx.set(refSaldo, { personaId: op.usarSaldo.personaId, personaNombre: op.usarSaldo.nombre, saldo: Math.max(0, Math.round((saldoActual - monto) * 100) / 100), actualizadoEn: ahora.toISOString(), ultimoMovimiento: idMov }, { merge: true });
+        const quedan = Math.max(0, Math.round((saldoActual - monto) * 100) / 100);
+        const esDeposito = actual?.estado === 'pendiente_deposito';
+        if (esDeposito) (nueva as Ventana & { depositoConSaldo?: number }).depositoConSaldo = monto;
+        tx.set(refSaldo, { personaId: op.usarSaldo.personaId, personaNombre: op.usarSaldo.nombre, saldo: quedan, actualizadoEn: ahora.toISOString(), ultimoMovimiento: idMov }, { merge: true });
         tx.set(doc(db, COL_SALDO_MOVIMIENTOS, idMov), {
-          personaId: op.usarSaldo.personaId, tipo: 'uso', monto, referencia: nueva.id, nota: 'Apartado', fecha: ahora.toISOString(), por: perfil.nombre
+          personaId: op.usarSaldo.personaId, tipo: 'uso', monto, referencia: nueva.id, nota: esDeposito ? 'Depósito de tu pedido' : 'Pago de tu pedido', fecha: ahora.toISOString(), por: perfil.nombre
         });
+        // A ella se le dice que se pagó con su saldo y cuánto le queda.
+        efectos.avisos = (efectos.avisos ?? []).map(a => (a.paraId === op.usarSaldo!.personaId
+          ? { ...a, texto: `${a.texto} Se pagó con tu saldo a favor ($${monto}); te quedan $${quedan}.` }
+          : a));
       }
       tx.set(doc(db, COL_VENTANAS, nueva.id), nueva);
       // Lo que se liquida en BRILLO cuenta como compra al momento (lo de la
