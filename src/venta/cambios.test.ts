@@ -146,3 +146,16 @@ describe('Regresar al inventario de a poco', () => {
     expect(piezasYaRegresadas(c).map(p => p.clave)).toEqual(['A', 'B']);
   });
 });
+
+describe('precio de una pieza del cambio físico', () => {
+  it('cambia el precio respetando su descuento y recuerda el de antes; otra igual es otro renglón', async () => {
+    const { conPrecioCambio, otraIgual } = await import('./cambios');
+    const p = { clave: 'a|1|5', productoId: 'a', varianteId: '1', codigo: 'A', nombre: 'Anillo', categoria: '', colorOro: '', variante: '', precioEtiqueta: 1000, descuento: 60, valor: 400 };
+    const c = conPrecioCambio(p, 800, 'Ana', 'La compró a 800');
+    expect(c).toMatchObject({ precioEtiqueta: 800, valor: 320, precioCambiado: { antes: 1000, por: 'Ana' } });
+    expect(conPrecioCambio(c, 1000, 'Ana', '')).not.toHaveProperty('precioCambiado');
+    const o = otraIgual(p, 9);
+    expect(o.clave).not.toBe(p.clave);
+    expect(otraIgual(o, 10).clave.split('|#').length).toBe(2);
+  });
+});
