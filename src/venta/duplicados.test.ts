@@ -21,7 +21,7 @@ describe('tickets dobles de pagos de la página', () => {
     const antes = venta('C3', { fechaDia: '2026-09-01', lineas: [linea('b', 300)] });
     const pares = buscarDuplicados([enLinea, doble, otraPersona, antes]);
     expect(pares).toHaveLength(1);
-    expect(pares[0]).toMatchObject({ linea: { folio: 'L1' }, caja: { folio: 'C1' }, repetidas: [{ clave: 'a|v1', cantidad: 1 }] });
+    expect(pares[0]).toMatchObject({ linea: { folio: 'L1' }, caja: { folio: 'C1' }, repetidas: [{ indice: 0, cantidad: 1 }] });
   });
 
   it('no vuelve a sugerir lo marcado "No es doble" ni usa la misma pieza dos veces', () => {
@@ -37,10 +37,18 @@ describe('tickets dobles de pagos de la página', () => {
       lineas: [linea('a', 500), linea('c', 200)],
       pagos: [{ metodo: 'efectivo', monto: 200, referencia: null }, { metodo: 'transferencia', monto: 500, referencia: 'T1' }]
     } as never);
-    const plan = planFusion(doble, [{ clave: 'a|v1', descripcion: '', cantidad: 1 }])!;
+    const plan = planFusion(doble, [{ indice: 0, descripcion: '', cantidad: 1 }])!;
     expect(plan.carrito.map(l => l.clave)).toEqual(['c|v1']);
     expect(plan.total).toBe(200);
     expect(plan.pagos).toEqual([{ metodo: 'efectivo', monto: 200, referencia: null }]);
-    expect(planFusion(doble, [{ clave: 'a|v1', descripcion: '', cantidad: 1 }, { clave: 'c|v1', descripcion: '', cantidad: 1 }])).toBeNull();
+    expect(planFusion(doble, [{ indice: 0, descripcion: '', cantidad: 1 }, { indice: 1, descripcion: '', cantidad: 1 }])).toBeNull();
+  });
+
+  it('el caso real: cobrado en la caja ANTES de confirmar, piezas registradas distinto, mismo total', () => {
+    const l = venta('26-200-000033', { caja: 'en_linea', origen: 'en_linea', fechaDia: '2026-12-01', lineas: [{ ...linea('x', 1316.4), productoId: null, varianteId: null, codigo: 'AN-1' }], totales: { piezas: 1, total: 1316.4 } } as never);
+    const c = venta('26-200-000030', { fechaDia: '2026-12-01', lineas: [{ ...linea('otro', 1316.4), codigo: 'AN 1' }], totales: { piezas: 1, total: 1316.4 } } as never);
+    expect(buscarDuplicados([l, c])).toEqual([expect.objectContaining({ linea: expect.objectContaining({ folio: '26-200-000033' }), caja: expect.objectContaining({ folio: '26-200-000030' }) })]);
+    const c2 = venta('C9', { fechaDia: '2026-12-01', lineas: [linea('zz', 1316.4)], totales: { piezas: 1, total: 1316.4 } } as never);
+    expect(buscarDuplicados([l, c2])[0]).toMatchObject({ porTotal: true });
   });
 });
