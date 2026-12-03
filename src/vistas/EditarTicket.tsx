@@ -106,6 +106,24 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
           {venta.lineas.some(l => l.descuentoPromocion) && <p className="muted small">Tiene promociones: cada pieza que se queda conserva su descuento de promoción; las que agregues van sin promoción.</p>}
           {excedente > 0 && <p className="muted small">Pagó {MXN.format(excedente)} de más que se guardaron a su saldo: los pagos deben sumar el total más eso.</p>}
 
+          <fieldset className="editar-seccion">
+            <legend>Cliente</legend>
+            <p className="muted small">¿El ticket quedó a nombre de otra persona? Cámbialo aquí: busca a la emprendedora o líder, o pásalo a público general. Los precios se recalculan con su descuento.</p>
+            <p><strong>{cliente.nombre}</strong> <span className="muted small">{cliente.tipo === 'publico' ? 'Público general' : cliente.sinAlta ? 'Mayoreo sin alta' : cliente.tipo === 'lider' ? 'Líder' : 'Emprendedora'}</span>
+              {cliente.tipo !== 'publico' && <button type="button" className="btn mini" onClick={() => setCliente(PUBLICO_GENERAL)}>Cambiar a público general</button>}
+            </p>
+            <input value={buscaCliente} onChange={e => setBuscaCliente(e.target.value)} placeholder="Cambiar cliente: escribe el nombre o la membresía (MW0001)" aria-label="Buscar emprendedora o líder" />
+            {clientes.length > 0 && (
+              <div className="resultados-cliente">
+                {clientes.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => { setCliente(clienteDesdePersona(p, nombreCompleto(p))); setBuscaCliente(''); }}>{nombreCompleto(p)}{p.usuario ? ` · ${p.usuario}` : ''}</button>)}
+              </div>
+            )}
+            {buscaCliente.trim().length >= 2 && !clientes.length && (
+              <p className="muted small">{personas.estado === 'listo' ? 'No encontré a nadie con ese nombre o membresía.' : 'Cargando emprendedoras y líderes…'}</p>
+            )}
+            {cliente.personaId !== venta.cliente.personaId && <p className="nota-apartado small">Antes: {venta.cliente.nombre}. Se cambia al guardar.</p>}
+          </fieldset>
+
           {cambioFisico && (
             <fieldset className="editar-seccion">
               <legend>Cambio físico</legend>
@@ -128,18 +146,6 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
             </fieldset>
           )}
 
-          <fieldset className="editar-seccion">
-            <legend>Cliente</legend>
-            <p><strong>{cliente.nombre}</strong> <span className="muted small">{cliente.tipo === 'publico' ? 'Público general' : cliente.sinAlta ? 'Mayoreo sin alta' : cliente.tipo === 'lider' ? 'Líder' : 'Emprendedora'}</span>
-              {cliente.tipo !== 'publico' && <button type="button" className="btn mini" onClick={() => setCliente(PUBLICO_GENERAL)}>Cambiar a público general</button>}
-            </p>
-            <input value={buscaCliente} onChange={e => setBuscaCliente(e.target.value)} placeholder="Cambiar a otra emprendedora o líder (nombre o membresía)" aria-label="Buscar emprendedora o líder" />
-            {clientes.length > 0 && (
-              <div className="resultados-cliente">
-                {clientes.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => { setCliente(clienteDesdePersona(p, nombreCompleto(p))); setBuscaCliente(''); }}>{nombreCompleto(p)}{p.usuario ? ` · ${p.usuario}` : ''}</button>)}
-              </div>
-            )}
-          </fieldset>
 
           <fieldset className="editar-seccion">
             <legend>Piezas</legend>
