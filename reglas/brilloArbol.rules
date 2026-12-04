@@ -1,0 +1,45 @@
+// Reglas de Firestore para el árbol de equipo en la Firebase de MW
+// (moonwolf-portal). NO se publican desde BRILLO: este bloque se pega dentro
+// de `match /databases/{database}/documents { ... }` en el firestore.rules
+// del proyecto, junto a las reglas que ya existen, y se publica desde allá.
+//
+// Documentos (ver src/arbol/fuente.ts):
+//   brilloArbol/arbol { value: JSON de la lista de personas, updatedAt }
+//   brilloArbol/meta  { value: JSON { lastTreeUpdate, lastPointsUpdate }, updatedAt }
+//
+// Quién:
+//   - Leer: personal de BRILLO (admin, encargado, staff) con cuenta activa.
+//   - Crear (la mudanza, una sola vez): solo admin.
+//   - Actualizar: admin, encargado y staff. Staff también, porque cada
+//     compra que registra en caja actualiza los puntos de esa persona.
+//   - Borrar: NADIE. Si brilloArbol/arbol desapareciera, BRILLO volvería a
+//     leer y guardar en mi-equipo (el interruptor), con datos viejos.
+// Forma: solo los campos `value` (texto, máx. 900 KB y sin contraseñas) y
+// `updatedAt` (la hora del servidor).
+
+    match /brilloArbol/{docId} {
+      function perfilArbol() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      }
+      function personalArbol(roles) {
+        return request.auth != null
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && perfilArbol().rol in roles
+          && perfilArbol().get('activa', true) != false;
+      }
+      function formaArbol() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['value', 'updatedAt'])
+          && d.value is string
+          && d.value.size() <= 900000
+          && d.updatedAt == request.time
+          // En la Firebase de MW nunca hay contraseñas. (BRILLO guarda el JSON
+          // en una sola línea, con JSON.stringify sin espacios.)
+          && !d.value.matches('.*"(viewPassword|password|contrasena|contraseña)":.*');
+      }
+
+      allow read: if docId in ['arbol', 'meta'] && personalArbol(['admin', 'encargado', 'staff']);
+      allow create: if docId in ['arbol', 'meta'] && personalArbol(['admin']) && formaArbol();
+      allow update: if docId in ['arbol', 'meta'] && personalArbol(['admin', 'encargado', 'staff']) && formaArbol();
+      allow delete: if false;
+    }
