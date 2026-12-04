@@ -22,6 +22,9 @@ export interface EmpleadoNomina {
   estado: string;
   fechaInicio: string;
   salarioBase: number;
+  /** 'hora' si cobra por hora (sin el campo, 'semana'). */
+  tipoSueldo: 'semana' | 'hora';
+  tarifaHora: number;
   metodoPago: string;
   cuentaInternaId: string | null;
 }
@@ -95,7 +98,7 @@ export function periodoBorrador(e: EmpleadoNomina, periodoKey: string): PeriodoN
     id: clavePeriodo(e.id, periodoKey),
     empleadoId: e.id,
     periodoKey,
-    conceptos: [{ nombre: 'Sueldo base', tipo: 'percepcion', total: e.salarioBase }],
+    conceptos: [{ nombre: e.tipoSueldo === 'hora' ? 'Sueldo base (por hora)' : 'Sueldo base', tipo: 'percepcion', total: e.salarioBase }],
     totalPercepciones: e.salarioBase,
     totalDeducciones: 0,
     totalAPagar: e.salarioBase,
@@ -117,6 +120,8 @@ export function normalizarEmpleadoNomina(id: string, d: Record<string, unknown>)
     estado: texto(d.estado) || 'activo',
     fechaInicio: texto(d.fechaInicio),
     salarioBase: Number(d.salarioBase) || 0,
+    tipoSueldo: d.tipoSueldo === 'hora' ? 'hora' : 'semana',
+    tarifaHora: d.tipoSueldo === 'hora' ? Number(d.tarifaHora) || 0 : 0,
     metodoPago: texto(d.metodoPago) || 'Efectivo',
     cuentaInternaId: d.cuentaInternaId ? texto(d.cuentaInternaId) : null
   };

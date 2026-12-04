@@ -4,12 +4,25 @@
 // `nominaSolicitudes`). Las funciones de aquí son puras: reciben el documento
 // tal como está en el servidor y regresan el documento nuevo completo,
 // conservando cualquier campo que BRILLO no conozca.
-import { clavePeriodo, ESTADOS_NOMINA_PERIODO, fechaPagoSugerida, periodoKeyDe } from '../cuenta/nomina';
+import { clavePeriodo, ESTADOS_NOMINA_PERIODO, fechaPagoSugerida, periodoKeyDe, rangoSemanaNomina } from '../cuenta/nomina';
 
 export { CARGOS_NOMINA, ESTADOS_NOMINA_PERIODO, clavePeriodo, periodoKeyDe, rangoSemanaNomina } from '../cuenta/nomina';
 
 export const ESTADOS_EMPLEADO: Record<string, string> = { activo: 'Activo', inactivo: 'Inactivo' };
 export const METODOS_PAGO = ['Efectivo', 'Transferencia', 'Depósito', 'Cheque', 'Otro'];
+
+/** Prima dominical: 25 % del salario diario por cada domingo trabajado. */
+export const PRIMA_DOMINICAL = 0.25;
+/** Concepto fijo del catálogo (mismo id en la página). Se agrega una sola vez si falta. */
+export const CONCEPTO_PRIMA_DOMINICAL = { id: 'prima_dominical', nombre: 'Prima dominical', tipo: 'percepcion', activo: true, fijo: true } as const;
+/** Nombre de la fila de sueldo base de quien cobra por hora (cantidad = horas, importe = pago por hora). */
+export const NOMBRE_SUELDO_POR_HORA = 'Sueldo base (por hora)';
+export const TIPOS_SUELDO: Record<TipoSueldo, string> = { semana: 'Por semana', hora: 'Por hora' };
+export const FALTA_HORARIO = 'Captura días por semana y horas por turno.';
+export const AVISO_CAMBIO_SUELDO = 'El cambio aplica desde la próxima semana que se capture.';
+
+/** 'semana' (sueldo semanal fijo, el de siempre) o 'hora'. Si el documento no lo dice, es 'semana'. */
+export type TipoSueldo = 'semana' | 'hora';
 
 type Doc = Record<string, unknown>;
 
@@ -21,6 +34,8 @@ export interface FilaNomina {
   cantidad: number;
   importe: number;
   total: number;
+  /** Fila de sueldo base de quien cobra por hora: solo se cambia la cantidad (horas). */
+  porHora?: boolean;
 }
 
 export interface DesfaseInicio {
@@ -39,6 +54,9 @@ export interface Empleado {
   fechaInicio: string;
   fechaBaja: string | null;
   salarioBase: number;
+  tipoSueldo: TipoSueldo;
+  /** Pago por hora (solo cuando tipoSueldo es 'hora'; 0 si no). */
+  tarifaHora: number;
   diasPorSemana: number;
   horasPorDia: number;
   pagoHoraExtra: number;
@@ -115,7 +133,19 @@ export interface Solicitud {
   id: string;
   tipo: 'alta' | 'baja';
   empleadoId: string | null;
-  datosAlta: { nombre: string; numeroEmpleado: string; cargo: string; fechaInicio: string; salarioBase: number; correo: string; celular: string } | null;
+  datosAlta: {
+    nombre: string;
+    numeroEmpleado: string;
+    cargo: string;
+    fechaInicio: string;
+    salarioBase: number;
+    tipoSueldo: TipoSueldo;
+    tarifaHora: number;
+    diasPorSemana: number;
+    horasPorDia: number;
+    correo: string;
+    celular: string;
+  } | null;
   motivoBaja: string | null;
   fechaEfectivaBaja: string | null;
   observaciones: string | null;
@@ -137,6 +167,9 @@ export interface Quien {
 
 const txt = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
+/** Redondeo a centavos. */
+export const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const tipoSueldoDe = (v: unknown): TipoSueldo => (v === 'hora' ? 'hora' : 'semana');
 const marca = (v: unknown): Marca | null => {
   if (!v || typeof v !== 'object') return null;
   const m = v as Doc;
@@ -155,6 +188,8 @@ export function normalizarEmpleado(id: string, d: Doc): Empleado {
     fechaInicio: txt(d.fechaInicio),
     fechaBaja: d.fechaBaja ? txt(d.fechaBaja) : null,
     salarioBase: num(d.salarioBase),
+    tipoSueldo: tipoSueldoDe(d.tipoSueldo),
+    tarifaHora: d.tipoSueldo === 'hora' ? num(d.tarifaHora) : 0,
     diasPorSemana: num(d.diasPorSemana) || 6,
     horasPorDia: num(d.horasPorDia) || 8,
     pagoHoraExtra: 0,
@@ -187,7 +222,8 @@ function normalizarFila(f: Doc, i: number): FilaNomina {
     tipo: f.tipo === 'deduccion' ? 'deduccion' : 'percepcion',
     cantidad,
     importe: f.importe === undefined ? total : num(f.importe),
-    total
+    total,
+    ...(f.porHora === true ? { porHora: true } : {})
   };
 }
 
@@ -267,6 +303,10 @@ export function normalizarSolicitud(id: string, d: Doc): Solicitud {
           cargo: txt(alta.cargo) || 'staff',
           fechaInicio: txt(alta.fechaInicio),
           salarioBase: num(alta.salarioBase),
+          tipoSueldo: tipoSueldoDe(alta.tipoSueldo),
+          tarifaHora: alta.tipoSueldo === 'hora' ? num(alta.tarifaHora) : 0,
+          diasPorSemana: num(alta.diasPorSemana),
+          horasPorDia: num(alta.horasPorDia),
           correo: txt(alta.correo),
           celular: txt(alta.celular)
         }
@@ -286,11 +326,48 @@ export function normalizarSolicitud(id: string, d: Doc): Solicitud {
 
 // ------------------------------------------------------------ sueldo y horas
 
-/** Salario diario = salario semanal / días que trabaja (6 si no dice). */
-export const salarioDiario = (e: Pick<Empleado, 'salarioBase' | 'diasPorSemana'>) => e.salarioBase / (e.diasPorSemana || 6);
-export const tarifaHoraNormal = (e: Pick<Empleado, 'salarioBase' | 'diasPorSemana' | 'horasPorDia'>) => salarioDiario(e) / (e.horasPorDia || 8);
+/** Lo que hace falta para calcular el sueldo. Sin tipoSueldo es 'semana' (como siempre). */
+export type DatosSueldo = Pick<Empleado, 'salarioBase' | 'diasPorSemana' | 'horasPorDia'> & { tipoSueldo?: TipoSueldo; tarifaHora?: number };
+
+export const esPorHora = (e: { tipoSueldo?: TipoSueldo }) => e.tipoSueldo === 'hora';
+
+/** Salario diario. Por semana: salario semanal / días (6 si no dice). Por hora: pago por hora × horas por turno. */
+export const salarioDiario = (e: DatosSueldo) => (esPorHora(e) ? (e.tarifaHora ?? 0) * (e.horasPorDia || 8) : e.salarioBase / (e.diasPorSemana || 6));
+/** Hora normal. Por hora: el pago por hora tal cual. */
+export const tarifaHoraNormal = (e: DatosSueldo) => (esPorHora(e) ? e.tarifaHora ?? 0 : salarioDiario(e) / (e.horasPorDia || 8));
 /** La hora extra se paga al doble (Art. 68 LFT), igual que la página. */
-export const tarifaHoraExtra = (e: Pick<Empleado, 'salarioBase' | 'diasPorSemana' | 'horasPorDia'>) => 2 * tarifaHoraNormal(e);
+export const tarifaHoraExtra = (e: DatosSueldo) => 2 * tarifaHoraNormal(e);
+
+/** Horas de una semana normal (días × horas por turno). */
+export const horasSemana = (e: Pick<Empleado, 'diasPorSemana' | 'horasPorDia'>) => e.diasPorSemana * e.horasPorDia;
+
+/** Sueldo de una semana normal: el semanal, o pago por hora × días × horas. */
+export const semanaEstimada = (e: DatosSueldo) => (esPorHora(e) ? centavos((e.tarifaHora ?? 0) * horasSemana(e)) : e.salarioBase);
+
+/** Cómo se muestra el sueldo (ficha, tabla, solicitudes). */
+export function textoSueldo(e: DatosSueldo): { etiqueta: string; valor: number; unidad: string; semanaEstimada: number | null } {
+  return esPorHora(e)
+    ? { etiqueta: 'Pago por hora', valor: e.tarifaHora ?? 0, unidad: '/hora', semanaEstimada: semanaEstimada(e) }
+    : { etiqueta: 'Salario base semanal', valor: e.salarioBase, unidad: '/semana', semanaEstimada: null };
+}
+
+/** ¿Es la fila de sueldo base de quien cobra por hora? (su importe no se cambia). */
+export const esFilaSueldoPorHora = (f: Pick<FilaNomina, 'conceptoId' | 'nombre'> & { porHora?: boolean }) =>
+  f.conceptoId === 'sueldo_base' && (f.porHora === true || f.nombre === NOMBRE_SUELDO_POR_HORA);
+
+/** Total de una fila: cantidad × importe (la prima dominical, redondeada a centavos). */
+export const totalFila = (f: Pick<FilaNomina, 'conceptoId' | 'cantidad' | 'importe'>) =>
+  f.conceptoId === CONCEPTO_PRIMA_DOMINICAL.id ? centavos(f.cantidad * f.importe) : f.cantidad * f.importe;
+
+/** Fila de sueldo base de una semana nueva. Por hora: cantidad = horas de la semana, importe = pago por hora. */
+export function filaSueldoBase(e: DatosSueldo, filaId: string): FilaNomina {
+  if (esPorHora(e)) {
+    const horas = horasSemana(e);
+    const tarifa = e.tarifaHora ?? 0;
+    return { filaId, conceptoId: 'sueldo_base', nombre: NOMBRE_SUELDO_POR_HORA, tipo: 'percepcion', cantidad: horas, importe: tarifa, total: horas * tarifa, porHora: true };
+  }
+  return { filaId, conceptoId: 'sueldo_base', nombre: 'Sueldo base', tipo: 'percepcion', cantidad: 1, importe: e.salarioBase, total: e.salarioBase };
+}
 
 export function calcularTotales(conceptos: FilaNomina[]) {
   const totalPercepciones = conceptos.filter(c => c.tipo === 'percepcion').reduce((s, c) => s + c.total, 0);
@@ -300,9 +377,7 @@ export function calcularTotales(conceptos: FilaNomina[]) {
 
 /** La semana que todavía no se captura: solo el sueldo base (no se guarda hasta que alguien la guarde). */
 export function periodoNuevo(e: Empleado, periodoKey: string, ahora = new Date()): Periodo {
-  const conceptos: FilaNomina[] = [
-    { filaId: `fila-${ahora.getTime()}-1`, conceptoId: 'sueldo_base', nombre: 'Sueldo base', tipo: 'percepcion', cantidad: 1, importe: e.salarioBase, total: e.salarioBase }
-  ];
+  const conceptos: FilaNomina[] = [filaSueldoBase(e, `fila-${ahora.getTime()}-1`)];
   return {
     id: clavePeriodo(e.id, periodoKey),
     empleadoId: e.id,
@@ -346,8 +421,10 @@ export type CambioCaptura = { filaId: string; concepto: string; campo: string; v
 export function editarFila(filas: FilaNomina[], filaId: string, campo: 'cantidad' | 'importe', valor: number): { filas: FilaNomina[]; cambio: CambioCaptura | null } {
   const fila = filas.find(f => f.filaId === filaId);
   if (!fila || !Number.isFinite(valor) || fila[campo] === valor) return { filas, cambio: null };
+  // Por hora: el pago por hora viene de su ficha; en la semana solo cambian las horas.
+  if (campo === 'importe' && esFilaSueldoPorHora(fila)) return { filas, cambio: null };
   const nueva = { ...fila, [campo]: valor };
-  nueva.total = nueva.cantidad * nueva.importe;
+  nueva.total = totalFila(nueva);
   return {
     filas: filas.map(f => (f.filaId === filaId ? nueva : f)),
     cambio: { filaId, concepto: fila.nombre, campo, valorAnterior: fila[campo], valorNuevo: valor }
@@ -361,7 +438,7 @@ export function quitarFila(filas: FilaNomina[], filaId: string): { filas: FilaNo
 }
 
 export function agregarFila(filas: FilaNomina[], fila: Omit<FilaNomina, 'filaId' | 'total'>, ahora = new Date()): { filas: FilaNomina[]; cambio: CambioCaptura } {
-  const nueva: FilaNomina = { ...fila, filaId: `fila-${ahora.getTime()}`, total: fila.cantidad * fila.importe };
+  const nueva: FilaNomina = { ...fila, filaId: `fila-${ahora.getTime()}`, total: totalFila(fila) };
   return { filas: [...filas, nueva], cambio: { filaId: nueva.filaId, concepto: nueva.nombre, campo: 'agregado', valorAnterior: 0, valorNuevo: nueva.total } };
 }
 
@@ -374,6 +451,36 @@ export function filaDesfaseHoras(e: Empleado, horas: number, comoExtra: boolean)
     cantidad: horas,
     importe: comoExtra ? tarifaHoraExtra(e) : tarifaHoraNormal(e)
   };
+}
+
+/** Fila de prima dominical: cantidad = domingos, importe = 25 % del salario diario. */
+export function filaPrimaDominical(e: DatosSueldo, domingos: number): Omit<FilaNomina, 'filaId' | 'total'> {
+  return { conceptoId: CONCEPTO_PRIMA_DOMINICAL.id, nombre: CONCEPTO_PRIMA_DOMINICAL.nombre, tipo: 'percepcion', cantidad: domingos, importe: PRIMA_DOMINICAL * salarioDiario(e) };
+}
+
+export const tienePrimaDominical = (filas: FilaNomina[]) => filas.some(f => f.conceptoId === CONCEPTO_PRIMA_DOMINICAL.id);
+
+/** "+ Prima dominical": una sola fila por semana; los domingos son un entero de 1 o más. */
+export function agregarPrimaDominical(
+  filas: FilaNomina[],
+  e: DatosSueldo,
+  domingos: number,
+  ahora = new Date()
+): { ok: true; filas: FilaNomina[]; cambio: CambioCaptura } | { ok: false; error: string } {
+  if (tienePrimaDominical(filas)) return { ok: false, error: 'Ya tiene prima dominical; cambia la cantidad en esa fila.' };
+  if (!Number.isInteger(domingos) || domingos < 1) return { ok: false, error: 'Captura cuántos domingos trabajó (1 o más).' };
+  return { ok: true, ...agregarFila(filas, filaPrimaDominical(e, domingos), ahora) };
+}
+
+/** Texto de la ventana: "N domingo(s) × 25 % de $diario = $total" (los montos los formatea quien lo muestra). */
+export function resumenPrimaDominical(e: DatosSueldo, domingos: number) {
+  const diario = salarioDiario(e);
+  return { domingos, diario, importe: PRIMA_DOMINICAL * diario, total: centavos(domingos * PRIMA_DOMINICAL * diario) };
+}
+
+/** Conceptos fijos que faltan en el catálogo guardado (hoy solo la prima dominical). */
+export function conceptosFaltantes(conceptos: { id: string }[]): (typeof CONCEPTO_PRIMA_DOMINICAL)[] {
+  return conceptos.some(c => c.id === CONCEPTO_PRIMA_DOMINICAL.id) ? [] : [CONCEPTO_PRIMA_DOMINICAL];
 }
 
 export function nuevoAjuste(empleadoId: string, periodoKey: string, c: CambioCaptura, quien: Quien, ahora: Date, i = 0, motivo = '') {
@@ -459,7 +566,22 @@ export function diasDesfaseInicio(fechaInicio: string): number {
   return 7 - ((f.getDay() - 3 + 7) % 7);
 }
 
-export const puedeAplicarDesfaseInicio = (e: Empleado) => !e.desfaseInicioEstado && diasDesfaseInicio(e.fechaInicio) < 7;
+export const puedeAplicarDesfaseInicio = (e: Empleado) => !esPorHora(e) && !e.desfaseInicioEstado && diasDesfaseInicio(e.fechaInicio) < 7;
+
+/** Por qué no se puede usar "De inicio" (null si sí se puede). */
+export function razonSinDesfaseInicio(e: Empleado): string | null {
+  if (puedeAplicarDesfaseInicio(e)) return null;
+  const d = e.desfaseInicioEstado;
+  if (d) return d.pagado ? 'Ya se pagó su desfase de inicio; no se puede volver a aplicar.' : `Ya está aplicado (semana ${rangoSemanaNomina(d.periodoAplicado)}), pendiente de pago.`;
+  if (esPorHora(e)) return 'No disponible: se paga por hora.';
+  return 'Este empleado no tiene desfase de inicio: su fecha de inicio coincide con el arranque de la semana de referencia (miércoles).';
+}
+
+/** Con qué tipo abre la ventana "Desfase de horas": De inicio solo si se puede usar. */
+export const tipoInicialDesfase = (e: Empleado): 'inicio' | 'normal' => (puedeAplicarDesfaseInicio(e) ? 'inicio' : 'normal');
+
+/** Texto de la opción "De inicio" en la ventana. */
+export const opcionDesfaseInicio = (e: Empleado) => `De inicio (primera semana incompleta)${puedeAplicarDesfaseInicio(e) ? '' : ' — no disponible'}`;
 
 /**
  * Aplica una sola vez el desfase de inicio sobre la fila de sueldo base:
@@ -495,6 +617,7 @@ export function aplicarDesfaseInicio(
 export function textoDesfaseInicio(e: Empleado): string {
   const d = e.desfaseInicioEstado;
   if (d) return d.pagado ? `Aplicado y pagado (${d.dias} día${d.dias === 1 ? '' : 's'})` : `Aplicado, pendiente de pago (${d.dias} día${d.dias === 1 ? '' : 's'})`;
+  if (esPorHora(e)) return 'No disponible: se paga por hora';
   const dias = diasDesfaseInicio(e.fechaInicio);
   return dias < 7 ? `Disponible: ${dias} día${dias === 1 ? '' : 's'}` : 'Sin desfase';
 }
@@ -507,10 +630,40 @@ export interface DatosEmpleado {
   cargo: string;
   fechaInicio: string;
   salarioBase: number;
+  /** Sin esto es 'semana'. */
+  tipoSueldo?: TipoSueldo;
+  tarifaHora?: number;
   diasPorSemana: number;
   horasPorDia: number;
   metodoPago: string;
   fotoUrl: string;
+}
+
+/** Días y horas son obligatorios (no se suponen 6 y 8); por hora, también el pago por hora. */
+export function validarSueldo(d: { tipoSueldo?: TipoSueldo; tarifaHora?: number; diasPorSemana?: number; horasPorDia?: number }): string | null {
+  if (!(Number(d.diasPorSemana) > 0) || !(Number(d.horasPorDia) > 0)) return FALTA_HORARIO;
+  if (esPorHora(d) && !(Number(d.tarifaHora) > 0)) return 'Captura el pago por hora.';
+  return null;
+}
+
+/** Los campos de sueldo tal como se guardan. Por hora, salarioBase = pago por hora × días × horas. */
+export function camposSueldo(d: { tipoSueldo?: TipoSueldo; tarifaHora?: number; salarioBase: number; diasPorSemana?: number; horasPorDia?: number }) {
+  const diasPorSemana = Number(d.diasPorSemana) || 0;
+  const horasPorDia = Number(d.horasPorDia) || 0;
+  if (esPorHora(d)) {
+    const tarifaHora = Number(d.tarifaHora) || 0;
+    return { tipoSueldo: 'hora' as const, tarifaHora, salarioBase: centavos(tarifaHora * diasPorSemana * horasPorDia), diasPorSemana, horasPorDia };
+  }
+  return { tipoSueldo: 'semana' as const, salarioBase: Number(d.salarioBase) || 0, diasPorSemana, horasPorDia };
+}
+
+const dinero = (n: number) => `$${n.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const describirSueldo = (d: DatosSueldo) => (esPorHora(d) ? `Por hora (${dinero(d.tarifaHora ?? 0)}/hora)` : `Por semana (${dinero(d.salarioBase)}/semana)`);
+
+/** Texto para el historial cuando cambia el tipo de sueldo (null si no cambió). */
+export function cambioTipoSueldo(nombre: string, antes: DatosSueldo, despues: DatosSueldo): string | null {
+  if ((antes.tipoSueldo ?? 'semana') === (despues.tipoSueldo ?? 'semana')) return null;
+  return `Tipo de sueldo de ${nombre}: ${describirSueldo(antes)} → ${describirSueldo(despues)}. ${AVISO_CAMBIO_SUELDO}`;
 }
 
 export function validarEmpleado(d: DatosEmpleado, empleados: Empleado[], excluirId: string | null): string | null {
@@ -518,7 +671,7 @@ export function validarEmpleado(d: DatosEmpleado, empleados: Empleado[], excluir
   if (!['staff', 'encargado', 'admin'].includes(d.cargo)) return 'El cargo no es válido.';
   const n = d.numeroEmpleado.trim().toLowerCase();
   if (empleados.some(e => e.numeroEmpleado.toLowerCase() === n && e.id !== excluirId)) return 'Ya existe un empleado con ese número.';
-  return null;
+  return validarSueldo(d);
 }
 
 /** Documento nuevo o editado (como crearEmpleadoNomina / editarEmpleadoNomina). */
@@ -528,14 +681,17 @@ export function documentoEmpleado(d: DatosEmpleado, actual: Empleado | null, aho
     nombre: d.nombre.trim(),
     cargo: d.cargo,
     fechaInicio: d.fechaInicio || ahora.toISOString().slice(0, 10),
-    salarioBase: Number(d.salarioBase) || 0,
-    diasPorSemana: Number(d.diasPorSemana) || 6,
-    horasPorDia: Number(d.horasPorDia) || 8,
+    ...camposSueldo(d),
     fotoUrl: d.fotoUrl,
     metodoPago: d.metodoPago || 'Efectivo'
   };
   const pagoHoraExtra = tarifaHoraExtra(datos);
-  if (actual) return { ...actual.crudo, ...datos, pagoHoraExtra };
+  if (actual) {
+    const doc: Doc = { ...actual.crudo, ...datos, pagoHoraExtra };
+    // tarifaHora solo existe cuando cobra por hora.
+    if (datos.tipoSueldo === 'semana') delete doc.tarifaHora;
+    return doc;
+  }
   return { id: `emp-${ahora.getTime()}`, ...datos, fechaBaja: null, desfaseInicioEstado: null, estado: 'activo', pagoHoraExtra };
 }
 
@@ -559,13 +715,28 @@ export function etiquetaConcepto(c: Pick<ConceptoCatalogo, 'nombre' | 'tipo'>): 
 // ------------------------------------------------------------ solicitudes de alta y baja
 
 export function nuevaSolicitudAlta(
-  d: { nombre: string; numeroEmpleado: string; cargo: string; fechaInicio: string; salarioBase: number; correo: string; celular: string },
+  d: {
+    nombre: string;
+    numeroEmpleado: string;
+    cargo: string;
+    fechaInicio: string;
+    salarioBase: number;
+    tipoSueldo?: TipoSueldo;
+    tarifaHora?: number;
+    diasPorSemana?: number;
+    horasPorDia?: number;
+    correo: string;
+    celular: string;
+  },
   empleados: Empleado[],
   quien: Quien,
   ahora: Date
 ): { ok: true; doc: Doc } | { ok: false; error: string } {
   if (!d.nombre.trim() || !d.numeroEmpleado.trim()) return { ok: false, error: 'Nombre y número de empleado son obligatorios.' };
   if (empleados.some(e => e.numeroEmpleado.toLowerCase() === d.numeroEmpleado.trim().toLowerCase())) return { ok: false, error: 'Ya existe un empleado con ese número.' };
+  const errSueldo = validarSueldo(d);
+  if (errSueldo) return { ok: false, error: errSueldo };
+  const sueldo = camposSueldo(d);
   return {
     ok: true,
     doc: {
@@ -576,7 +747,7 @@ export function nuevaSolicitudAlta(
       datosAlta: {
         nombre: d.nombre.trim(),
         fechaInicio: d.fechaInicio,
-        salarioBase: Number(d.salarioBase) || 0,
+        ...sueldo,
         pagoHoraExtra: 0,
         numeroEmpleado: d.numeroEmpleado.trim(),
         cargo: d.cargo || 'staff',

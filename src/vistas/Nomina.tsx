@@ -18,6 +18,7 @@ import {
   aplicarCambiosNomina,
   useCuentasEquipo,
   aplicarDesfase,
+  asegurarConceptosFijos,
   cambiarConcepto,
   crearSolicitud,
   guardarConcepto,
@@ -33,11 +34,15 @@ import {
 } from '../nomina/acciones';
 import {
   agregarFila,
+  agregarPrimaDominical,
+  AVISO_CAMBIO_SUELDO,
   CARGOS_NOMINA,
   calcularTotales,
   conceptoEnUso,
   diasDesfaseInicio,
   editarFila,
+  esFilaSueldoPorHora,
+  esPorHora,
   ESTADOS_EMPLEADO,
   ESTADOS_NOMINA_PERIODO,
   etiquetaConcepto,
@@ -46,16 +51,25 @@ import {
   nombreDeSolicitud,
   nuevaSolicitudAlta,
   nuevaSolicitudBaja,
+  opcionDesfaseInicio,
+  PRIMA_DOMINICAL,
   periodoKeyDe,
   puedeAplicarDesfaseInicio,
   quitarFila,
   rangoSemanaNomina,
+  razonSinDesfaseInicio,
+  resumenPrimaDominical,
   salarioDiario,
   semanaEditable,
+  semanaEstimada,
   tarifaHoraExtra,
   tarifaHoraNormal,
   textoDesfaseInicio,
   textoEstado,
+  textoSueldo,
+  tienePrimaDominical,
+  tipoInicialDesfase,
+  TIPOS_SUELDO,
   validarConcepto,
   validarEmpleado,
   type CambioCaptura,
@@ -63,7 +77,8 @@ import {
   type DatosEmpleado,
   type Empleado,
   type FilaNomina,
-  type Periodo
+  type Periodo,
+  type TipoSueldo
 } from '../nomina/modelo';
 
 const $ = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
@@ -89,6 +104,11 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
   const [empleadoId, setEmpleadoId] = useState<string | null>(null);
   const edita = puedeEditarNomina(perfil);
   const admin = perfil.rol === 'admin';
+  // La prima dominical entra al catálogo una sola vez si todavía no está.
+  const conceptosListos = nomina.estado === 'listo' ? nomina.conceptos : null;
+  useEffect(() => {
+    if (edita && conceptosListos) void asegurarConceptosFijos(db, conceptosListos);
+  }, [edita, conceptosListos]);
 
   if (nomina.estado === 'cargando') return <p className="muted">Cargando Nómina…</p>;
   if (nomina.estado === 'error') return <p className="error">No se pudo cargar Nómina. Revisa la conexión.</p>;
@@ -229,7 +249,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
   const [cambios, setCambios] = useState<CambioCaptura[]>([]);
   const [fecha, setFecha] = useState(p.fechaPagoProgramada);
   const [metodo, setMetodo] = useState(p.metodoPago);
-  const [modal, setModal] = useState<null | 'agregar' | 'desfase' | 'historial' | 'corregir' | 'pago' | 'comprobante'>(null);
+  const [modal, setModal] = useState<null | 'agregar' | 'desfase' | 'prima' | 'historial' | 'corregir' | 'pago' | 'comprobante'>(null);
   const { enviando, error, setError, enviar } = useEnvio();
   const sucio = cambios.length > 0 || fecha !== p.fechaPagoProgramada || metodo !== p.metodoPago;
   const editable = edita && semanaEditable(p);
@@ -325,7 +345,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
             <dt>Número de empleado</dt><dd>{e.numeroEmpleado}</dd>
             <dt>Cargo</dt><dd>{CARGOS_NOMINA[e.cargo] ?? e.cargo} · {ESTADOS_EMPLEADO[e.estado] ?? e.estado}</dd>
             <dt>Fecha de inicio</dt><dd>{fechaCorta(e.fechaInicio)}</dd>
-            <dt>Salario base semanal</dt><dd>{$(e.salarioBase)}</dd>
+            <DatoSueldo e={e} />
             <dt>Pago por hora extra</dt><dd>{$(e.pagoHoraExtra)}</dd>
             <dt>Horario</dt><dd>{e.diasPorSemana} días/semana · {e.horasPorDia} hrs/turno</dd>
             <dt>Desfase de inicio</dt><dd>{textoDesfaseInicio(e)}</dd>
@@ -351,7 +371,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
                 <tr key={f.filaId}>
                   <td>{f.nombre}<span className="muted small bloque">{f.tipo === 'percepcion' ? 'Percepción' : 'Deducción'}</span></td>
                   <td><CeldaNumero valor={f.cantidad} editable={editable} etiqueta={`Cantidad de ${f.nombre}`} onCambio={v => aplicar(editarFila(filas, f.filaId, 'cantidad', v))} /></td>
-                  <td><CeldaNumero valor={f.importe} editable={editable} etiqueta={`Importe de ${f.nombre}`} dinero onCambio={v => aplicar(editarFila(filas, f.filaId, 'importe', v))} /></td>
+                  <td><CeldaNumero valor={f.importe} editable={editable && !esFilaSueldoPorHora(f)} etiqueta={`Importe de ${f.nombre}`} dinero onCambio={v => aplicar(editarFila(filas, f.filaId, 'importe', v))} /></td>
                   <td><strong>{f.tipo === 'deduccion' ? '−' : ''}{$(f.total)}</strong></td>
                   <td>
                     {editable && f.conceptoId !== 'sueldo_base' && (
@@ -366,6 +386,7 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
             <div className="acciones izq">
               <button className="btn" onClick={() => setModal('agregar')}>+ Agregar concepto</button>
               <button className="btn" onClick={() => setModal('desfase')}>+ Desfase de horas</button>
+              <button className="btn" onClick={() => setModal('prima')}>+ Prima dominical</button>
             </div>
           )}
           <dl className="totales">
@@ -397,6 +418,20 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
           sucio={sucio}
           onAgregar={f => { aplicar(agregarFila(filas, f)); setModal(null); }}
           onInicioAplicado={k => { setModal(null); setSemana(k); }}
+        />
+      )}
+      {modal === 'prima' && (
+        <PrimaDominical
+          e={e}
+          filas={filas}
+          onCerrar={() => setModal(null)}
+          onAgregar={domingos => {
+            const r = agregarPrimaDominical(filas, e, domingos);
+            if (!r.ok) return r.error;
+            aplicar(r);
+            setModal(null);
+            return null;
+          }}
         />
       )}
       {modal === 'historial' && <Historial d={d} e={e} semana={semana} onCerrar={() => setModal(null)} />}
@@ -478,7 +513,7 @@ function DesfaseHoras({ e, perfil, sucio, onCerrar, onAgregar, onInicioAplicado 
   onAgregar: (f: Omit<FilaNomina, 'filaId' | 'total'>) => void;
   onInicioAplicado: (periodoKey: string) => void;
 }) {
-  const [tipo, setTipo] = useState<'inicio' | 'normal'>(puedeAplicarDesfaseInicio(e) ? 'inicio' : 'normal');
+  const [tipo, setTipo] = useState<'inicio' | 'normal'>(tipoInicialDesfase(e));
   const [modo, setModo] = useState<'pagar_parcial' | 'acumular_siguiente'>('pagar_parcial');
   const [horas, setHoras] = useState('1');
   const [extra, setExtra] = useState(false);
@@ -487,11 +522,7 @@ function DesfaseHoras({ e, perfil, sucio, onCerrar, onAgregar, onInicioAplicado 
   const diario = salarioDiario(e);
   const h = parseFloat(horas) || 0;
   const tarifa = extra ? tarifaHoraExtra(e) : tarifaHoraNormal(e);
-  const razonSinInicio = e.desfaseInicioEstado
-    ? e.desfaseInicioEstado.pagado
-      ? 'Ya se pagó su desfase de inicio; no se puede volver a aplicar.'
-      : `Ya está aplicado (semana ${rangoSemanaNomina(e.desfaseInicioEstado.periodoAplicado)}), pendiente de pago.`
-    : 'Este empleado no tiene desfase de inicio: su fecha de inicio coincide con el arranque de la semana de referencia (miércoles).';
+  const razonSinInicio = razonSinDesfaseInicio(e);
 
   const confirmar = (ev: FormEvent) => {
     ev.preventDefault();
@@ -519,7 +550,7 @@ function DesfaseHoras({ e, perfil, sucio, onCerrar, onAgregar, onInicioAplicado 
       <label className="campo">
         <span>Tipo</span>
         <select value={tipo} onChange={ev => setTipo(ev.target.value as 'inicio' | 'normal')}>
-          <option value="inicio">De inicio (primera semana incompleta)</option>
+          <option value="inicio">{opcionDesfaseInicio(e)}</option>
           <option value="normal">Normal (cambio de turno / horas de más o de menos)</option>
         </select>
       </label>
@@ -558,6 +589,62 @@ function DesfaseHoras({ e, perfil, sucio, onCerrar, onAgregar, onInicioAplicado 
         <button className="btn primario" type="submit" disabled={enviando || (tipo === 'inicio' && !puedeAplicarDesfaseInicio(e))}>
           {tipo === 'inicio' ? 'Aplicar desfase' : 'Agregar'}
         </button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+/** "Salario base semanal", o para quien cobra por hora "Pago por hora" y su semana estimada. */
+function DatoSueldo({ e }: { e: Empleado }) {
+  const t = textoSueldo(e);
+  return (
+    <>
+      <dt>{t.etiqueta}</dt>
+      <dd>
+        {$(t.valor)}
+        {t.semanaEstimada !== null && <span className="muted small bloque">Semana estimada: {$(t.semanaEstimada)}</span>}
+      </dd>
+    </>
+  );
+}
+
+function PrimaDominical({ e, filas, onCerrar, onAgregar }: {
+  e: Empleado;
+  filas: FilaNomina[];
+  onCerrar: () => void;
+  onAgregar: (domingos: number) => string | null;
+}) {
+  const [domingos, setDomingos] = useState('1');
+  const [error, setError] = useState<string | null>(null);
+  const n = Number(domingos);
+  const r = resumenPrimaDominical(e, Number.isInteger(n) && n > 0 ? n : 0);
+  const yaTiene = tienePrimaDominical(filas);
+  return (
+    <MarcoModal
+      titulo="Prima dominical"
+      onCerrar={onCerrar}
+      onEnviar={ev => {
+        ev.preventDefault();
+        setError(onAgregar(n));
+      }}
+    >
+      <p className="muted">{e.nombre}</p>
+      {yaTiene ? (
+        <p className="nota-apartado">Ya tiene prima dominical; cambia la cantidad en esa fila.</p>
+      ) : (
+        <>
+          <label className="campo">
+            <span>¿Cuántos domingos trabajó esta semana?</span>
+            <input type="number" min="1" step="1" inputMode="numeric" value={domingos} onChange={ev => setDomingos(ev.target.value)} />
+          </label>
+          <p className="nota-apartado">
+            {r.domingos} domingo{r.domingos === 1 ? '' : 's'} × {PRIMA_DOMINICAL * 100} % de {$(r.diario)} = {$(r.total)}
+          </p>
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+      <AccionesModal>
+        <button className="btn primario" type="submit" disabled={yaTiene}>Agregar</button>
       </AccionesModal>
     </MarcoModal>
   );
@@ -742,7 +829,7 @@ function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario
           <div key={e.id} className="fila-nomina estatica">
             <span className="fila-principal">
               <strong>{e.nombre}</strong>
-              <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo} · desde {fechaCorta(e.fechaInicio)} · {$(e.salarioBase)}/semana · hora extra {$(e.pagoHoraExtra)}</span>
+              <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo} · desde {fechaCorta(e.fechaInicio)} · {esPorHora(e) ? `${$(e.tarifaHora)}/hora (semana estimada ${$(e.salarioBase)})` : `${$(e.salarioBase)}/semana`} · hora extra {$(e.pagoHoraExtra)}</span>
             </span>
             {e.crudo.datosPendientes === true && <span className="chip agotado">Falta completar datos</span>}
             <span className={e.estado === 'activo' ? 'chip ok' : 'chip pendiente'}>{ESTADOS_EMPLEADO[e.estado] ?? e.estado}</span>
@@ -766,8 +853,11 @@ function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; 
     cargo: e?.cargo ?? 'staff',
     fechaInicio: e?.fechaInicio ?? new Date().toISOString().slice(0, 10),
     salarioBase: e?.salarioBase ?? 0,
-    diasPorSemana: e?.diasPorSemana ?? 6,
-    horasPorDia: e?.horasPorDia ?? 8,
+    tipoSueldo: e?.tipoSueldo ?? 'semana',
+    tarifaHora: e?.tarifaHora ?? 0,
+    // Si su documento no trae días u horas, se dejan vacíos para que se capturen (no se suponen 6 y 8).
+    diasPorSemana: Number(e?.crudo.diasPorSemana) || 0,
+    horasPorDia: Number(e?.crudo.horasPorDia) || 0,
     metodoPago: e?.metodoPago ?? 'Efectivo',
     fotoUrl: e?.fotoUrl ?? ''
   });
@@ -793,15 +883,13 @@ function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; 
           <select value={f.cargo} onChange={ev => set('cargo', ev.target.value)}>{Object.entries(CARGOS_NOMINA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         </label>
         <label className="campo"><span>Fecha de inicio</span><input type="date" value={f.fechaInicio} onChange={ev => set('fechaInicio', ev.target.value)} /></label>
-        <label className="campo"><span>Salario base semanal</span><input type="number" step="0.01" value={f.salarioBase} onChange={ev => set('salarioBase', parseFloat(ev.target.value) || 0)} /></label>
         <label className="campo">
           <span>Método de pago</span>
           <select value={f.metodoPago} onChange={ev => set('metodoPago', ev.target.value)}>{METODOS_PAGO.map(m => <option key={m}>{m}</option>)}</select>
         </label>
-        <label className="campo"><span>Días por semana</span><input type="number" min="1" max="7" value={f.diasPorSemana} onChange={ev => set('diasPorSemana', parseFloat(ev.target.value) || 6)} /></label>
-        <label className="campo"><span>Horas por turno</span><input type="number" min="1" max="24" value={f.horasPorDia} onChange={ev => set('horasPorDia', parseFloat(ev.target.value) || 8)} /></label>
+        <CamposSueldo f={f} set={(k, v) => setF(x => ({ ...x, [k]: v }))} />
       </div>
-      <p className="muted small">Salario diario {$(salarioDiario(f))} · hora normal {$(tarifaHoraNormal(f))} · hora extra (doble) {$(tarifaHoraExtra(f))}</p>
+      {e && (e.tipoSueldo !== f.tipoSueldo ? <p className="aviso-pendiente">{AVISO_CAMBIO_SUELDO}</p> : <p className="muted small">Si cambias el tipo de sueldo: {AVISO_CAMBIO_SUELDO.toLowerCase()}</p>)}
       <label className="campo">
         <span>Foto (opcional)</span>
         <input type="file" accept="image/*" onChange={async ev => {
@@ -814,6 +902,40 @@ function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; 
       {error && <p className="error">{error}</p>}
       <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
     </MarcoModal>
+  );
+}
+
+type CamposDeSueldo = { tipoSueldo?: TipoSueldo; tarifaHora?: number; salarioBase: number; diasPorSemana?: number; horasPorDia?: number };
+
+/** Tipo de sueldo (por semana / por hora), su monto, días y horas; mismos campos en alta, edición y solicitud de alta. */
+function CamposSueldo<T extends CamposDeSueldo>({ f, set }: { f: T; set: (k: keyof CamposDeSueldo, v: number | TipoSueldo) => void }) {
+  const porHora = f.tipoSueldo === 'hora';
+  const dias = f.diasPorSemana || 0;
+  const horas = f.horasPorDia || 0;
+  const completo = dias > 0 && horas > 0;
+  const numero = (v: string) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const datos = { salarioBase: f.salarioBase, tipoSueldo: f.tipoSueldo, tarifaHora: f.tarifaHora ?? 0, diasPorSemana: dias, horasPorDia: horas };
+  return (
+    <>
+      <label className="campo">
+        <span>Tipo de sueldo</span>
+        <select value={f.tipoSueldo ?? 'semana'} onChange={ev => set('tipoSueldo', ev.target.value as TipoSueldo)}>
+          {Object.entries(TIPOS_SUELDO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+      </label>
+      {porHora ? (
+        <label className="campo"><span>Pago por hora</span><input type="number" step="0.01" min="0" value={f.tarifaHora || ''} onChange={ev => set('tarifaHora', numero(ev.target.value))} /></label>
+      ) : (
+        <label className="campo"><span>Salario base semanal</span><input type="number" step="0.01" value={f.salarioBase} onChange={ev => set('salarioBase', parseFloat(ev.target.value) || 0)} /></label>
+      )}
+      <label className="campo"><span>Días por semana</span><input type="number" min="1" max="7" value={dias || ''} onChange={ev => set('diasPorSemana', numero(ev.target.value))} /></label>
+      <label className="campo"><span>Horas por turno</span><input type="number" min="1" max="24" step="0.5" value={horas || ''} onChange={ev => set('horasPorDia', numero(ev.target.value))} /></label>
+      <p className="muted small ancho-3">
+        {!completo
+          ? 'Captura días por semana y horas por turno.'
+          : `${porHora ? `Semana normal estimada: ${$(semanaEstimada(datos))} · ` : ''}Salario diario ${$(salarioDiario(datos))} · hora normal ${$(tarifaHoraNormal(datos))} · hora extra (doble) ${$(tarifaHoraExtra(datos))}`}
+      </p>
+    </>
   );
 }
 
@@ -918,7 +1040,7 @@ function Solicitudes({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuar
                 </div>
                 <span className="muted small bloque">
                   {s.tipo === 'alta' && s.datosAlta
-                    ? `${s.datosAlta.numeroEmpleado} · ${CARGOS_NOMINA[s.datosAlta.cargo] ?? s.datosAlta.cargo} · inicia ${fechaCorta(s.datosAlta.fechaInicio)} · ${$(s.datosAlta.salarioBase)}/semana`
+                    ? `${s.datosAlta.numeroEmpleado} · ${CARGOS_NOMINA[s.datosAlta.cargo] ?? s.datosAlta.cargo} · inicia ${fechaCorta(s.datosAlta.fechaInicio)} · ${esPorHora(s.datosAlta) ? `${$(s.datosAlta.tarifaHora)}/hora (semana estimada ${$(s.datosAlta.salarioBase)})` : `${$(s.datosAlta.salarioBase)}/semana`}`
                     : `Motivo: ${s.motivoBaja ?? '—'} · efectiva ${fechaCorta(s.fechaEfectivaBaja)}${s.observaciones ? ` · ${s.observaciones}` : ''}`}
                 </span>
                 <span className="muted small bloque">Pidió {s.solicitadoPor || 'Encargado'} el {fechaCorta(s.fechaSolicitud)}{s.revisadoPor ? ` · resolvió ${s.revisadoPor} el ${fechaCorta(s.fechaResolucion)}` : ''}</span>
@@ -949,7 +1071,19 @@ function Solicitudes({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuar
 }
 
 function SolicitudAlta({ d, perfil, onCerrar }: { d: DatosNomina; perfil: PerfilUsuario; onCerrar: () => void }) {
-  const [f, setF] = useState({ nombre: '', numeroEmpleado: '', cargo: 'staff', fechaInicio: new Date().toISOString().slice(0, 10), salarioBase: 0, correo: '', celular: '' });
+  const [f, setF] = useState({
+    nombre: '',
+    numeroEmpleado: '',
+    cargo: 'staff',
+    fechaInicio: new Date().toISOString().slice(0, 10),
+    salarioBase: 0,
+    tipoSueldo: 'semana' as TipoSueldo,
+    tarifaHora: 0,
+    diasPorSemana: 0,
+    horasPorDia: 0,
+    correo: '',
+    celular: ''
+  });
   const { enviando, error, setError, enviar } = useEnvio();
   const set = (k: keyof typeof f, v: string | number) => setF(x => ({ ...x, [k]: v }));
   return (
@@ -972,7 +1106,7 @@ function SolicitudAlta({ d, perfil, onCerrar }: { d: DatosNomina; perfil: Perfil
           <select value={f.cargo} onChange={ev => set('cargo', ev.target.value)}>{Object.entries(CARGOS_NOMINA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         </label>
         <label className="campo"><span>Fecha de inicio</span><input type="date" value={f.fechaInicio} onChange={ev => set('fechaInicio', ev.target.value)} /></label>
-        <label className="campo"><span>Salario base semanal</span><input type="number" step="0.01" value={f.salarioBase} onChange={ev => set('salarioBase', parseFloat(ev.target.value) || 0)} /></label>
+        <CamposSueldo f={f} set={(k, v) => setF(x => ({ ...x, [k]: v }))} />
         <label className="campo"><span>Celular</span><input value={f.celular} onChange={ev => set('celular', ev.target.value)} /></label>
         <label className="campo"><span>Correo</span><input type="email" value={f.correo} onChange={ev => set('correo', ev.target.value)} /></label>
       </div>
