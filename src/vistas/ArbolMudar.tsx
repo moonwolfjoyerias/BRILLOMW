@@ -2,17 +2,68 @@
 // copia el árbol de mi-equipo a la Firebase de MW, sin contraseñas, y lo
 // verifica. Desde ese momento BRILLO lee y guarda el árbol en la Firebase de
 // MW (ver arbol/fuente.ts).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { doc, setDoc } from '../datos/firestore';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { LIMITE_KB, mudarArbol, NOMBRE_ORIGEN, revisarMudanza, type RevisionMudanza } from '../arbol/fuente';
+import { revisarDuplicadosArbol, sinVincular } from '../arbol/duplicados';
+import type { Miembro } from '../arbol/modelo';
+
+export const TEXTO_YA_MUDADO = 'Desde hoy el árbol se edita solo en BRILLO. Lo que se cambie en la página de mi-equipo no cuenta.';
+export const TEXTO_SIN_VINCULAR = 'Vincula a estas personas antes de mudar: si su nombre no es idéntico al de BRILLO, sus compras no le suman puntos.';
+
+const etiqueta = (m: Miembro) => `${m.fullName || '(sin nombre)'}${m.clientCode ? ` · ${m.clientCode}` : ''}`;
+
+/** Revisión antes de mudar: repetidos, posibles repetidos y sin vincular. Solo avisa. */
+export function RevisionAntesDeMudar({ miembros, irAVincular }: { miembros: Miembro[]; irAVincular: () => void }) {
+  const { repetidos, posibles } = useMemo(() => revisarDuplicadosArbol(miembros), [miembros]);
+  const libres = useMemo(() => sinVincular(miembros), [miembros]);
+  const boton = <button type="button" className="btn" onClick={irAVincular}>Ir a Vincular con la página</button>;
+  return (
+    <>
+      {repetidos.length > 0 && (
+        <div className="aviso-pendiente" role="status">
+          <strong>Revisa estas personas repetidas ({n(repetidos.length)})</strong>
+          <ul>
+            {repetidos.map(g => (
+              <li key={g.miembros.map(m => m.id).join('|')}>
+                Mismo {g.motivos.join(' y ')}: {g.miembros.map(etiqueta).join(' — ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {posibles.length > 0 && (
+        <div className="aviso-pendiente" role="status">
+          <strong>Posiblemente la misma persona — revisa ({n(posibles.length)})</strong>
+          <ul>
+            {posibles.map(p => <li key={`${p.a.id}|${p.b.id}`}>{etiqueta(p.a)} — {etiqueta(p.b)}</li>)}
+          </ul>
+          <p className="small">No se une ni se borra a nadie solo. Revísalas y vincula a cada una con su cuenta.</p>
+          <div className="acciones izquierda">{boton}</div>
+        </div>
+      )}
+      {libres.length > 0 && (
+        <div className="aviso-pendiente" role="status">
+          <strong>{n(libres.length)} persona{libres.length === 1 ? '' : 's'} del árbol sin vincular</strong>
+          <p>{TEXTO_SIN_VINCULAR}</p>
+          <details>
+            <summary>Ver la lista</summary>
+            <ul>{libres.map(m => <li key={m.id}>{etiqueta(m)}</li>)}</ul>
+          </details>
+          <div className="acciones izquierda">{boton}</div>
+        </div>
+      )}
+    </>
+  );
+}
 
 const n = (x: number) => x.toLocaleString('es-MX');
 
-export function MudarArbol({ perfil }: { perfil: PerfilUsuario }) {
+export function MudarArbol({ perfil, irAVincular }: { perfil: PerfilUsuario; irAVincular: () => void }) {
   const [rev, setRev] = useState<RevisionMudanza | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [entiendo, setEntiendo] = useState(false);
@@ -57,6 +108,8 @@ export function MudarArbol({ perfil }: { perfil: PerfilUsuario }) {
         </dl>
       )}
 
+      {rev && !yaMudado && !resultado && rev.miembros.length > 0 && <RevisionAntesDeMudar miembros={rev.miembros} irAVincular={irAVincular} />}
+
       {rev && !yaMudado && !rev.bloqueo && !resultado && (
         <>
           <ul className="small">
@@ -71,6 +124,7 @@ export function MudarArbol({ perfil }: { perfil: PerfilUsuario }) {
         </>
       )}
       {rev?.bloqueo && !resultado && <p className={yaMudado ? 'aviso-ok' : 'aviso-pendiente'} role="status">{rev.bloqueo}</p>}
+      {(yaMudado || resultado) && <p className="aviso-pendiente" role="status"><strong>{TEXTO_YA_MUDADO}</strong></p>}
       {resultado && <p className="aviso-ok" role="status">{resultado}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
