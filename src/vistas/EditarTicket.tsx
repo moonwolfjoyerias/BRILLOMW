@@ -11,12 +11,15 @@ import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
 import { textoCodigos, type Producto } from '../pagina/producto';
 import { calcularTotales, clienteDesdePersona, lineaDeProducto, llevaReferencia, nombreMetodo, PUBLICO_GENERAL, type ClienteVenta, type LineaCarrito, type MetodoPago } from '../venta/carrito';
 import { metodosCapturables } from '../pagos/tipos';
-import { carritoDesdeVenta, editarVenta, promosEdicion, soloComentarios } from '../venta/editarVenta';
+import { carritoDesdeVenta, diferenciaEfectivo, editarVenta, promosEdicion, soloComentarios } from '../venta/editarVenta';
 import { piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from '../venta/cambios';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+export const TEXTO_CORTE_EDICION =
+  'La diferencia se descuenta o se suma sola en el corte del día de hoy (efectivo, tarjeta o transferencia). Si le regresas dinero a la clienta, NO registres una Salida de caja: ya se descuenta aquí.';
+export const textoDescuentoEfectivo = (monto: number) => `Se descontarán ${MXN.format(monto)} del efectivo esperado en caja de hoy.`;
 interface FilaPago { metodo: MetodoPago; monto: string; referencia: string; tarjetaRegalo?: string }
 
 export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: VentaRegistrada; perfil: PerfilUsuario; onCerrar: () => void; onListo: (v: VentaRegistrada) => void }) {
@@ -44,6 +47,8 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const excedente = Number(venta.excedenteASaldo) || 0;
   const suma = pagos.reduce((t, p) => t + (Number(p.monto) || 0), 0);
   const diferencia = Math.round((totales.total + excedente - suma) * 100) / 100;
+  // Lo que cambia el efectivo esperado en la caja de hoy (negativo = se descuenta).
+  const cambioEfectivo = bloqueo ? 0 : diferenciaEfectivo(venta.pagos, pagos.map(p => ({ metodo: p.metodo, monto: Number(p.monto) || 0 })));
   const metodos = [...new Set([...metodosCapturables(), ...venta.pagos.map(p => p.metodo), ...(cliente.tipo !== 'publico' ? ['saldo_favor'] : [])])]
     .filter(m => m !== 'cambio_fisico' && (m !== 'saldo_favor' || cliente.tipo !== 'publico'));
   const diferenciaGarantia = (clave: string, texto: string) => setCarrito(c => c.map(l => (
@@ -99,7 +104,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         <p className="nota-apartado">{bloqueo} En este ticket solo se pueden cambiar los comentarios.</p>
       ) : (
         <>
-          <p className="muted small">La diferencia se reflejará en el corte del día de edición. Editar no mueve efectivo: registra cualquier reembolso o entrada como movimiento de caja para no duplicarlo.</p>
+          <p className="muted small">{TEXTO_CORTE_EDICION}</p>
           {(venta.saldoAFavor || venta.pagos.some(p => p.metodo === 'saldo_favor')) && (
             <p className="nota-apartado small">Este ticket usó o guardó saldo a favor. Si cambias el pago con saldo (o el cambio físico), su saldo se ajusta solo, con un movimiento "Ajuste por edición del ticket {venta.folio}".</p>
           )}
@@ -214,6 +219,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
       <label className="campo"><span>¿Por qué se edita? *</span>
         <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Ej. Se cobró con tarjeta, no en efectivo" />
       </label>
+      {cambioEfectivo < 0 && <p className="aviso-pendiente" role="status">{textoDescuentoEfectivo(-cambioEfectivo)}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>

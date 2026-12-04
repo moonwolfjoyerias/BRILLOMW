@@ -4,7 +4,7 @@ import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { TIENDA } from '../venta/tienda';
 import { fechaTicket } from '../venta/ticketFormato';
 import { nombreMetodo } from '../venta/carrito';
-import { metodosDelCorte, textoDiferencia, type ResumenCorte } from './corte';
+import { metodosDelCorte, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from './corte';
 import type { CierreCaja, MovimientoEfectivo } from './turno';
 import { hayConteo, textoConteo } from './denominaciones';
 
@@ -35,6 +35,11 @@ export function TicketCorte({
   ancho?: AnchoTicket;
 }) {
   const final = cierres ? cierres.every(x => x.cierre) : !!cierre;
+  // Tickets editados que cambiaron el efectivo: ya están dentro del efectivo de
+  // ventas; se separan para que los renglones cuadren con el esperado.
+  const editados = (c.edicionesEfectivo ?? []).filter(x => x.monto !== 0);
+  const totalEditados = totalEdicionesEfectivo(c);
+  const signo = (n: number) => (n < 0 ? `-${$(-n)}` : `+${$(n)}`);
   return (
     <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
       <div className="t-centro">
@@ -83,9 +88,17 @@ export function TicketCorte({
       <div className="t-linea" />
       <div className="t-fuerte">EFECTIVO EN CAJA</div>
       <Fila izq="Fondo inicial:" der={$(c.fondoInicial)} />
-      <Fila izq="Ventas en efectivo:" der={$(c.porMetodo.efectivo.monto)} />
+      <Fila izq={editados.length ? 'Ventas en efectivo (como se cobraron):' : 'Ventas en efectivo:'} der={$(c.porMetodo.efectivo.monto - totalEditados)} />
       <Fila izq="Entradas:" der={$(c.ingresos)} />
       <Fila izq="Salidas:" der={`-${$(c.retiros)}`} />
+      {editados.length > 0 && (
+        <>
+          <Fila izq="Tickets editados:" der={signo(totalEditados)} />
+          {editados.map((x, i) => (
+            <div key={i} className="t-sangria t-chico">{x.folio} · {signo(x.monto)}</div>
+          ))}
+        </>
+      )}
       <Fila izq="Esperado:" der={$(c.efectivoEsperado)} fuerte />
       {movimientos.map(m => (
         <div key={m.id} className="t-sangria">

@@ -440,6 +440,7 @@ textarea {
 .t-fila > span:last-child { white-space: nowrap; }
 .t-fuerte { font-weight: 800; font-size: 16px; }
 .t-sangria { padding-left: 12px; }
+.t-chico { font-size: 0.85em; }
 .t-art { margin-bottom: 4px; }
 .t-barras { width: 60mm; height: 12mm; display: block; margin: 0 auto 2px; }
 .t-aviso { margin: 0 0 6px; text-align: center; font-size: 12px; }
