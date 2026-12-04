@@ -1,7 +1,7 @@
 // Guarda productos en `productos` (la colección de la página) y deja el
 // registro en `auditoria`, que es la pestaña "Actividad" de la página,
 // en la MISMA operación: o se guardan los dos o ninguno.
-import { escribirEnResumen, partesResumen, partesResumenTx, productoLigero } from './resumenCatalogo';
+import { escribirEnResumen, partesResumen, partesResumenTx, productoLigero, quitarFantasmasDelResumen } from './resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDocs, runTransaction, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -25,7 +25,7 @@ function mensajeError(e: unknown): string {
     return 'Este producto cambió mientras lo editabas (por ejemplo, alguien apartó una pieza o lo editó en otro equipo). Ciérralo y vuelve a abrirlo para ver la versión actual.';
   }
   if (e instanceof Error && e.message === 'no-existe') {
-    return 'Este producto ya no existe en el catálogo (lo eliminaron desde otro equipo).';
+    return 'Este producto ya no existe en el catálogo (lo eliminaron desde otro equipo). Ya se quitó de la lista: cierra esta ventana. Si lo volvieron a dar de alta, edita el nuevo.';
   }
   if (e instanceof FirebaseError) {
     if (e.code === 'permission-denied') return 'Firebase rechazó el guardado. Tu cuenta no tiene permiso para editar el catálogo.';
@@ -121,6 +121,7 @@ export async function editarProducto(
     });
     return null;
   } catch (e) {
+    if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
     return mensajeError(e);
   }
 }
@@ -183,6 +184,7 @@ export async function eliminarProducto(
     });
     return null;
   } catch (e) {
+    if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
     return mensajeError(e);
   }
 }

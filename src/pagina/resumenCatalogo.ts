@@ -8,7 +8,7 @@
 // edición) escribe aquí el producto tal como quedó, en la misma
 // transacción o lote. Así el catálogo de la página ve la existencia
 // correcta sin tener que leer el producto aparte.
-import { deleteField, doc, getDoc, type Firestore, type Transaction, type WriteBatch } from '../datos/firestore';
+import { deleteField, doc, getDoc, runTransaction, type Firestore, type Transaction, type WriteBatch } from '../datos/firestore';
 
 export const COL_RESUMEN = 'catalogoResumen';
 const CAMPOS_FOTO = ['galeria', 'imagen', 'fotosEditadas'];
@@ -72,4 +72,26 @@ export function escribirEnResumen(
   if (!partes || !idSeguro(id)) return;
   const valor = producto ? productoLigero({ ...producto, id }) : deleteField();
   (w as Transaction).set(doc(db, COL_RESUMEN, parteResumen(id, partes)), { productos: { [id]: valor } }, { mergeFields: [`productos.${id}`] });
+}
+
+/**
+ * Quita del resumen los productos que ya no existen (se eliminaron pero
+ * quedaron en el resumen: BRILLO los seguía mostrando y no se podían
+ * cobrar ni editar). Solo quita los que de verdad ya no están en
+ * `productos`. Regresa cuántos quitó; nunca lanza error.
+ */
+export async function quitarFantasmasDelResumen(db: Firestore, ids: string[]): Promise<number> {
+  const unicos = [...new Set(ids.filter(id => id && idSeguro(id)))];
+  if (!unicos.length) return 0;
+  try {
+    return await runTransaction(db, async tx => {
+      const snaps = await Promise.all(unicos.map(id => tx.get(doc(db, 'productos', id))));
+      const partes = await partesResumenTx(tx, db);
+      const faltan = unicos.filter((_, i) => !snaps[i].exists());
+      faltan.forEach(id => escribirEnResumen(tx, db, partes, id, null));
+      return partes ? faltan.length : 0;
+    });
+  } catch {
+    return 0;
+  }
 }
