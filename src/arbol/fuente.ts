@@ -19,6 +19,7 @@
 // Solo usa Firestore (por datos/firestore.ts): nada propio del navegador,
 // así que funciona igual en la app de escritorio y en la tablet.
 import { useEffect, useState } from 'react';
+import { programarResumenes, TIPOS_CONFIG_RESUMEN } from './resumenEquipo';
 import { db } from '../firebase';
 import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, type Firestore } from '../datos/firestore';
 import { leerMiembros, type Miembro } from './modelo';
@@ -162,7 +163,7 @@ export async function modificarArbol(
   opciones: OpcionesModificar = {},
   c: Conexiones = conexionesBrillo()
 ): Promise<ResultadoModificar> {
-  const escrito = await runTransaction(c.mw, async tx => {
+  const escrito = await runTransaction(c.mw, async (tx): Promise<string | null> => {
     let s, sm;
     try {
       s = await tx.get(refArbol(c));
@@ -176,14 +177,38 @@ export async function modificarArbol(
     if (!lista) throw new Error(SIN_ARBOL_MW);
     const r = cambiar(lista);
     if (typeof r === 'string') throw new Error(r);
-    if (r === SIN_CAMBIOS) return false;
-    tx.set(refArbol(c), { value: JSON.stringify(sinContrasenas(lista)), updatedAt: serverTimestamp() });
+    if (r === SIN_CAMBIOS) return null;
+    const texto = JSON.stringify(sinContrasenas(lista));
+    tx.set(refArbol(c), { value: texto, updatedAt: serverTimestamp() });
     if (opciones.meta) {
       const meta = leerMeta(sm?.exists() ? sm.data().value : '');
       opciones.meta(meta);
       tx.set(refMeta(c), { value: JSON.stringify(meta), updatedAt: serverTimestamp() }, { merge: true });
     }
-    return true;
+    return texto;
   });
-  return { escrito };
+  // Resúmenes por persona para el portal (resumenEquipo/): en segundo plano,
+  // con espera de 5 s para juntar guardados seguidos. Nunca lanza: si falla,
+  // el árbol ya quedó guardado. Solo con la base real (`db`, donde están
+  // personas/ y lee el portal); con otras conexiones (pruebas) no se programa.
+  if (escrito !== null && c.mw === db) {
+    try { programarResumenes(db, escrito); } catch (e) { console.warn('Resúmenes de equipo', e); }
+  }
+  return { escrito: escrito !== null };
+}
+
+/**
+ * Admin cambió una regla del plan (rango, plan o comisión): se vuelven a
+ * calcular los resúmenes de equipo con el árbol guardado (solo se escriben
+ * los que cambian). Solo con la base real; nunca lanza.
+ */
+export async function refrescarResumenesPorConfig(tipo: string, c: Conexiones = conexionesBrillo(), programar: typeof programarResumenes = programarResumenes): Promise<void> {
+  if (!TIPOS_CONFIG_RESUMEN.includes(tipo) || c.mw !== db) return;
+  try {
+    const s = await getDoc(refArbol(c));
+    const texto = s.exists() ? s.data().value : null;
+    if (typeof texto === 'string' && texto.trim()) programar(db, texto);
+  } catch (e) {
+    console.warn('No se pudieron refrescar los resúmenes de equipo', e);
+  }
 }

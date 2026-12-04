@@ -34,6 +34,7 @@ import { Nomina } from './Nomina';
 import { Emprendedoras } from './Emprendedoras';
 import { Solicitudes } from './Solicitudes';
 import { PlanMW } from './Arbol';
+import { fijarRegistroResumenes, registroConPerfil } from '../arbol/resumenEquipo';
 import { ConfirmarCompras } from './ConfirmarCompras';
 import { Estadisticas } from './Estadisticas';
 import { useTema } from '../tema';
@@ -169,6 +170,11 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useEffect(() => escucharSaldoCuenta(db), []);
   // Compras de BRILLO → puntos del árbol y constancia (desde la quincena del 1 de diciembre).
   usePuntosBrillo(perfil);
+  // Resúmenes de equipo (segundo plano): si alguno se recorta, se anota en Actividad a su nombre.
+  useEffect(() => {
+    fijarRegistroResumenes(registroConPerfil(db, perfil));
+    return () => fijarRegistroResumenes(undefined);
+  }, [perfil]);
   // En pantallas angostas el menú se abre y cierra con el botón ☰.
   const [menuAbierto, setMenuAbierto] = useState(false);
   // En computadora el menú se puede ocultar con ☰ (se recuerda en este equipo).

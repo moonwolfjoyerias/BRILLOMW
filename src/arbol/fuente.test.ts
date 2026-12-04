@@ -23,6 +23,15 @@ const falsa = vi.hoisted(() => {
   return { nueva, leer, snap, poner, tocadas };
 });
 
+// Resúmenes de equipo: se reemplaza el programador para ver cuándo se llama y que un error no rompa el guardado.
+const resumenes = vi.hoisted(() => ({ llamadas: [] as unknown[][], falla: false }));
+vi.mock('./resumenEquipo', () => ({
+  TIPOS_CONFIG_RESUMEN: ['plan', 'rango', 'comision'],
+  programarResumenes: (...a: unknown[]) => {
+    resumenes.llamadas.push(a);
+    if (resumenes.falla) throw new Error('resúmenes rotos');
+  }
+}));
 vi.mock('../firebase', () => ({ db: falsa.nueva('mw-real') }));
 vi.mock('../datos/firestore', () => ({
   doc: (bd: { nombre: string }, col: string, id: string) => { falsa.tocadas.add(bd.nombre); return { bd, path: `${col}/${id}` }; },
@@ -45,6 +54,8 @@ vi.mock('../datos/firestore', () => ({
 
 import { conexionesBrillo, errorLecturaArbol, leerArbol, mensajeErrorArbol, modificarArbol, sinContrasenas, SIN_ARBOL_MW, SIN_CAMBIOS, SIN_PERMISO_ARBOL_MW, type Conexiones } from './fuente';
 import { cambiarArbol, SIN_PERMISO_GUARDAR_ARBOL } from './acciones';
+import { refrescarResumenesPorConfig } from './fuente';
+import { db as dbPortal } from '../firebase';
 import { borradoSinCuenta } from './soloCuentas';
 import { guardadoCambioLider, resumenCambioLider, MENSAJE_VINCULO_CAMBIO } from './personasArbol';
 import { fijarPagado, leerMiembros, type Miembro } from './modelo';
@@ -331,5 +342,78 @@ describe('BRILLO nunca usa mi-equipo', () => {
   it('el historial congelado de mi-equipo no se usa para ningún cálculo', () => {
     const usan = codigo().filter(f => !f.ruta.endsWith('.css') && lineasDeCodigo(f.texto).some(l => /historialMiEquipo|historial-mi-equipo/i.test(l))).map(f => f.ruta);
     expect(usan).toEqual([]);
+  });
+});
+
+describe('resúmenes de equipo después de guardar', () => {
+  /** Conexiones como las de la app: mw es `db` (la base real, donde están personas/ y el portal). */
+  function conexionesApp() {
+    const mw = dbPortal as unknown as Bases['mw'];
+    mw.docs.clear();
+    mw.sinPermiso = false;
+    const c = { mw };
+    return { c, con: c as unknown as Conexiones };
+  }
+
+  it('se programan después de guardar con éxito, en `db`, con lo que se guardó', async () => {
+    const { c, con } = conexionesApp();
+    enMW(c, arbolEjemplo());
+    resumenes.llamadas.length = 0;
+    await modificarArbol(l => { l[0].fullName = 'Ana en MW'; return null; }, {}, con);
+    expect(resumenes.llamadas).toHaveLength(1);
+    expect(resumenes.llamadas[0][0]).toBe(dbPortal);      // la misma base que usa "Recalcular resúmenes"
+    expect(resumenes.llamadas[0][1]).toBe(c.mw.docs.get('brilloArbol/arbol')!.value);
+    await modificarArbol(() => SIN_CAMBIOS, {}, con);
+    expect(resumenes.llamadas).toHaveLength(1);           // sin cambios: nada
+    await modificarArbol(() => 'error del cambio', {}, con).catch(() => undefined);
+    expect(resumenes.llamadas).toHaveLength(1);           // el cambio falló: nada
+  });
+
+  it('sin brilloArbol/arbol no se guarda y no se programan resúmenes', async () => {
+    const { con } = conexionesApp();
+    resumenes.llamadas.length = 0;
+    await expect(modificarArbol(() => null, {}, con)).rejects.toThrow(SIN_ARBOL_MW);
+    expect(resumenes.llamadas).toHaveLength(0);
+  });
+
+  it('con otra base (pruebas) no se programan resúmenes', async () => {
+    const { c, con } = conexiones();
+    enMW(c, arbolEjemplo());
+    resumenes.llamadas.length = 0;
+    expect(await modificarArbol(l => { l[0].fullName = 'Otra base'; return null; }, {}, con)).toEqual({ escrito: true });
+    expect(resumenes.llamadas).toHaveLength(0);
+  });
+
+  it('si los resúmenes fallan, el guardado del árbol (y la venta) sigue bien; solo console.warn', async () => {
+    const { c, con } = conexionesApp();
+    enMW(c, arbolEjemplo());
+    resumenes.falla = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(await modificarArbol(l => { l[0].fullName = 'Ana guardada'; return null; }, {}, con)).toEqual({ escrito: true });
+      expect(lista(c.mw, 'brilloArbol/arbol')[0].fullName).toBe('Ana guardada');
+      expect(await cambiarArbol(c.mw as never, l => { l[1].fullName = 'Bety'; }, 'puntos', PERFIL, 'Caja 1', { accion: 'puntos', descripcion: 'x' }, { conexiones: con })).toEqual({ ok: true });
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      resumenes.falla = false;
+      warn.mockRestore();
+    }
+  });
+
+  it('Admin cambia una regla de rango, plan o comisión: se programan con el árbol guardado', async () => {
+    const { c, con } = conexionesApp();
+    resumenes.llamadas.length = 0;
+    await refrescarResumenesPorConfig('rango', con);
+    expect(resumenes.llamadas).toHaveLength(0);           // no hay árbol
+    enMW(c, arbolEjemplo());
+    for (const tipo of ['rango', 'plan', 'comision']) await refrescarResumenesPorConfig(tipo, con);
+    expect(resumenes.llamadas).toHaveLength(3);
+    expect(resumenes.llamadas[0]).toEqual([dbPortal, c.mw.docs.get('brilloArbol/arbol')!.value]);
+    await refrescarResumenesPorConfig('constancia', con);  // no cambia rangos ni comisiones
+    expect(resumenes.llamadas).toHaveLength(3);
+    const otra = conexiones();                             // otra base: nada
+    enMW(otra.c, arbolEjemplo());
+    await refrescarResumenesPorConfig('rango', otra.con);
+    expect(resumenes.llamadas).toHaveLength(3);
   });
 });

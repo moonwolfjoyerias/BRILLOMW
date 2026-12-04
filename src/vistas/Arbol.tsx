@@ -10,6 +10,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol } from '../arbol/acciones';
 import { useArbol } from '../arbol/fuente';
 import { PersonasArbol, useCuentasPagina } from './ArbolPersonas';
+import { RecalcularResumenes } from './ArbolResumenes';
 import { arbolVisible, coincideVista, textosBusquedaVista, TEXTO_OCULTAS, type ArbolVisible } from '../arbol/soloCuentas';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
 import { sincronizarPuntos } from '../compras/sincronizar';
@@ -140,7 +141,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
-      {pestana === 'personas' && <PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} />}
+      {pestana === 'personas' && <><PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} /><RecalcularResumenes perfil={perfil} miembros={miembros} /></>}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'comisiones' && <ComisionesLider miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
