@@ -1939,3 +1939,5 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .resumen-mudanza div { border: 1px solid var(--mw-border); border-radius: 8px; padding: 8px 12px; }
 .resumen-mudanza dt { font-size: .8rem; color: var(--mw-text-muted); }
 .resumen-mudanza dd { margin: 2px 0 0; font-size: 1.05rem; }
+.mudar-arbol .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; max-height: 240px; overflow: auto; }
+.mudar-arbol .aviso-pendiente p { margin: 6px 0; }

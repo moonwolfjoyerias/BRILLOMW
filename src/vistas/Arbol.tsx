@@ -100,7 +100,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   );
 
   // Mudar el árbol a la Firebase de MW (una sola vez): no depende del árbol cargado.
-  if (pestana === 'mudar') return <section className="arbol plan-mw">{encabezado}{navegacion}<MudarArbol perfil={perfil} /></section>;
+  if (pestana === 'mudar') return <section className="arbol plan-mw">{encabezado}{navegacion}<MudarArbol perfil={perfil} irAVincular={() => setPestana('vincular')} /></section>;
 
   // Constancia y Rifa no dependen del árbol para mostrarse.
   if (pestana === 'constancia' || pestana === 'rifa') {

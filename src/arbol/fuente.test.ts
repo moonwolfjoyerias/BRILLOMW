@@ -53,6 +53,7 @@ import {
   AVISO_ESPEJO,
   MARCA_MUDADO,
   SIN_PERMISO_MW,
+  YA_MUDADO,
   type Conexiones
 } from './fuente';
 import { cambiarArbol } from './acciones';
@@ -271,7 +272,7 @@ describe('mudar el árbol', () => {
     expect(c.mw.docs.get('brilloArbol/meta')!.value).toBe(c.equipo.docs.get('arbolEquipo/team-tree-meta')!.value);
     // mi-equipo no se toca (conserva sus contraseñas).
     expect(lista(c.equipo, 'arbolEquipo/team-tree-v2').filter(m => m.viewPassword)).toHaveLength(3);
-    expect(await mudarArbol(con)).toEqual({ ok: false, mensaje: 'El árbol ya vive en la Firebase de MW.' });
+    expect(await mudarArbol(con)).toEqual({ ok: false, mensaje: YA_MUDADO });
   });
 
   it('no muda si pesa más de 700 KB', async () => {

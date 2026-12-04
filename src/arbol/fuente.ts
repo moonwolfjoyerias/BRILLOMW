@@ -15,6 +15,16 @@
 // si no existe (todavía no se muda), todo sigue en mi-equipo como antes.
 // Se muda una sola vez desde Plan MW → "Mudar árbol" (mudarArbol).
 //
+// Historial de mi-equipo (historialMiEquipo / historialMiEquipoMiembros, en
+// la Firebase de MW): es SOLO un respaldo congelado que llena el portal web.
+// Ningún cálculo de BRILLO (puntos, rangos, comisiones, constancia, rifa) lo
+// lee: buscado en todo src/ el 2026-12-04, cero referencias. Si algún día se
+// usa, que sea solo para mostrarlo, nunca para sumar puntos.
+//
+// Después de mudar, BRILLO NUNCA vuelve a leer el árbol de mi-equipo: la copia
+// espejo escribe allá, pero lo que se cambie directo en la página de
+// mi-equipo no cuenta (lo prueba arbol/mudanza.test.ts).
+//
 // Solo usa Firestore (por datos/firestore.ts): nada propio del navegador,
 // así que funciona igual en la app de escritorio y en la tablet.
 import { useEffect, useState } from 'react';
@@ -46,6 +56,10 @@ export const AVISO_ESPEJO = 'Se guardó, pero no se pudo copiar a mi-equipo.';
  * mi-equipo después de mudarlo se perdería con la siguiente copia espejo.
  */
 export const MARCA_MUDADO = 'mudadoAMW';
+
+export const REGLAS_SIN_PUBLICAR = 'Primero publica las reglas de brilloArbol en Firebase';
+
+export const YA_MUDADO = 'El árbol ya se mudó';
 
 export const SIN_PERMISO_MW = 'El árbol ya vive en la Firebase de MW y tu cuenta no tiene permiso para guardarlo allá. No se guardó nada; avisa a Administración.';
 
@@ -351,6 +365,8 @@ async function espejoAMiEquipo(c: Conexiones, listaMW: string, metaMW: string | 
 
 export interface RevisionMudanza {
   origen: Origen;
+  /** Las personas del árbol de mi-equipo (para revisar repetidos y sin vincular antes de mudar). */
+  miembros: Miembro[];
   personas: number;
   /** Personas a las que se les quitará la contraseña. */
   conContrasena: number;
@@ -373,14 +389,25 @@ async function leerMiEquipo(c: Conexiones) {
 
 /** Lo que se va a mudar, sin escribir nada. */
 export async function revisarMudanza(c: Conexiones = conexionesBrillo()): Promise<RevisionMudanza> {
-  const origen = await origenActual(c);
+  // Se lee brilloArbol/arbol directo (no con origenActual) para distinguir
+  // "no existe" de "las reglas no dejan leerlo": sin reglas publicadas la
+  // mudanza fallaría a medias, así que ni se intenta.
+  let origen: Origen = 'mi-equipo';
+  let reglas = true;
+  try {
+    if ((await getDoc(refArbol(c, 'mw'))).exists()) origen = 'mw';
+  } catch (e) {
+    if (!esPermiso(e)) throw e;
+    reglas = false;
+  }
   const { lista, ilegible, existe } = await leerMiEquipo(c);
   const kb = tamanoBytes(JSON.stringify(sinContrasenas(lista))) / 1024;
-  const bloqueo = origen === 'mw' ? 'El árbol ya vive en la Firebase de MW.'
+  const bloqueo = origen === 'mw' ? YA_MUDADO
+    : !reglas ? REGLAS_SIN_PUBLICAR
     : !existe || !lista.length ? (ilegible ? 'El árbol de mi-equipo no se pudo leer.' : 'mi-equipo no tiene árbol que mudar.')
     : kb > LIMITE_KB ? `El árbol pesa ${kb.toFixed(1)} KB, más de ${LIMITE_KB} KB. Avisa antes de mudarlo (Firestore permite 1 MB por documento).`
     : null;
-  return { origen, personas: lista.length, conContrasena: lista.filter(m => Object.keys(m).some(k => esCampoContrasena(k) && m[k])).length, kb, bloqueo };
+  return { origen, miembros: lista, personas: lista.length, conContrasena: lista.filter(m => Object.keys(m).some(k => esCampoContrasena(k) && m[k])).length, kb, bloqueo };
 }
 
 export type ResultadoMudanza = { ok: true; personas: number; mensaje: string } | { ok: false; mensaje: string };
@@ -405,7 +432,7 @@ export async function mudarArbol(c: Conexiones = conexionesBrillo()): Promise<Re
     await setDoc(refMeta(c, 'mi-equipo'), { [MARCA_MUDADO]: true, mudadoEn: new Date().toISOString() }, { merge: true });
     await runTransaction(c.mw, async tx => {
       const s = await tx.get(refArbol(c, 'mw'));
-      if (s.exists()) throw new Error('El árbol ya vive en la Firebase de MW (alguien lo mudó hace un momento).');
+      if (s.exists()) throw new Error(`${YA_MUDADO} (alguien lo mudó hace un momento).`);
       tx.set(refArbol(c, 'mw'), { value: texto, updatedAt: serverTimestamp() });
       tx.set(refMeta(c, 'mw'), { value: metaTexto, updatedAt: serverTimestamp() });
     });
