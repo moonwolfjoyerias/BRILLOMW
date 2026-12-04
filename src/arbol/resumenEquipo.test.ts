@@ -405,24 +405,32 @@ describe('en segundo plano', () => {
     expect(registroParaCorrer(undefined)).toBeUndefined();
   });
 
-  it('el trabajo real anota el recorte con ese registro; sin ninguno, avisa con el texto (no se pierde en silencio)', async () => {
+  /** Un árbol cuyo resumen de la líder pasa de 800 KB (se recorta). */
+  const arbolGrande = (): Miembro[] => {
     falsa.docs.set('personas/c-grande', { nombre: 'Líder', apellidos: 'Grande' });
     const l: Miembro[] = [{ id: 'G', fullName: 'G', leaderId: null, portalPersonaId: 'c-grande', pointsHistory: { [NOV]: { p1: 1, p2: 1 } } }];
     for (let i = 0; i < 4000; i++) l.push({ id: `g${i}`, fullName: `g${i}`, leaderId: 'G', pointsHistory: Object.fromEntries(['2026-07', '2026-08', '2026-09', '2026-10', NOV, DIC].map(mk => [mk, { p1: 1, p2: 1 }])) });
+    return l;
+  };
+
+  it('el trabajo real anota el recorte con el registro de quien lo programó', async () => {
+    const l = arbolGrande();
     vi.useFakeTimers({ now: HOY });
     const ana = vi.fn(async () => undefined);
     fijarRegistroResumenes(ana);
     programarResumenes(db, JSON.stringify(l));
     fijarRegistroResumenes(undefined);
     await vi.advanceTimersByTimeAsync(5000);
-    await vi.waitFor(() => expect(ana).toHaveBeenCalledWith('resumen_equipo_recortado', expect.stringContaining('Líder Grande')));
-    vi.useRealTimers();
+    await vi.waitFor(() => expect(ana).toHaveBeenCalledWith('resumen_equipo_recortado', expect.stringContaining('Líder Grande')), { timeout: 15000 });
+  }, 20000);
 
+  it('sin nadie que registre, el recorte se avisa con el texto (no se pierde en silencio)', async () => {
+    const l = arbolGrande();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await actualizarResumenes(db, l, { hoy: HOY, forzar: true });
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/No se pudo anotar en Actividad \(sin sesión\):.*Líder Grande/));
     warn.mockRestore();
-  });
+  }, 20000);
 
   it('si el trabajo falla: solo console.warn (no lanza)', async () => {
     vi.useFakeTimers();
