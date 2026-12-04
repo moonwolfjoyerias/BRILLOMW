@@ -250,6 +250,19 @@ describe('cambiar líder (con su equipo), buscando por cuenta de la página', ()
     expect(JSON.stringify(ahora)).toBe(antes);
   });
 
+  it('si la cuenta cambió de persona entre la lista y "Continuar", no se acepta a la otra persona', () => {
+    // En la lista, pZ estaba con Zoe (Z). Antes de "Continuar" se la pasaron a Rosa.
+    const ahora = grande().map(m => (m.id === 'Z' ? { ...m, portalPersonaId: undefined } : m.id === 'R' ? { ...m, portalPersonaId: 'pZ' } : m));
+    expect(resumenCambioLider(ahora, 'B', 'pZ', CTAS, 'Z')).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    // Sin la persona esperada sí la resolvería con Rosa: por eso la vista la manda siempre.
+    expect(resumen(ahora, 'B', 'pZ').nueva?.id).toBe('R');
+    // Si se la quitaron a todas, también es "cambió" (no "no está en el árbol").
+    const sinNadie = grande().map(m => (m.id === 'Z' ? { ...m, portalPersonaId: undefined } : m));
+    expect(resumenCambioLider(sinNadie, 'B', 'pZ', CTAS, 'Z')).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    // Sin cambios, pasa igual que antes.
+    expect(resumenCambioLider(grande(), 'B', 'pZ', CTAS, 'Z')).toMatchObject({ nueva: { id: 'Z' } });
+  });
+
   it('si en el árbol más reciente ya sería un ciclo, el guardado regresa el error', () => {
     const r = resumen(grande(), 'L', 'pZ');
     const reciente = grande();

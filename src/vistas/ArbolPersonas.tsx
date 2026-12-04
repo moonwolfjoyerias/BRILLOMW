@@ -125,8 +125,9 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
   };
 
   /** Cambiar líder, paso 1: revisa (sin escribir) y abre la confirmación. */
-  const prepararLider = (persona: Miembro, cuentaId: string | null) => {
-    const r = resumenCambioLider(miembros, persona.id, cuentaId, cuentas);
+  const prepararLider = (persona: Miembro, eleccion: EleccionLider | null) => {
+    // Con la persona que se vio en la lista: si la cuenta cambió de persona, error.
+    const r = resumenCambioLider(miembros, persona.id, eleccion?.cuentaId ?? null, cuentas, eleccion?.miembroId);
     if (typeof r === 'string') return setError(r);
     setError(null);
     setMoverLider(null);
@@ -143,7 +144,7 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
       // vuelve a revisar dentro de la transacción con el árbol más reciente.
       const vinculo = revisarAntesDeGuardarLider(r, miembros, cuentas);
       if (vinculo) return vinculo;
-      const otraVez = resumenCambioLider(miembros, r.persona.id, r.cuentaNueva?.id ?? null, cuentas);
+      const otraVez = resumenCambioLider(miembros, r.persona.id, r.cuentaNueva?.id ?? null, cuentas, r.nueva?.id);
       if (typeof otraVez === 'string') return otraVez;
       const err = await guardar(g.cambiar, 'arbol', g.accion, g.descripcion);
       if (err) return err;
@@ -316,6 +317,9 @@ export function ConfirmarCambio({ pendiente, enviando, error, onCancelar, onConf
   );
 }
 
+/** La cuenta elegida y la persona del árbol que la tenía al elegirla. */
+export type EleccionLider = { cuentaId: string; miembroId: string };
+
 /**
  * Ventana "Cambiar líder": la nueva líder se busca por su CUENTA de la página
  * (nombre, usuario o código). No salen la cuenta de ella ni las de su equipo;
@@ -327,11 +331,12 @@ export function CambiarLider({ persona, miembros, cuentas, error, onCerrar, onSe
   cuentas: CuentaPagina[];
   error: string | null;
   onCerrar: () => void;
-  onSeguir: (cuentaId: string | null) => void;
+  onSeguir: (eleccion: EleccionLider | null) => void;
 }) {
   const [busca, setBusca] = useState('');
   const [sinLider, setSinLider] = useState(false);
-  const [elegida, setElegida] = useState('');
+  const [eleccion, setEleccion] = useState<EleccionLider | null>(null);
+  const elegida = eleccion?.cuentaId ?? '';
   const [falta, setFalta] = useState<string | null>(null);
   const excluir = useMemo(() => excluidasComoLider(miembros, persona.id), [miembros, persona.id]);
   const opciones = useMemo(() => cuentasParaLider(miembros, persona.id, cuentas, busca).slice(0, 30), [miembros, persona.id, cuentas, busca]);
@@ -354,7 +359,7 @@ export function CambiarLider({ persona, miembros, cuentas, error, onCerrar, onSe
                     className={`btn opcion-cuenta${elegida === o.cuenta.id ? ' elegida' : ''}${o.miembro ? '' : ' fuera-del-arbol'}`}
                     disabled={!puede}
                     aria-pressed={elegida === o.cuenta.id}
-                    onClick={() => { setElegida(o.cuenta.id); setFalta(null); }}
+                    onClick={() => { if (o.miembro) setEleccion({ cuentaId: o.cuenta.id, miembroId: o.miembro.id }); setFalta(null); }}
                   >
                     <span>
                       <strong>{o.cuenta.nombre}</strong> <span className="mono muted small">{o.cuenta.usuario || o.miembro?.clientCode || 'sin usuario'}</span>
@@ -379,8 +384,8 @@ export function CambiarLider({ persona, miembros, cuentas, error, onCerrar, onSe
       <div className="acciones">
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="button" className="btn primario" onClick={() => {
-          if (!sinLider && !elegida) return setFalta('Elige la cuenta de la nueva líder, o marca "Dejar sin líder".');
-          onSeguir(sinLider ? null : elegida);
+          if (!sinLider && !eleccion) return setFalta('Elige la cuenta de la nueva líder, o marca "Dejar sin líder".');
+          onSeguir(sinLider ? null : eleccion);
         }}>Continuar</button>
       </div>
     </MarcoModal>

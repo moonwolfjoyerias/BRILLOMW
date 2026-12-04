@@ -269,8 +269,18 @@ export interface ResumenLider {
  * Lo que pasará al cambiarle la líder a la persona de la CUENTA elegida
  * (cuentaId vacío = dejar sin líder). Simulado con reasignarLider sobre una
  * copia: no escribe nada.
+ *
+ * miembroEsperado: la persona del árbol que tenía esa cuenta cuando se eligió
+ * en la lista. Si ahora la cuenta está con otra persona (o con nadie), no se
+ * cambia en silencio a otra líder: regresa el error.
  */
-export function resumenCambioLider(miembros: Miembro[], id: string, cuentaId: string | null, cuentas: Map<string, CuentaPagina>): ResumenLider | string {
+export function resumenCambioLider(
+  miembros: Miembro[],
+  id: string,
+  cuentaId: string | null,
+  cuentas: Map<string, CuentaPagina>,
+  miembroEsperado?: string
+): ResumenLider | string {
   const persona = miembros.find(m => m.id === id);
   if (!persona) return 'Esa persona ya no existe en el árbol.';
   let cuentaNueva: CuentaPagina | null = null;
@@ -279,6 +289,7 @@ export function resumenCambioLider(miembros: Miembro[], id: string, cuentaId: st
     cuentaNueva = cuentas.get(cuentaId) ?? null;
     if (!cuentaNueva || !cuentaNueva.activa) return 'Esa cuenta ya no está activa en la página.';
     nueva = miembroDeCuenta(miembros, cuentaId);
+    if (miembroEsperado !== undefined && nueva?.id !== miembroEsperado) return MENSAJE_VINCULO_CAMBIO(cuentaNueva.nombre);
     if (!nueva) return TEXTO_CUENTA_FUERA;
   }
   if ((persona.leaderId ?? null) === (nueva?.id ?? null)) return 'Esa ya es su líder: no hay nada que cambiar.';
