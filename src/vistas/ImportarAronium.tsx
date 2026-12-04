@@ -3,7 +3,7 @@
 // pregunta por los códigos parecidos y escribe todo. Si el archivo es una
 // foto de cierta hora, se puede descontar lo que BRILLO movió después
 // (ventas, cambios, apartados…). Se puede volver a subir: no se duplica nada.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { collection, getDocs, query, where } from '../datos/firestore';
 import { COL_MOVIMIENTOS_STOCK } from '../stock/modelo';
 import { db } from '../firebase';
@@ -14,6 +14,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { ajustarFila, ajustarPlan, leerInventario, netoMovimientos, planear, type FilaAronium } from '../importar/aronium';
 import { aplicarImportacion, type Avance, type Decision } from '../importar/aplicar';
 import { AccionesModal, MarcoModal } from './Modal';
+import { ModalMachote } from './ImportarMachote';
 
 const plural = (n: number, uno: string, varios: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? uno : varios}`;
 /** Hoy a las 00:00 en formato de <input type="datetime-local">. */
@@ -23,7 +24,7 @@ function hoyInicio(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:00`;
 }
 
-function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
+function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; onCerrar: () => void; pestanas: ReactNode }) {
   const catalogo = useCatalogo();
   const [archivo, setArchivo] = useState('');
   const [filas, setFilas] = useState<FilaAronium[] | null>(null);
@@ -113,6 +114,7 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
 
   return (
     <MarcoModal titulo="Carga masiva de inventario" onCerrar={onCerrar} enviando={enviando} clase="modal-amplio">
+      {pestanas}
       {!resultado && (
         <>
           <p className="muted small">
@@ -215,10 +217,20 @@ function ModalImportar({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: 
 
 export function BotonImportarAronium({ perfil }: { perfil: PerfilUsuario }) {
   const [abierto, setAbierto] = useState(false);
+  const [modo, setModo] = useState<'machote' | 'aronium'>('machote');
+  const cerrar = () => setAbierto(false);
+  const pestanas = (
+    <nav className="pestanas" aria-label="Tipo de archivo">
+      <button className={modo === 'machote' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setModo('machote')}>Machote con variantes</button>
+      <button className={modo === 'aronium' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setModo('aronium')}>Archivo de Aronium</button>
+    </nav>
+  );
   return (
     <>
       <button className="btn" onClick={() => setAbierto(true)}>Carga masiva</button>
-      {abierto && <ModalImportar perfil={perfil} onCerrar={() => setAbierto(false)} />}
+      {abierto && (modo === 'machote'
+        ? <ModalMachote perfil={perfil} onCerrar={cerrar} pestanas={pestanas} />
+        : <ModalImportar perfil={perfil} onCerrar={cerrar} pestanas={pestanas} />)}
     </>
   );
 }

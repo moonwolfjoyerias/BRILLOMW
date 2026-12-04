@@ -65,4 +65,13 @@ describe('descancelar pieza quitada', () => {
     const vencida = ok(desapartar(q, 'V', new Date('2026-11-30T00:00:00Z'))).ventana;
     expect(descancelarPieza(vencida, v.apartados[0].id, 'E', 0).ok).toBe(false);
   });
+
+  it('si el producto se eliminó del catálogo, la pieza queda ligada al nuevo con el mismo precio', () => {
+    const v = ventana(50);
+    const q = ok(quitarPieza(v, v.apartados[0].id, 'CAMBIO DE CÓDIGO', 'V', T0)).ventana;
+    const r = ok(descancelarPieza(q, q.apartados[0].id, 'Admin', 0, T1, { productoId: 'nuevo', varianteId: 'vn', producto: 'Monolitos', variante: 'Única', codigo: 'CADX1' }));
+    const p = r.ventana.apartados[0];
+    expect([p.estado, p.productoId, p.varianteId, p.variante, p.producto, p.total]).toEqual(['activa', 'nuevo', 'vn', 'Única', 'Anillo 1', 200]);
+    expect(r.ventana.auditoria.map(a => a.texto)).toContainEqual(expect.stringMatching(/ligada a Monolitos \(CADX1\)/));
+  });
 });

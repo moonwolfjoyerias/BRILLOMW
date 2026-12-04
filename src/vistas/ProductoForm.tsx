@@ -18,6 +18,8 @@ import { BotonCamara } from '../escaner/EscanerQR';
 import { comprimirFoto } from '../pagina/fotos';
 import { FOTO_PROPIA, guardarFotosVariantes, leerFotoVariante } from '../pagina/fotosVariante';
 import { crearProducto, editarProducto } from '../pagina/guardarProducto';
+import { doc, getDoc } from '../datos/firestore';
+import { quitarFantasmasDelResumen } from '../pagina/resumenCatalogo';
 import {
   CATEGORIAS,
   COLORES_ORO,
@@ -158,6 +160,17 @@ export function ProductoForm({
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
+    // ¿Lo que se está editando sigue existiendo? Si lo borraron (y quedó en la
+    // lista como copia vieja), se quita de la lista y se dice cuál editar.
+    if (producto && !(typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      const existe = await getDoc(doc(db, 'productos', producto.id)).then(s => s.exists()).catch(() => true);
+      if (!existe) {
+        await quitarFantasmasDelResumen(db, [producto.id]);
+        const nuevo = productoConCodigo(catalogo, producto.codigo, producto.id);
+        setError(`Este producto ya no existe: es la copia vieja de uno que se eliminó, y ya se quitó de la lista. Cierra esta ventana${nuevo ? ` y edita "${nuevo.nombre}", que es el que tiene el código ${producto.codigo}` : ''}.`);
+        return;
+      }
+    }
     const r = validarBorrador(b, catalogo, producto?.id);
     // Al pasar a "Mostrar en catálogo" (algo que era solo de tienda o es nuevo) se pide al menos una foto.
     if (r.ok && b.mostrarEnCatalogo && !producto?.mostrarEnCatalogo && !b.galeria.length) {

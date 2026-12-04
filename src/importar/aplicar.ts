@@ -8,6 +8,7 @@ import { COL_MOVIMIENTOS_STOCK, idMovimiento, nuevoMovimiento } from '../stock/m
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { Producto } from '../pagina/producto';
 import { cambiosProducto, productoNuevo, type FilaAronium } from './aronium';
+import { cambiosDocumento, documentoNuevo, etiquetaVariante, type AccionMachote } from './machote';
 
 /** Lo que se va a escribir, ya con las dudas de "parecidos" resueltas. */
 export interface Decision {
@@ -45,9 +46,40 @@ export async function aplicarImportacion(
   const ahora = new Date();
   const fecha = ahora.toISOString();
   const origen = `BRILLO (${equipo}) · carga masiva`;
-  const partes = await partesResumen(db);
+  const { partes, resumen, bytesParte } = await leerResumen(db);
 
-  // El resumen actual (pocas lecturas) para escribir cada producto completo.
+  // Ids nuevos con el formato de la página ('prod-' + milisegundos), sin repetirse.
+  let reloj = ahora.getTime();
+  const nuevoId = () => `prod-${reloj++}`;
+
+  // Arma todas las escrituras antes de empezar, para revisar el tamaño del resumen.
+  const escrituras: Escritura[] = decisiones.map(({ fila, producto }) => {
+    if (!producto) {
+      const id = nuevoId();
+      const d = productoNuevo(id, `v-${reloj}-${Math.random().toString(36).slice(2, 6)}`, fila, fecha, perfil.nombre, origen);
+      const v = (d.variantes as Record<string, unknown>[])[0];
+      const mov = fila.cantidad > 0 && !d.servicio
+        ? nuevoMovimiento({ productoId: id, varianteId: String(v.id), producto: fila.nombre, variante: '', codigo: fila.codigo, tipo: 'entrada', cantidad: fila.cantidad, antes: 0, despues: fila.cantidad, nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
+        : null;
+      return { id, nuevo: true, doc: d, resumen: productoLigero(d), movs: mov ? [mov] : [] };
+    }
+    const actual = resumen.get(producto.id) ?? (producto as unknown as Record<string, unknown>);
+    const cambio = cambiosProducto(actual, fila, fecha, perfil.nombre, origen);
+    const antes = producto.variantes.length === 1 ? producto.variantes[0].stock : null;
+    const mov = cambio.variantes && antes !== null && antes !== fila.cantidad
+      ? nuevoMovimiento({ productoId: producto.id, varianteId: producto.variantes[0].id, producto: producto.nombre, variante: '', codigo: producto.codigo, tipo: 'ajuste', cantidad: fila.cantidad - antes, antes, despues: fila.cantidad, motivo: 'Conteo físico', nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
+      : null;
+    return { id: producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: producto.id }), movs: mov ? [mov] : [] };
+  });
+  return escribirCarga(db, escrituras, { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_aronium' });
+}
+
+type Escritura = { id: string; nuevo: boolean; doc: Record<string, unknown>; resumen: Record<string, unknown>; movs: Record<string, unknown>[] };
+type ResultadoCarga = { ok: true; nuevos: number; actualizados: number; fallidos: Fallido[] } | { ok: false; error: string; hechos: number };
+
+/** El resumen del catálogo (pocas lecturas), para escribir cada producto completo. */
+async function leerResumen(db: Firestore) {
+  const partes = await partesResumen(db);
   const resumen = new Map<string, Record<string, unknown>>();
   const bytesParte = new Map<string, number>();
   if (partes) {
@@ -58,31 +90,19 @@ export async function aplicarImportacion(
       bytesParte.set(d.id, JSON.stringify(d.data()).length);
     });
   }
+  return { partes, resumen, bytesParte };
+}
 
-  // Ids nuevos con el formato de la página ('prod-' + milisegundos), sin repetirse.
-  let reloj = ahora.getTime();
-  const nuevoId = () => `prod-${reloj++}`;
-
-  // Arma todas las escrituras antes de empezar, para revisar el tamaño del resumen.
-  type Escritura = { id: string; nuevo: boolean; doc: Record<string, unknown>; resumen: Record<string, unknown>; mov: Record<string, unknown> | null };
-  const escrituras: Escritura[] = decisiones.map(({ fila, producto }) => {
-    if (!producto) {
-      const id = nuevoId();
-      const d = productoNuevo(id, `v-${reloj}-${Math.random().toString(36).slice(2, 6)}`, fila, fecha, perfil.nombre, origen);
-      const v = (d.variantes as Record<string, unknown>[])[0];
-      const mov = fila.cantidad > 0 && !d.servicio
-        ? nuevoMovimiento({ productoId: id, varianteId: String(v.id), producto: fila.nombre, variante: '', codigo: fila.codigo, tipo: 'entrada', cantidad: fila.cantidad, antes: 0, despues: fila.cantidad, nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
-        : null;
-      return { id, nuevo: true, doc: d, resumen: productoLigero(d), mov };
-    }
-    const actual = resumen.get(producto.id) ?? (producto as unknown as Record<string, unknown>);
-    const cambio = cambiosProducto(actual, fila, fecha, perfil.nombre, origen);
-    const antes = producto.variantes.length === 1 ? producto.variantes[0].stock : null;
-    const mov = cambio.variantes && antes !== null && antes !== fila.cantidad
-      ? nuevoMovimiento({ productoId: producto.id, varianteId: producto.variantes[0].id, producto: producto.nombre, variante: '', codigo: producto.codigo, tipo: 'ajuste', cantidad: fila.cantidad - antes, antes, despues: fila.cantidad, motivo: 'Conteo físico', nota: 'Carga masiva de inventario', por: perfil.nombre, fecha }) as unknown as Record<string, unknown>
-      : null;
-    return { id: producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: producto.id }), mov };
-  });
+/** Escribe en lotes los productos (con sus movimientos y su parte del resumen) y deja el registro en Actividad. */
+async function escribirCarga(
+  db: Firestore,
+  escrituras: Escritura[],
+  ctx: {
+    partes: number | null; resumen: Map<string, Record<string, unknown>>; bytesParte: Map<string, number>;
+    ahora: Date; fecha: string; perfil: PerfilUsuario; equipo: string; alAvanzar: (a: Avance) => void; accion: string;
+  }
+): Promise<ResultadoCarga> {
+  const { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar } = ctx;
 
   if (partes) {
     const crece = new Map(bytesParte);
@@ -105,7 +125,7 @@ export async function aplicarImportacion(
       const ref = doc(db, 'productos', e.id);
       if (e.nuevo) lote.set(ref, e.doc);
       else lote.update(ref, e.doc);
-      if (e.mov) lote.set(doc(db, COL_MOVIMIENTOS_STOCK, idMovimiento(ahora, `${e.id}_${base + j}`)), e.mov);
+      e.movs.forEach((m, k) => lote.set(doc(db, COL_MOVIMIENTOS_STOCK, idMovimiento(ahora, `${e.id}_${base + j}${k ? `_${k}` : ''}`)), m));
       if (partes && /^[A-Za-z0-9_-]+$/.test(e.id)) {
         const p = parteResumen(e.id, partes);
         porParte.set(p, { ...(porParte.get(p) ?? {}), [e.id]: e.resumen });
@@ -156,7 +176,49 @@ export async function aplicarImportacion(
   // Todo lo importado ya está en el resumen: la página no necesita volver a
   // leer estos productos uno por uno (solo lo cambiado DESPUÉS de esta hora).
   if (partes) await setDoc(doc(db, 'catalogoMeta', 'resumen'), { generadoEn: fecha }, { merge: true }).catch(() => {});
-  const reg = nuevoRegistroActividad(perfil, 'stock', 'importar_aronium', conOrigen(`Carga masiva de inventario: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
+  const reg = nuevoRegistroActividad(perfil, 'stock', ctx.accion, conOrigen(`Carga masiva de inventario${ctx.accion === 'importar_machote' ? ' (machote con variantes)' : ''}: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
   await setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
   return { ok: true, nuevos, actualizados, fallidos };
+}
+
+/** Carga masiva con el machote de variantes (ver importar/machote.ts). */
+export async function aplicarMachote(
+  db: Firestore,
+  acciones: AccionMachote[],
+  perfil: PerfilUsuario,
+  equipo: string,
+  alAvanzar: (a: Avance) => void = () => {}
+): Promise<ResultadoCarga> {
+  const ahora = new Date();
+  const fecha = ahora.toISOString();
+  const origen = `BRILLO (${equipo}) · carga masiva`;
+  const { partes, resumen, bytesParte } = await leerResumen(db);
+  let reloj = ahora.getTime();
+  const nuevoId = () => `prod-${reloj++}`;
+  const mov = (productoId: string, nombre: string, codigo: string, v: { id: string; color: string; talla: string }, antes: number, despues: number, nuevo: boolean) =>
+    nuevoMovimiento({
+      productoId, varianteId: v.id, producto: nombre, variante: etiquetaVariante(v) === 'única' ? '' : etiquetaVariante(v), codigo,
+      tipo: nuevo ? 'entrada' : 'ajuste', cantidad: despues - antes, antes, despues, ...(nuevo ? {} : { motivo: 'Conteo físico' }),
+      nota: 'Carga masiva de inventario (machote)', por: perfil.nombre, fecha
+    }) as unknown as Record<string, unknown>;
+
+  const escrituras: Escritura[] = [];
+  for (const a of acciones) {
+    if (a.tipo === 'igual') continue;
+    if (a.tipo === 'nuevo') {
+      const id = nuevoId();
+      const d = documentoNuevo(id, a, fecha, perfil.nombre, origen);
+      const movs = a.variantes.filter(v => v.stock > 0).map(v => mov(id, a.p.nombre, a.p.codigo, v, 0, v.stock, true));
+      escrituras.push({ id, nuevo: true, doc: d, resumen: productoLigero(d), movs });
+      continue;
+    }
+    const actual = resumen.get(a.producto.id) ?? (a.producto as unknown as Record<string, unknown>);
+    const cambio = cambiosDocumento(a, fecha, perfil.nombre, origen);
+    const antes = new Map(a.producto.variantes.map(v => [v.id, v.stock]));
+    const movs = a.variantes
+      .filter(v => (antes.get(v.id) ?? 0) !== v.stock)
+      .map(v => mov(a.producto.id, a.producto.nombre, a.producto.codigo, v, antes.get(v.id) ?? 0, v.stock, !antes.has(v.id)));
+    escrituras.push({ id: a.producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: a.producto.id }), movs });
+  }
+  return escribirCarga(db, escrituras, { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_machote' });
 }

@@ -6,7 +6,12 @@
 export type Celda = string | number | { dinero: number };
 export interface Hoja {
   nombre: string;
-  columnas: { titulo: string; ancho?: number }[];
+  /** `texto`: la columna es de texto (Excel no convierte códigos largos a "4.12E+11"). */
+  columnas: { titulo: string; ancho?: number; texto?: boolean }[];
+  /** Listas desplegables: en la columna `columna` (0 = A) solo se puede elegir de `valores`. */
+  listas?: { columna: number; valores: string[] }[];
+  /** Renglones que se pueden llenar (para el formato de texto y las listas). Por omisión, 1000. */
+  renglonesLlenables?: number;
   filas: Celda[][];
   /** Sin fila de títulos: las columnas solo dan el ancho (reportes armados a mano). */
   sinEncabezado?: boolean;
@@ -22,19 +27,29 @@ function columna(i: number): string {
 }
 
 function celda(ref: string, v: Celda, estilo = 0): string {
+  if (estilo === 0 && typeof v === 'string' && textoEn.has(ref.replace(/\d+$/, ''))) estilo = 3;
   if (typeof v === 'number') return Number.isFinite(v) ? `<c r="${ref}"${estilo ? ` s="${estilo}"` : ''}><v>${v}</v></c>` : `<c r="${ref}"/>`;
   if (typeof v === 'object') return celda(ref, v.dinero, 2);
   return `<c r="${ref}" t="inlineStr"${estilo ? ` s="${estilo}"` : ''}><is><t xml:space="preserve">${xml(v)}</t></is></c>`;
 }
 
+/** Columnas de texto de la hoja que se está armando (para el estilo de cada celda). */
+let textoEn = new Set<string>();
+
 function hojaXml(h: Hoja): string {
-  const cols = h.columnas.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.ancho ?? 15}" customWidth="1"/>`).join('');
+  textoEn = new Set(h.columnas.flatMap((c, i) => (c.texto ? [columna(i)] : [])));
+  const cols = h.columnas.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.ancho ?? 15}" customWidth="1"${c.texto ? ' style="3"' : ''}/>`).join('');
+  const hasta = (h.renglonesLlenables ?? 1000) + 1;
+  const listas = (h.listas ?? []).filter(l => l.valores.length);
+  const validaciones = listas.length
+    ? `<dataValidations count="${listas.length}">${listas.map(l => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Valor no válido" error="Elige una opción de la lista." sqref="${columna(l.columna)}2:${columna(l.columna)}${hasta}"><formula1>${xml(`"${l.valores.join(',')}"`)}</formula1></dataValidation>`).join('')}</dataValidations>`
+    : '';
   const inicio = h.sinEncabezado ? 1 : 2;
   const enc = h.sinEncabezado ? '' : `<row r="1">${h.columnas.map((c, i) => celda(`${columna(i)}1`, c.titulo, 1)).join('')}</row>`;
   const filas = h.filas.map((f, r) => `<row r="${r + inicio}">${f.map((v, i) => celda(`${columna(i)}${r + inicio}`, v)).join('')}</row>`).join('');
   const congelar = h.sinEncabezado ? '' : '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${congelar}<cols>${cols}</cols><sheetData>${enc}${filas}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${congelar}<cols>${cols}</cols><sheetData>${enc}${filas}</sheetData>${validaciones}</worksheet>`;
 }
 
 function archivos(hojas: Hoja[]): [string, string][] {
@@ -49,7 +64,7 @@ function archivos(hojas: Hoja[]): [string, string][] {
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${hojas.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${hojas.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ['xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
     ...hojas.map((h, i): [string, string] => [`xl/worksheets/sheet${i + 1}.xml`, hojaXml(h)])
   ];
 }
