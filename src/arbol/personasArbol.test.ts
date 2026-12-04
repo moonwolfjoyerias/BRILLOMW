@@ -7,10 +7,14 @@ import {
   filtrarPersonas,
   puntosDesdeDiciembre,
   resumenCambio,
+  cuentasParaLider,
   excluidasComoLider,
   guardadoCambioLider,
   resumenCambioLider,
+  revisarAntesDeGuardarLider,
   textosCambioLider,
+  MENSAJE_VINCULO_CAMBIO,
+  TEXTO_CUENTA_FUERA,
   MENSAJE_CUENTA_OCUPADA,
   TEXTO_OJO_LIDER,
   type CuentaPagina
@@ -147,69 +151,107 @@ describe('filas, contadores y filtros', () => {
   });
 });
 
-describe('cambiar líder (con su equipo)', () => {
-  /** R → L → A, B; A → D → E; R → Z. */
+describe('cambiar líder (con su equipo), buscando por cuenta de la página', () => {
+  /** R → L → A, B; A → D → E; R → Z. Cada una con su cuenta, salvo B. Hay una cuenta (pF) que no está en el árbol. */
   const grande = (): Miembro[] => [
-    { id: 'R', fullName: 'Rosa Raíz', leaderId: null },
-    { id: 'L', fullName: 'Lidia Líder', leaderId: 'R' },
-    { id: 'A', fullName: 'Ana', leaderId: 'L' },
-    { id: 'B', fullName: 'Bety', leaderId: 'L' },
-    { id: 'D', fullName: 'Dora', leaderId: 'A' },
-    { id: 'E', fullName: 'Eva', leaderId: 'D' },
-    { id: 'Z', fullName: 'Zoe', leaderId: 'R' }
+    { id: 'R', fullName: 'Rosa Raíz', leaderId: null, clientCode: 'MW0001', portalPersonaId: 'pR' },
+    { id: 'L', fullName: 'Lidia Líder', leaderId: 'R', clientCode: 'MW0002', portalPersonaId: 'pL' },
+    { id: 'A', fullName: 'Ana', leaderId: 'L', clientCode: 'MW0003', portalPersonaId: 'pA' },
+    { id: 'B', fullName: 'Bety', leaderId: 'L', clientCode: 'MW0004' },
+    { id: 'D', fullName: 'Dora', leaderId: 'A', clientCode: 'MW0005', portalPersonaId: 'pD' },
+    { id: 'E', fullName: 'Eva', leaderId: 'D', clientCode: 'MW0006', portalPersonaId: 'pE' },
+    { id: 'Z', fullName: 'ZOE H', leaderId: 'R', clientCode: '000777', portalPersonaId: 'pZ' }
   ];
-
-  it('la confirmación cuenta N (todo su equipo) y D (directas)', () => {
-    const r = resumenCambioLider(grande(), 'L', 'Z');
+  const CTAS = new Map([
+    cuenta('pR', 'Rosa Raíz', 'MW0001'),
+    cuenta('pL', 'Lidia Líder', 'MW0002'),
+    cuenta('pA', 'Ana', 'MW0003'),
+    cuenta('pD', 'Dora', 'MW0005'),
+    cuenta('pE', 'Eva', 'MW0006'),
+    cuenta('pZ', 'Zoe Herrera', 'MW0007'),
+    cuenta('pF', 'Fabiola Fuera', 'MW0099'),
+    cuenta('pX', 'Xóchitl Baja', 'MW0098', false)
+  ].map(c => [c.id, c]));
+  const resumen = (l: Miembro[], id: string, cuentaId: string | null) => {
+    const r = resumenCambioLider(l, id, cuentaId, CTAS);
     if (typeof r === 'string') throw new Error(r);
+    return r;
+  };
+
+  it('la confirmación cuenta N (todo su equipo) y D (directas) y usa el nombre de la cuenta', () => {
+    const r = resumen(grande(), 'L', 'pZ');
     expect([r.equipoTotal, r.equipoDirectas]).toEqual([4, 2]);
+    expect(r.nueva?.id).toBe('Z'); // por dentro, el miembro del árbol vinculado a la cuenta
     expect(textosCambioLider(r)).toEqual({
-      pasa: 'Lidia Líder pasará de Rosa Raíz a Zoe.',
+      pasa: 'Lidia Líder pasará de Rosa Raíz a Zoe Herrera (en el árbol: ZOE H).',
       equipo: 'Su equipo (4 personas en total, 2 directas) se va con ella.'
     });
     expect(TEXTO_OJO_LIDER).toBe('Ojo: el árbol no guarda quién era líder en meses pasados. Los rangos y comisiones de meses anteriores también se volverán a calcular con la líder nueva.');
   });
 
-  it('sin equipo no muestra la línea del equipo; a raíz y desde raíz', () => {
-    const sola = resumenCambioLider(grande(), 'E', null);
-    if (typeof sola === 'string') throw new Error(sola);
-    expect(textosCambioLider(sola)).toEqual({ pasa: 'Eva pasará de Dora a ninguno (ahora es raíz).', equipo: null });
-    const raiz = resumenCambioLider(grande(), 'R', 'X-no-existe');
-    expect(raiz).toBe('Esa líder ya no está en el árbol.');
+  it('mismo nombre en cuenta y árbol: sin "(en el árbol: …)"; sin equipo no sale la línea; dejar sin líder', () => {
+    expect(textosCambioLider(resumen(grande(), 'B', 'pR')).pasa).toBe('Bety pasará de Lidia Líder a Rosa Raíz.');
+    expect(textosCambioLider(resumen(grande(), 'E', null))).toEqual({ pasa: 'Eva pasará de Dora a ninguno (ahora es raíz).', equipo: null });
   });
 
-  it('la lista de "Nueva líder" no incluye a la persona ni a su equipo', () => {
-    const fuera = excluidasComoLider(grande(), 'L');
-    expect([...fuera].sort()).toEqual(['A', 'B', 'D', 'E', 'L']);
-    const posibles = grande().filter(m => !fuera.has(m.id)).map(m => m.id);
-    expect(posibles).toEqual(['R', 'Z']);
+  it('buscar por nombre de la cuenta, usuario o código', () => {
+    const ids = (q: string) => cuentasParaLider(grande(), 'B', [...CTAS.values()], q).map(o => o.cuenta.id);
+    expect(ids('herrera')).toEqual(['pZ']);      // nombre de la cuenta (en el árbol es "ZOE H")
+    expect(ids('mw0007')).toEqual(['pZ']);       // usuario
+    expect(ids('000777')).toEqual(['pZ']);       // código en el árbol
+    expect(ids('xóchitl')).toEqual([]);          // de baja: no sale
+    const z = cuentasParaLider(grande(), 'B', [...CTAS.values()], 'zoe')[0];
+    expect(z).toMatchObject({ miembro: { id: 'Z' }, nombreDistinto: true, esActual: false });
   });
 
-  it('elegir a alguien de su equipo da el error de reasignarLider y no cambia nada', () => {
+  it('una cuenta sin vincular sale pero no se puede elegir', () => {
+    const f = cuentasParaLider(grande(), 'L', [...CTAS.values()], 'fabiola');
+    expect(f).toHaveLength(1);
+    expect(f[0].miembro).toBeNull();
+    expect(resumenCambioLider(grande(), 'L', 'pF', CTAS)).toBe(TEXTO_CUENTA_FUERA);
+    expect(TEXTO_CUENTA_FUERA).toBe('Esta cuenta no está en el árbol. Vincúlala primero con Cambiar cuenta.');
+  });
+
+  it('no salen la cuenta de la persona ni las de su equipo; elegir una a la fuerza da el error de ciclo', () => {
     const l = grande();
+    const fuera = excluidasComoLider(l, 'L');
+    expect([...fuera].sort()).toEqual(['A', 'B', 'D', 'E', 'L']);
+    const ids = cuentasParaLider(l, 'L', [...CTAS.values()]).map(o => o.cuenta.id);
+    expect(ids.sort()).toEqual(['pF', 'pR', 'pZ']);
     const antes = JSON.stringify(l);
-    expect(resumenCambioLider(l, 'L', 'E')).toBe('No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).');
+    expect(resumenCambioLider(l, 'L', 'pE', CTAS)).toBe('No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).');
     expect(JSON.stringify(l)).toBe(antes);
   });
 
-  it('al guardar se usa reasignarLider y la tabla muestra a la líder nueva', () => {
+  it('al guardar se usa reasignarLider con el id del miembro y la tabla muestra a la líder nueva', () => {
     const l = grande();
-    const r = resumenCambioLider(l, 'L', 'Z');
-    if (typeof r === 'string') throw new Error(r);
-    const g = guardadoCambioLider(r);
+    const g = guardadoCambioLider(resumen(l, 'L', 'pZ'));
     expect(g.accion).toBe('cambiar_lider');
-    expect(g.descripcion).toBe('Árbol: Lidia Líder ahora depende de Zoe');
+    expect(g.descripcion).toBe('Árbol: Lidia Líder ahora depende de Zoe Herrera (en el árbol: ZOE H)');
     expect(g.cambiar(l)).toBeNull();
-    const filas = filasPersonasArbol(l, new Map());
-    expect(filas.find(f => f.miembro.id === 'L')!.lider?.fullName).toBe('Zoe');
+    expect(l.find(m => m.id === 'L')!.leaderId).toBe('Z');
+    const filas = filasPersonasArbol(l, CTAS);
+    expect(filas.find(f => f.miembro.id === 'L')!.lider?.fullName).toBe('ZOE H');
     expect(filas.find(f => f.miembro.id === 'E')!.nivel).toBe(6); // su equipo se fue con ella
-    expect(l.find(m => m.id === 'A')!.leaderId).toBe('L');
+  });
+
+  it('si el vínculo de la cuenta cambió antes de guardar, no se guarda nada', () => {
+    const r = resumen(grande(), 'L', 'pZ');
+    // Con las cuentas y el árbol que se ven ahora: alguien le pasó la cuenta pZ a Rosa.
+    const ahora = grande().map(m => (m.id === 'Z' ? { ...m, portalPersonaId: undefined } : m.id === 'R' ? { ...m, portalPersonaId: 'pZ' } : m));
+    expect(revisarAntesDeGuardarLider(r, ahora, CTAS)).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    expect(revisarAntesDeGuardarLider(r, grande(), CTAS)).toBeNull();
+    // La cuenta se dio de baja.
+    const baja = new Map(CTAS); baja.set('pZ', { ...CTAS.get('pZ')!, activa: false });
+    expect(revisarAntesDeGuardarLider(r, grande(), baja)).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    // Dentro de la transacción, sobre el árbol más reciente.
+    const antes = JSON.stringify(ahora);
+    expect(guardadoCambioLider(r).cambiar(ahora)).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    expect(JSON.stringify(ahora)).toBe(antes);
   });
 
   it('si en el árbol más reciente ya sería un ciclo, el guardado regresa el error', () => {
-    const viejo = grande();
-    const r = resumenCambioLider(viejo, 'L', 'Z');
-    if (typeof r === 'string') throw new Error(r);
+    const r = resumen(grande(), 'L', 'pZ');
     const reciente = grande();
     expect(reasignarLider(reciente, 'Z', 'E')).toBeNull(); // alguien puso a Zoe debajo de Eva
     const antes = JSON.stringify(reciente);

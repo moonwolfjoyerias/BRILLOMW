@@ -16,12 +16,15 @@ import {
   resumenCambio,
   vinculadaCon,
   cambiarCuenta,
+  cuentasParaLider,
   excluidasComoLider,
   guardadoCambioLider,
+  revisarAntesDeGuardarLider,
   resumenCambioLider,
   textosCambioLider,
   LIDER_ACTUAL_NINGUNO,
   MENSAJE_CUENTA_OCUPADA,
+  TEXTO_CUENTA_FUERA,
   TEXTO_OJO_LIDER,
   type ResumenLider,
   type CuentaPagina,
@@ -31,7 +34,7 @@ import {
 import { COL_COMPRAS } from '../compras/modelo';
 import { INICIO_PUNTOS_BRILLO, type CompraParaPuntos } from '../compras/puntos';
 import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
-import { ElegirPersona, type Guardar } from './ArbolEditar';
+import type { Guardar } from './ArbolEditar';
 import { MarcoModal, useEnvio } from './Modal';
 
 const n = (x: number) => x.toLocaleString('es-MX');
@@ -122,8 +125,8 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
   };
 
   /** Cambiar líder, paso 1: revisa (sin escribir) y abre la confirmación. */
-  const prepararLider = (persona: Miembro, nuevoLider: string | null) => {
-    const r = resumenCambioLider(miembros, persona.id, nuevoLider);
+  const prepararLider = (persona: Miembro, cuentaId: string | null) => {
+    const r = resumenCambioLider(miembros, persona.id, cuentaId, cuentas);
     if (typeof r === 'string') return setError(r);
     setError(null);
     setMoverLider(null);
@@ -138,7 +141,9 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
     void enviar(async () => {
       // Se revisa otra vez con el árbol que se ve ahora; al guardar, reasignarLider
       // vuelve a revisar dentro de la transacción con el árbol más reciente.
-      const otraVez = resumenCambioLider(miembros, r.persona.id, r.nueva?.id ?? null);
+      const vinculo = revisarAntesDeGuardarLider(r, miembros, cuentas);
+      if (vinculo) return vinculo;
+      const otraVez = resumenCambioLider(miembros, r.persona.id, r.cuentaNueva?.id ?? null, cuentas);
       if (typeof otraVez === 'string') return otraVez;
       const err = await guardar(g.cambiar, 'arbol', g.accion, g.descripcion);
       if (err) return err;
@@ -222,6 +227,7 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
         <CambiarLider
           persona={moverLider}
           miembros={miembros}
+          cuentas={[...cuentas.values()]}
           error={error}
           onCerrar={() => { setMoverLider(null); setError(null); }}
           onSeguir={nuevo => prepararLider(moverLider, nuevo)}
@@ -310,31 +316,71 @@ export function ConfirmarCambio({ pendiente, enviando, error, onCancelar, onConf
   );
 }
 
-/** Ventana "Cambiar líder": elegir a la nueva líder (nunca ella misma ni alguien de su equipo). */
-export function CambiarLider({ persona, miembros, error, onCerrar, onSeguir }: {
+/**
+ * Ventana "Cambiar líder": la nueva líder se busca por su CUENTA de la página
+ * (nombre, usuario o código). No salen la cuenta de ella ni las de su equipo;
+ * las cuentas que no están en el árbol salen en gris y no se pueden elegir.
+ */
+export function CambiarLider({ persona, miembros, cuentas, error, onCerrar, onSeguir }: {
   persona: Miembro;
   miembros: Miembro[];
+  cuentas: CuentaPagina[];
   error: string | null;
   onCerrar: () => void;
-  onSeguir: (nuevoLider: string | null) => void;
+  onSeguir: (cuentaId: string | null) => void;
 }) {
-  const [nuevo, setNuevo] = useState('');
+  const [busca, setBusca] = useState('');
   const [sinLider, setSinLider] = useState(false);
+  const [elegida, setElegida] = useState('');
   const [falta, setFalta] = useState<string | null>(null);
   const excluir = useMemo(() => excluidasComoLider(miembros, persona.id), [miembros, persona.id]);
+  const opciones = useMemo(() => cuentasParaLider(miembros, persona.id, cuentas, busca).slice(0, 30), [miembros, persona.id, cuentas, busca]);
   const actual = persona.leaderId ? miembros.find(m => m.id === persona.leaderId) : undefined;
   return (
     <MarcoModal titulo={`Cambiar líder de ${persona.fullName}`} onCerrar={onCerrar} sinConfirmar>
       <p>Líder actual: <strong>{actual ? actual.fullName : LIDER_ACTUAL_NINGUNO}</strong></p>
-      {!sinLider && <ElegirPersona miembros={miembros} valor={nuevo} onElegir={x => { setNuevo(x); setFalta(null); }} etiqueta="Nueva líder" excluir={excluir} />}
+      {!sinLider && (
+        <>
+          <label className="campo"><span>Nueva líder</span>
+            <input type="search" autoFocus value={busca} onChange={e => { setBusca(e.target.value); setFalta(null); }} placeholder="Nombre de la cuenta, usuario o código" />
+          </label>
+          <ul className="lista-cuentas">
+            {opciones.map(o => {
+              const puede = !!o.miembro && !o.esActual;
+              return (
+                <li key={o.cuenta.id}>
+                  <button
+                    type="button"
+                    className={`btn opcion-cuenta${elegida === o.cuenta.id ? ' elegida' : ''}${o.miembro ? '' : ' fuera-del-arbol'}`}
+                    disabled={!puede}
+                    aria-pressed={elegida === o.cuenta.id}
+                    onClick={() => { setElegida(o.cuenta.id); setFalta(null); }}
+                  >
+                    <span>
+                      <strong>{o.cuenta.nombre}</strong> <span className="mono muted small">{o.cuenta.usuario || o.miembro?.clientCode || 'sin usuario'}</span>
+                      {o.miembro && o.nombreDistinto && <span className="muted small linea">En el árbol: {o.miembro.fullName}</span>}
+                      {!o.miembro && <span className="muted small linea">{TEXTO_CUENTA_FUERA}</span>}
+                    </span>
+                    <span>
+                      {o.esActual && <span className="chip">Es su líder actual</span>}
+                      {elegida === o.cuenta.id && <span className="chip ok">Elegida</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!opciones.length && <p className="muted">Ninguna cuenta activa coincide.</p>}
+        </>
+      )}
       <label className="check"><input type="checkbox" checked={sinLider} onChange={e => { setSinLider(e.target.checked); setFalta(null); }} /> Dejar sin líder (raíz del árbol)</label>
       {excluir.size > 1 && <p className="muted small">No aparecen ella ni las {(excluir.size - 1).toLocaleString('es-MX')} personas de su equipo.</p>}
       {(falta || error) && <p className="error" role="alert">{falta || error}</p>}
       <div className="acciones">
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
         <button type="button" className="btn primario" onClick={() => {
-          if (!sinLider && !nuevo) return setFalta('Elige a la nueva líder, o marca "Dejar sin líder".');
-          onSeguir(sinLider ? null : nuevo);
+          if (!sinLider && !elegida) return setFalta('Elige la cuenta de la nueva líder, o marca "Dejar sin líder".');
+          onSeguir(sinLider ? null : elegida);
         }}>Continuar</button>
       </div>
     </MarcoModal>

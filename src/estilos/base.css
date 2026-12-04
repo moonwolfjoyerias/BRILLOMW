@@ -1952,3 +1952,6 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .cambio-cuenta { font-size: 1.05rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 14px; }
 .personas-arbol .aviso-pendiente ul, .modal .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; }
 .modal .aviso-pendiente p { margin: 6px 0 0; }
+.lista-cuentas .opcion-cuenta .linea { display: block; margin-top: 2px; font-weight: normal; }
+.lista-cuentas .opcion-cuenta.elegida { border-color: var(--mw-purple); background: var(--mw-lilac-soft); }
+.lista-cuentas .opcion-cuenta.fuera-del-arbol:disabled { opacity: 0.6; cursor: not-allowed; }

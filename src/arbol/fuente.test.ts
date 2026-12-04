@@ -57,7 +57,7 @@ import {
   type Conexiones
 } from './fuente';
 import { cambiarArbol } from './acciones';
-import { guardadoCambioLider, resumenCambioLider } from './personasArbol';
+import { guardadoCambioLider, resumenCambioLider, MENSAJE_VINCULO_CAMBIO } from './personasArbol';
 import { comisionesDelMes, fijarPagado, fijarRangoManual, leerMiembros, lideres, rangoDelMes, type Miembro } from './modelo';
 import type { PerfilUsuario } from '../sesion/perfil';
 
@@ -248,48 +248,56 @@ describe('espejo a mi-equipo', () => {
     expect(lista(c.equipo, 'arbolEquipo/team-tree-v2').find(m => m.id === 'A')!.commissionPaid).toEqual({ '2026-09': true });
   });
 
-  it('cambiar líder: si reasignarLider da error en el árbol más reciente, no se guarda nada (ni Actividad)', async () => {
-    const { c, con } = conexiones();
-    const arbol: Miembro[] = [
-      { id: 'R', fullName: 'Rosa', leaderId: null },
-      { id: 'L', fullName: 'Lidia', leaderId: 'R' },
-      { id: 'A', fullName: 'Ana', leaderId: 'L' },
-      { id: 'Z', fullName: 'Zoe', leaderId: 'R' }
-    ];
-    const r = resumenCambioLider(arbol, 'L', 'Z');
+  const arbolLider = (): Miembro[] => [
+    { id: 'R', fullName: 'Rosa', leaderId: null, portalPersonaId: 'pR' },
+    { id: 'L', fullName: 'Lidia', leaderId: 'R', portalPersonaId: 'pL' },
+    { id: 'A', fullName: 'Ana', leaderId: 'L', portalPersonaId: 'pA' },
+    { id: 'Z', fullName: 'ZOE H', leaderId: 'R', portalPersonaId: 'pZ' }
+  ];
+  const ctasLider = new Map(['pR:Rosa', 'pL:Lidia', 'pA:Ana', 'pZ:Zoe Herrera'].map(x => {
+    const [id, nombre] = x.split(':');
+    return [id, { id, nombre, usuario: id.toUpperCase(), activa: true }];
+  }));
+  const guardarLider = async (c: Bases, con: Conexiones, reciente: Miembro[]) => {
+    const r = resumenCambioLider(arbolLider(), 'L', 'pZ', ctasLider);
     if (typeof r === 'string') throw new Error(r);
-    // Mientras tanto alguien movió a Zoe debajo de Ana: ahora sería un ciclo.
-    const reciente = arbol.map(m => (m.id === 'Z' ? { ...m, leaderId: 'A' } : m));
     enEquipo(c, reciente);
     c.mw.docs.set('brilloArbol/arbol', { value: JSON.stringify(reciente) });
     const antes = new Map([...c.mw.docs, ...c.equipo.docs].map(([k, v]) => [k, JSON.stringify(v)]));
     const g = guardadoCambioLider(r);
     const res = await cambiarArbol(c.mw as never, g.cambiar, 'arbol', PERFIL, 'Caja 1', { accion: g.accion, descripcion: g.descripcion }, { conexiones: con });
+    const igual = JSON.stringify([...new Map([...c.mw.docs, ...c.equipo.docs].map(([k, v]) => [k, JSON.stringify(v)]))]) === JSON.stringify([...antes]);
+    return { res, igual };
+  };
+
+  it('cambiar líder: si reasignarLider da error en el árbol más reciente, no se guarda nada (ni Actividad)', async () => {
+    const { c, con } = conexiones();
+    // Mientras tanto alguien movió a Zoe debajo de Ana: ahora sería un ciclo.
+    const { res, igual } = await guardarLider(c, con, arbolLider().map(m => (m.id === 'Z' ? { ...m, leaderId: 'A' } : m)));
     expect(res).toEqual({ ok: false, error: 'No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).' });
-    expect(new Map([...c.mw.docs, ...c.equipo.docs].map(([k, v]) => [k, JSON.stringify(v)]))).toEqual(antes);
+    expect(igual).toBe(true);
     expect([...c.mw.docs.keys()].some(k => k.startsWith('auditoria/'))).toBe(false);
   });
 
-  it('cambiar líder sin error: se guarda con reasignarLider y queda en Actividad', async () => {
+  it('cambiar líder: si la cuenta elegida ya no está con la misma persona en el árbol más reciente, no se guarda nada', async () => {
     const { c, con } = conexiones();
-    const arbol: Miembro[] = [
-      { id: 'R', fullName: 'Rosa', leaderId: null },
-      { id: 'L', fullName: 'Lidia', leaderId: 'R' },
-      { id: 'A', fullName: 'Ana', leaderId: 'L' },
-      { id: 'Z', fullName: 'Zoe', leaderId: 'R' }
-    ];
-    enEquipo(c, arbol);
-    c.mw.docs.set('brilloArbol/arbol', { value: JSON.stringify(arbol) });
-    const r = resumenCambioLider(arbol, 'L', 'Z');
-    if (typeof r === 'string') throw new Error(r);
-    const g = guardadoCambioLider(r);
-    expect(await cambiarArbol(c.mw as never, g.cambiar, 'arbol', PERFIL, 'Caja 1', { accion: g.accion, descripcion: g.descripcion }, { conexiones: con })).toMatchObject({ ok: true });
+    // Mientras tanto le quitaron la cuenta pZ a Zoe y se la pusieron a Rosa.
+    const { res, igual } = await guardarLider(c, con, arbolLider().map(m => (m.id === 'Z' ? { ...m, portalPersonaId: undefined } : m.id === 'R' ? { ...m, portalPersonaId: 'pZ' } : m)));
+    expect(res).toEqual({ ok: false, error: MENSAJE_VINCULO_CAMBIO('Zoe Herrera') });
+    expect(igual).toBe(true);
+    expect([...c.mw.docs.keys()].some(k => k.startsWith('auditoria/'))).toBe(false);
+  });
+
+  it('cambiar líder sin error: se guarda con reasignarLider (id del miembro) y queda en Actividad', async () => {
+    const { c, con } = conexiones();
+    const { res } = await guardarLider(c, con, arbolLider());
+    expect(res).toMatchObject({ ok: true });
     const l = lista(c.mw, 'brilloArbol/arbol');
     expect(l.find(m => m.id === 'L')!.leaderId).toBe('Z');
     expect(l.find(m => m.id === 'A')!.leaderId).toBe('L');
     const act = [...c.mw.docs.entries()].find(([k]) => k.startsWith('auditoria/'))?.[1];
     expect(act).toMatchObject({ accion: 'cambiar_lider' });
-    expect(String(act?.descripcion)).toContain('Árbol: Lidia ahora depende de Zoe');
+    expect(String(act?.descripcion)).toContain('Árbol: Lidia ahora depende de Zoe Herrera (en el árbol: ZOE H)');
   });
 
   it('la contraseña (soloMiEquipo) se guarda solo en mi-equipo', async () => {

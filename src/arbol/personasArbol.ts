@@ -195,62 +195,147 @@ export function resumenCambio(
 
 // ---------------------------------------------------------------------------
 // Cambiar líder (con todo su equipo), igual que "Cambiar de líder" en Editar
-// árbol: solo usa reasignarLider y subarbol de modelo.ts.
+// árbol: solo usa reasignarLider y subarbol de modelo.ts. La nueva líder se
+// busca por su CUENTA de la página; por dentro es la persona del árbol
+// vinculada a esa cuenta (portalPersonaId === id de la cuenta).
 
 export const LIDER_ACTUAL_NINGUNO = 'ninguno (es raíz del árbol)';
 export const LIDER_NUEVA_NINGUNO = 'ninguno (ahora es raíz)';
 export const TEXTO_OJO_LIDER =
   'Ojo: el árbol no guarda quién era líder en meses pasados. Los rangos y comisiones de meses anteriores también se volverán a calcular con la líder nueva.';
+export const TEXTO_CUENTA_FUERA = 'Esta cuenta no está en el árbol. Vincúlala primero con Cambiar cuenta.';
+export const MENSAJE_VINCULO_CAMBIO = (cuenta: string) =>
+  `El vínculo de la cuenta ${cuenta} cambió mientras tanto: ya no está con la misma persona del árbol. No se guardó nada; vuelve a elegir a la nueva líder.`;
 
 /** Quiénes NO pueden ser su nueva líder: ella misma y todo su equipo. */
 export function excluidasComoLider(miembros: Miembro[], id: string): Set<string> {
   return subarbol(miembros, id);
 }
 
+/** La persona del árbol vinculada a esa cuenta (portalPersonaId), si hay. */
+export function miembroDeCuenta(miembros: Miembro[], cuentaId: string): Miembro | null {
+  return cuentaId ? miembros.find(m => m.portalPersonaId === cuentaId) ?? null : null;
+}
+
+export interface OpcionLider {
+  cuenta: CuentaPagina;
+  /** La persona del árbol con esa cuenta; null = la cuenta no está en el árbol (no se puede elegir). */
+  miembro: Miembro | null;
+  /** El nombre en el árbol es distinto al de la cuenta. */
+  nombreDistinto: boolean;
+  /** Ya es su líder actual. */
+  esActual: boolean;
+}
+
+/**
+ * Cuentas activas para "Nueva líder", buscadas por nombre de la cuenta, usuario
+ * o código (de la persona del árbol). No salen la cuenta de la persona ni las
+ * de su equipo. Las que no están en el árbol salen, pero no se pueden elegir.
+ */
+export function cuentasParaLider(miembros: Miembro[], personaId: string, cuentas: CuentaPagina[], busca = ''): OpcionLider[] {
+  const fuera = excluidasComoLider(miembros, personaId);
+  const lider = miembros.find(m => m.id === personaId)?.leaderId ?? null;
+  const q = normalizarNombre(busca);
+  const qU = busca.trim().toUpperCase();
+  return cuentas
+    .filter(c => c.activa)
+    .map(c => {
+      const miembro = miembroDeCuenta(miembros, c.id);
+      return { cuenta: c, miembro, nombreDistinto: !!miembro && normalizarNombre(miembro.fullName) !== normalizarNombre(c.nombre), esActual: !!miembro && miembro.id === lider };
+    })
+    .filter(o => !(o.miembro && fuera.has(o.miembro.id)))
+    .filter(o => {
+      if (!q && !qU) return true;
+      const codigos = [o.cuenta.usuario, o.miembro?.clientCode].map(x => String(x ?? '').toUpperCase());
+      return (!!q && normalizarNombre(o.cuenta.nombre).includes(q)) || (!!qU && codigos.some(x => x.includes(qU)));
+    })
+    .sort((a, b) => Number(!!b.miembro) - Number(!!a.miembro) || normalizarNombre(a.cuenta.nombre).localeCompare(normalizarNombre(b.cuenta.nombre)));
+}
+
 export interface ResumenLider {
   persona: Miembro;
   actual: Miembro | null;
+  /** La persona del árbol que será su líder (null = queda como raíz). */
   nueva: Miembro | null;
+  /** La cuenta elegida para la nueva líder (null = queda como raíz). */
+  cuentaNueva: CuentaPagina | null;
   /** Personas debajo de ella, en todos los niveles (sin contarla). */
   equipoTotal: number;
   /** Sus directas. */
   equipoDirectas: number;
 }
 
-/** Lo que pasará al cambiarle la líder, simulado con reasignarLider sobre una copia (no escribe nada). */
-export function resumenCambioLider(miembros: Miembro[], id: string, nuevoLider: string | null): ResumenLider | string {
+/**
+ * Lo que pasará al cambiarle la líder a la persona de la CUENTA elegida
+ * (cuentaId vacío = dejar sin líder). Simulado con reasignarLider sobre una
+ * copia: no escribe nada.
+ */
+export function resumenCambioLider(miembros: Miembro[], id: string, cuentaId: string | null, cuentas: Map<string, CuentaPagina>): ResumenLider | string {
   const persona = miembros.find(m => m.id === id);
   if (!persona) return 'Esa persona ya no existe en el árbol.';
-  if ((persona.leaderId ?? null) === (nuevoLider || null)) return 'Esa ya es su líder: no hay nada que cambiar.';
-  const err = reasignarLider(miembros.map(m => ({ ...m })), id, nuevoLider || null);
+  let cuentaNueva: CuentaPagina | null = null;
+  let nueva: Miembro | null = null;
+  if (cuentaId) {
+    cuentaNueva = cuentas.get(cuentaId) ?? null;
+    if (!cuentaNueva || !cuentaNueva.activa) return 'Esa cuenta ya no está activa en la página.';
+    nueva = miembroDeCuenta(miembros, cuentaId);
+    if (!nueva) return TEXTO_CUENTA_FUERA;
+  }
+  if ((persona.leaderId ?? null) === (nueva?.id ?? null)) return 'Esa ya es su líder: no hay nada que cambiar.';
+  const err = reasignarLider(miembros.map(m => ({ ...m })), id, nueva?.id ?? null);
   if (err) return err;
   return {
     persona,
     actual: persona.leaderId ? miembros.find(m => m.id === persona.leaderId) ?? null : null,
-    nueva: nuevoLider ? miembros.find(m => m.id === nuevoLider) ?? null : null,
+    nueva,
+    cuentaNueva,
     equipoTotal: subarbol(miembros, id).size - 1,
     equipoDirectas: miembros.filter(m => m.leaderId === id && m.id !== id).length
   };
 }
 
+/** Cómo se nombra a la nueva líder: el nombre de la cuenta y, si es otro, el del árbol. */
+function nombreNueva(r: ResumenLider): string {
+  if (!r.nueva) return LIDER_NUEVA_NINGUNO;
+  if (!r.cuentaNueva) return r.nueva.fullName;
+  return normalizarNombre(r.cuentaNueva.nombre) === normalizarNombre(r.nueva.fullName)
+    ? r.cuentaNueva.nombre
+    : `${r.cuentaNueva.nombre} (en el árbol: ${r.nueva.fullName})`;
+}
+
 /** Los textos de la confirmación. */
 export function textosCambioLider(r: ResumenLider): { pasa: string; equipo: string | null } {
   return {
-    pasa: `${r.persona.fullName} pasará de ${r.actual?.fullName ?? LIDER_ACTUAL_NINGUNO} a ${r.nueva?.fullName ?? LIDER_NUEVA_NINGUNO}.`,
+    pasa: `${r.persona.fullName} pasará de ${r.actual?.fullName ?? LIDER_ACTUAL_NINGUNO} a ${nombreNueva(r)}.`,
     equipo: r.equipoTotal ? `Su equipo (${r.equipoTotal.toLocaleString('es-MX')} personas en total, ${r.equipoDirectas.toLocaleString('es-MX')} directas) se va con ella.` : null
   };
 }
 
 /**
+ * Justo antes de guardar, con las cuentas más recientes: la cuenta elegida
+ * sigue activa y vinculada a la misma persona del árbol.
+ */
+export function revisarAntesDeGuardarLider(r: ResumenLider, miembros: Miembro[], cuentas: Map<string, CuentaPagina>): string | null {
+  if (!r.cuentaNueva || !r.nueva) return null;
+  const c = cuentas.get(r.cuentaNueva.id);
+  if (!c || !c.activa || miembroDeCuenta(miembros, c.id)?.id !== r.nueva.id) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+  return null;
+}
+
+/**
  * Lo que se le pasa a cambiarArbol: corre sobre el árbol MÁS RECIENTE (dentro
- * de la transacción), así que reasignarLider vuelve a revisar ahí el ciclo; si
- * regresa error no se guarda nada.
+ * de la transacción). Ahí vuelve a revisar que la cuenta siga con la misma
+ * persona y reasignarLider vuelve a revisar el ciclo; si algo falla regresa
+ * el error y no se guarda nada. reasignarLider recibe el id del miembro.
  */
 export function guardadoCambioLider(r: ResumenLider): { cambiar: (l: Miembro[]) => string | null; accion: 'cambiar_lider'; descripcion: string } {
   const destino = r.nueva?.id ?? null;
   return {
-    cambiar: l => reasignarLider(l, r.persona.id, destino),
+    cambiar: l => {
+      if (r.cuentaNueva && destino && miembroDeCuenta(l, r.cuentaNueva.id)?.id !== destino) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+      return reasignarLider(l, r.persona.id, destino);
+    },
     accion: 'cambiar_lider',
-    descripcion: `Árbol: ${r.persona.fullName} ahora depende de ${r.nueva?.fullName ?? LIDER_NUEVA_NINGUNO}`
+    descripcion: `Árbol: ${r.persona.fullName} ahora depende de ${nombreNueva(r)}`
   };
 }
