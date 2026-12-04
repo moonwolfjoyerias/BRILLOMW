@@ -121,6 +121,8 @@ button, input, select { font: inherit; color: inherit; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 .btn.primario { background: var(--mw-purple); border-color: var(--mw-purple); color: #fff; }
 .btn.primario:hover { background: var(--primario-hover); border-color: var(--primario-hover); }
+/* Deshabilitado se ve deshabilitado: gris y sin poder tocarse. */
+.btn.primario:disabled, .btn.primario:disabled:hover { background: #b8b3c0; border-color: #b8b3c0; color: #fff; opacity: 1; cursor: not-allowed; }
 .btn.ancho { width: 100%; }
 .btn.peligro { color: var(--danger); border-color: var(--peligro-borde); }
 .btn.peligro:hover { border-color: var(--danger); }

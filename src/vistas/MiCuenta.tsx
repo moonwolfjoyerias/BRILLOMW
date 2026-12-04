@@ -249,7 +249,11 @@ function Laboral({ e }: { e: EmpleadoNomina }) {
         <dt>Puesto</dt><dd>{CARGOS_NOMINA[e.cargo] ?? e.cargo}</dd>
         <dt>Número de empleado</dt><dd>{e.numeroEmpleado || '—'}</dd>
         <dt>Fecha de ingreso</dt><dd>{fecha(e.fechaInicio)}</dd>
-        <dt>Sueldo base</dt><dd>{$(e.salarioBase)} por semana</dd>
+        {e.tipoSueldo === 'hora' ? (
+          <><dt>Pago por hora</dt><dd>{$(e.tarifaHora)}<span className="muted small bloque">Semana estimada: {$(e.salarioBase)}</span></dd></>
+        ) : (
+          <><dt>Sueldo base</dt><dd>{$(e.salarioBase)} por semana</dd></>
+        )}
         <dt>Estado</dt><dd>{e.estado === 'activo' ? 'Activo' : 'Inactivo'}</dd>
       </dl>
     </article>

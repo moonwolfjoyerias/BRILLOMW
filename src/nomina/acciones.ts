@@ -12,7 +12,9 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { nuevoAviso, type Aviso } from '../pagina/avisos';
 import {
   aplicarDesfaseInicio,
+  cambioTipoSueldo,
   clavePeriodo,
+  conceptosFaltantes,
   documentoEmpleado,
   documentoPeriodo,
   enviarAValidacion,
@@ -280,6 +282,10 @@ export function guardarEmpleado(db: Firestore, id: string | null, datos: DatosEm
     const nuevo: Record<string, unknown> = { ...documentoEmpleado(datos, actual, ahora), datosPendientes: false };
     tx.set(doc(db, COL.empleados, String(nuevo.id ?? id)), nuevo);
     actividad(tx, db, perfil, equipo, actual ? 'editar_empleado' : 'crear_empleado', `${actual ? 'Empleado editado' : 'Empleado creado'}: ${datos.nombre.trim()} (${datos.numeroEmpleado.trim()})`, ahora);
+    // Cambio de tipo de sueldo: queda en Actividad con el valor anterior y el nuevo.
+    // Las semanas ya guardadas o pagadas no se recalculan.
+    const cambio = actual ? cambioTipoSueldo(datos.nombre.trim(), actual, normalizarEmpleado(actual.id, nuevo)) : null;
+    if (cambio) actividad(tx, db, perfil, equipo, 'cambiar_tipo_sueldo', cambio, ahora, 1);
   });
 }
 
@@ -290,6 +296,30 @@ export function cambiarEstadoEmpleado(db: Firestore, id: string, activo: boolean
     tx.set(doc(db, COL.empleados, id), { ...e.crudo, estado: activo ? 'activo' : 'inactivo', fechaBaja: activo ? null : ahora.toISOString().slice(0, 10) });
     actividad(tx, db, perfil, equipo, activo ? 'reactivar_empleado' : 'baja_empleado', `${activo ? 'Empleado reactivado' : 'Empleado dado de baja'}: ${e.nombre} (${e.numeroEmpleado})`, ahora);
   });
+}
+
+let conceptosRevisados = false;
+
+/**
+ * Conceptos fijos nuevos (hoy, la prima dominical): si el catálogo guardado no
+ * lo tiene, se agrega una sola vez sin tocar los demás. Solo lo intenta quien
+ * puede editar Nómina; si otro equipo ya lo agregó, no lo vuelve a escribir.
+ */
+export async function asegurarConceptosFijos(db: Firestore, conceptos: ConceptoCatalogo[]): Promise<void> {
+  if (conceptosRevisados) return;
+  const faltan = conceptosFaltantes(conceptos);
+  conceptosRevisados = true;
+  if (!faltan.length) return;
+  try {
+    await runTransaction(db, async tx => {
+      const refs = faltan.map(c => doc(db, COL.conceptos, c.id));
+      const snaps = await Promise.all(refs.map(r => tx.get(r)));
+      snaps.forEach((s, i) => { if (!s.exists()) tx.set(refs[i], { ...faltan[i] }); });
+    });
+  } catch (e) {
+    conceptosRevisados = false;
+    console.warn('No se pudo agregar la prima dominical al catálogo de Nómina', e);
+  }
 }
 
 export function guardarConcepto(db: Firestore, id: string | null, nombre: string, tipo: 'percepcion' | 'deduccion', perfil: PerfilUsuario, equipo: string): Promise<string | null> {
