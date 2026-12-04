@@ -31,6 +31,27 @@ export const UBICACION = { col: 'brilloArbol', arbol: 'arbol', meta: 'meta' } as
 /** Error cuando brilloArbol/arbol no existe o no se puede leer: no se guarda nada. */
 export const SIN_ARBOL_MW = 'No se pudo leer el árbol de MW';
 
+/** Mismo error, pero cuando las reglas de Firebase no dejan leerlo: hay que arreglar permisos, no el árbol. */
+export const SIN_PERMISO_ARBOL_MW = `${SIN_ARBOL_MW}: tu cuenta no tiene permiso para leer brilloArbol (revisa las reglas de Firebase o avisa a Administración).`;
+
+const esPermiso = (e: unknown) => /permission/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
+
+/**
+ * Error de lectura del árbol que conserva la causa: si fue por permisos, lo
+ * dice (y guarda el código original, p. ej. 'permission-denied'); si fue la
+ * red u otra cosa, queda SIN_ARBOL_MW con el error original como `cause`.
+ */
+export function errorLecturaArbol(e: unknown): Error & { code?: string } {
+  const code = (e as { code?: string })?.code;
+  return Object.assign(new Error(esPermiso(e) ? SIN_PERMISO_ARBOL_MW : SIN_ARBOL_MW, { cause: e }), code ? { code } : {});
+}
+
+/** Texto para la pantalla cuando no se pudo escuchar el árbol en vivo. */
+export const mensajeErrorArbol = (e: unknown) => (esPermiso(e) ? SIN_PERMISO_ARBOL_MW : `${SIN_ARBOL_MW}. Revisa la conexión.`);
+
+/** ¿Este error quiere decir que el árbol de MW no se pudo leer (y no se guardó nada)? */
+export const esErrorLecturaArbol = (e: unknown) => String((e as Error)?.message ?? '').startsWith(SIN_ARBOL_MW);
+
 /** Conexiones reales de BRILLO. */
 export const conexionesBrillo = (): Conexiones => ({ mw: db });
 
@@ -74,8 +95,8 @@ export async function leerArbol(c: Conexiones = conexionesBrillo()): Promise<{ m
   let s, sm;
   try {
     [s, sm] = await Promise.all([getDoc(refArbol(c)), getDoc(refMeta(c))]);
-  } catch {
-    throw new Error(SIN_ARBOL_MW);
+  } catch (e) {
+    throw errorLecturaArbol(e);
   }
   const miembros = s.exists() ? listaMW(s.data().value) : null;
   if (!miembros) throw new Error(SIN_ARBOL_MW);
@@ -99,7 +120,7 @@ export function useArbol(c?: Conexiones): EstadoArbol {
       const l = s.exists() ? listaMW(s.data().value) : null;
       setEstado(l ? { estado: 'listo', miembros: l, meta: { lastTreeUpdate: null, lastPointsUpdate: null } } : { estado: 'error', mensaje: `${SIN_ARBOL_MW}. No cambies nada y avisa a soporte.` });
     },
-    () => setEstado({ estado: 'error', mensaje: `${SIN_ARBOL_MW}. Revisa la conexión.` })
+    e => setEstado({ estado: 'error', mensaje: mensajeErrorArbol(e) })
   ), [con.mw]);
 
   useEffect(() => onSnapshot(
@@ -131,7 +152,8 @@ export interface ResultadoModificar {
  * Aplica un cambio sobre el árbol más reciente de la Firebase de MW, dentro
  * de una transacción. `cambiar` modifica la lista y regresa null (guardar),
  * SIN_CAMBIOS (no guardar) o un texto de error (se lanza como Error).
- * Si brilloArbol/arbol no existe o no se puede leer, lanza SIN_ARBOL_MW y no
+ * Si brilloArbol/arbol no existe o no se puede leer, lanza SIN_ARBOL_MW (o
+ * SIN_PERMISO_ARBOL_MW si las reglas no dejan leerlo) y no
  * guarda nada (nunca lo crea). Los demás errores de Firestore se lanzan tal
  * cual: cada quien los traduce a su mensaje.
  */
@@ -147,8 +169,8 @@ export async function modificarArbol(
       // La meta se lee siempre que se va a cambiar: si brilloArbol/meta aún no
       // existe, se crea con los valores en blanco más el cambio.
       sm = opciones.meta ? await tx.get(refMeta(c)) : null;
-    } catch {
-      throw new Error(SIN_ARBOL_MW);
+    } catch (e) {
+      throw errorLecturaArbol(e);
     }
     const lista = s.exists() ? listaMW(s.data().value) : null;
     if (!lista) throw new Error(SIN_ARBOL_MW);

@@ -43,8 +43,8 @@ vi.mock('../datos/firestore', () => ({
   }
 }));
 
-import { conexionesBrillo, leerArbol, modificarArbol, sinContrasenas, SIN_ARBOL_MW, SIN_CAMBIOS, type Conexiones } from './fuente';
-import { cambiarArbol } from './acciones';
+import { conexionesBrillo, errorLecturaArbol, leerArbol, mensajeErrorArbol, modificarArbol, sinContrasenas, SIN_ARBOL_MW, SIN_CAMBIOS, SIN_PERMISO_ARBOL_MW, type Conexiones } from './fuente';
+import { cambiarArbol, SIN_PERMISO_GUARDAR_ARBOL } from './acciones';
 import { borradoSinCuenta } from './soloCuentas';
 import { guardadoCambioLider, resumenCambioLider, MENSAJE_VINCULO_CAMBIO } from './personasArbol';
 import { fijarPagado, leerMiembros, type Miembro } from './modelo';
@@ -159,12 +159,40 @@ describe('sin brilloArbol/arbol no se guarda nada', () => {
     expect(c.mw.docs.size).toBe(0);
   });
 
-  it('si no se puede leer (sin permiso): mismo error y nada guardado', async () => {
+  it('sin permiso para leer: dice que es de permisos (no "no existe"), conserva el código y no guarda nada (Codex P1)', async () => {
     const { c, con } = conexiones();
     enMW(c, arbolEjemplo());
     c.mw.sinPermiso = true;
     const antes = JSON.stringify([...c.mw.docs]);
-    await expect(modificarArbol(l => { l[0].fullName = 'x'; return null; }, {}, con)).rejects.toThrow(SIN_ARBOL_MW);
+    const err = await modificarArbol(l => { l[0].fullName = 'x'; return null; }, {}, con).catch(e => e);
+    expect(err.message).toBe(SIN_PERMISO_ARBOL_MW);
+    expect(err.message).toMatch(/^No se pudo leer el árbol de MW: tu cuenta no tiene permiso/);
+    expect(err.code).toBe('permission-denied');
+    expect(err.cause).toBeInstanceOf(Error);
+    await expect(leerArbol(con)).rejects.toMatchObject({ message: SIN_PERMISO_ARBOL_MW, code: 'permission-denied' });
+    expect(JSON.stringify([...c.mw.docs])).toBe(antes);
+    // La pantalla también enseña el motivo de permisos, no "Revisa la conexión".
+    expect(await cambiarArbol(c.mw as never, l => { l[0].fullName = 'x'; }, 'arbol', PERFIL, 'Caja 1', { accion: 'a', descripcion: 'x' }, { conexiones: con })).toEqual({ ok: false, error: SIN_PERMISO_ARBOL_MW });
+  });
+
+  it('un error de red al leer sigue siendo SIN_ARBOL_MW (con la causa), no de permisos', () => {
+    const red = Object.assign(new Error('Failed to get document because the client is offline.'), { code: 'unavailable' });
+    const e = errorLecturaArbol(red);
+    expect(e.message).toBe(SIN_ARBOL_MW);
+    expect(e.code).toBe('unavailable');
+    expect(e.cause).toBe(red);
+    expect(mensajeErrorArbol(red)).toBe(`${SIN_ARBOL_MW}. Revisa la conexión.`);
+    expect(mensajeErrorArbol(Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }))).toBe(SIN_PERMISO_ARBOL_MW);
+  });
+
+  it('se puede leer pero no escribir: "no tiene permiso para guardar", no "revisa la conexión"', async () => {
+    const { c, con } = conexiones();
+    enMW(c, arbolEjemplo());
+    const antes = JSON.stringify([...c.mw.docs]);
+    const original = c.mw.docs.set.bind(c.mw.docs);
+    c.mw.docs.set = (k: string, v: Record<string, unknown>) => { if (k.startsWith('brilloArbol/')) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); return original(k, v); };
+    expect(await cambiarArbol(c.mw as never, l => { l[0].fullName = 'x'; }, 'arbol', PERFIL, 'Caja 1', { accion: 'a', descripcion: 'x' }, { conexiones: con })).toEqual({ ok: false, error: SIN_PERMISO_GUARDAR_ARBOL });
+    c.mw.docs.set = original;
     expect(JSON.stringify([...c.mw.docs])).toBe(antes);
   });
 

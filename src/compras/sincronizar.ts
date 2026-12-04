@@ -12,7 +12,7 @@ import { collection, doc, getDoc, getDocs, query, updateDoc, where, type Firesto
 import { COL_COMPRAS } from './modelo';
 import { cuentaConBrillo, puntosDelMesPorPersona, quincenaDe, quincenaEmpezo, rangoConsultaMes, type CompraParaPuntos, type PuntosPersona } from './puntos';
 import { buscarPersonaEnArbol, pisoPuntos, type Miembro } from '../arbol/modelo';
-import { conexionesBrillo, modificarArbol, SIN_ARBOL_MW, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
+import { conexionesBrillo, esErrorLecturaArbol, modificarArbol, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
 import { COL_PLAN } from '../constancia/acciones';
 import { normalizarPlan } from '../constancia/plan';
 
@@ -109,7 +109,7 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
     return { ok: true, sinArbol, personas: n, mensaje: `Puntos de ${mk} al día (${n} persona${n === 1 ? '' : 's'} con compras).${sinArbol.length ? ` Sin encontrar en el árbol: ${sinArbol.join(', ')}.` : ''}` };
   } catch (e) {
     const m = (e as Error)?.message ?? '';
-    return { ok: false, sinArbol: [], personas: 0, mensaje: m === SIN_ARBOL_MW ? `${SIN_ARBOL_MW}. No se guardaron los puntos.` : /permission/i.test(m) ? 'Tu cuenta no tiene permiso para actualizar los puntos.' : 'No se pudieron actualizar los puntos. Revisa la conexión.' };
+    return { ok: false, sinArbol: [], personas: 0, mensaje: esErrorLecturaArbol(e) ? `${m.replace(/\.?$/, '.')} No se guardaron los puntos.` : /permission/i.test(m) ? 'Tu cuenta no tiene permiso para actualizar los puntos.' : 'No se pudieron actualizar los puntos. Revisa la conexión.' };
   }
 }
 
