@@ -13,6 +13,8 @@ import {
   resumenCambioLider,
   revisarAntesDeGuardarLider,
   textosCambioLider,
+  MENSAJE_EQUIPO_CAMBIO,
+  MENSAJE_LIDER_CAMBIO,
   MENSAJE_VINCULO_CAMBIO,
   TEXTO_CUENTA_FUERA,
   MENSAJE_CUENTA_OCUPADA,
@@ -261,6 +263,29 @@ describe('cambiar líder (con su equipo), buscando por cuenta de la página', ()
     expect(resumenCambioLider(sinNadie, 'B', 'pZ', CTAS, 'Z')).toBe(MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
     // Sin cambios, pasa igual que antes.
     expect(resumenCambioLider(grande(), 'B', 'pZ', CTAS, 'Z')).toMatchObject({ nueva: { id: 'Z' } });
+  });
+
+  it('al guardar, todo se revisa otra vez contra el árbol de la transacción; si algo cambió no toca nada', () => {
+    const r = resumen(grande(), 'L', 'pZ');
+    const probar = (reciente: Miembro[], esperado: string) => {
+      const antes = JSON.stringify(reciente);
+      expect(guardadoCambioLider(r).cambiar(reciente)).toBe(esperado);
+      expect(JSON.stringify(reciente)).toBe(antes);
+    };
+    // Otra persona ya le cambió la líder a Lidia: no se pisa ese cambio.
+    probar(grande().map(m => (m.id === 'L' ? { ...m, leaderId: 'Z' } : m)), MENSAJE_LIDER_CAMBIO('Lidia Líder'));
+    // Lidia ya no está.
+    probar(grande().filter(m => m.id !== 'L'), 'Esa persona ya no existe en el árbol.');
+    // La nueva líder ya no está.
+    probar(grande().filter(m => m.id !== 'Z'), 'Esa líder ya no está en el árbol.');
+    // La cuenta ya está con otra persona.
+    probar(grande().map(m => (m.id === 'Z' ? { ...m, portalPersonaId: undefined } : m.id === 'R' ? { ...m, portalPersonaId: 'pZ' } : m)), MENSAJE_VINCULO_CAMBIO('Zoe Herrera'));
+    // Su equipo cambió (se registró alguien debajo de Bety): los números de la confirmación ya no son ciertos.
+    probar([...grande(), { id: 'N', fullName: 'Nueva', leaderId: 'B' }], MENSAJE_EQUIPO_CAMBIO('Lidia Líder'));
+    // Lo mismo antes de guardar, con lo que se ve en pantalla.
+    expect(revisarAntesDeGuardarLider(r, grande().map(m => (m.id === 'L' ? { ...m, leaderId: 'Z' } : m)), CTAS)).toBe(MENSAJE_LIDER_CAMBIO('Lidia Líder'));
+    // Sin cambios, pasa.
+    expect(guardadoCambioLider(r).cambiar(grande())).toBeNull();
   });
 
   it('si en el árbol más reciente ya sería un ciclo, el guardado regresa el error', () => {

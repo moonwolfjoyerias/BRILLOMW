@@ -204,6 +204,10 @@ export const LIDER_NUEVA_NINGUNO = 'ninguno (ahora es raíz)';
 export const TEXTO_OJO_LIDER =
   'Ojo: el árbol no guarda quién era líder en meses pasados. Los rangos y comisiones de meses anteriores también se volverán a calcular con la líder nueva.';
 export const TEXTO_CUENTA_FUERA = 'Esta cuenta no está en el árbol. Vincúlala primero con Cambiar cuenta.';
+export const MENSAJE_LIDER_CAMBIO = (persona: string) =>
+  `La líder de ${persona} cambió mientras tanto (alguien más la movió). No se guardó nada; vuelve a abrir "Cambiar líder".`;
+export const MENSAJE_EQUIPO_CAMBIO = (persona: string) =>
+  `El equipo de ${persona} cambió mientras tanto. No se guardó nada; vuelve a abrir "Cambiar líder" para ver los números nuevos.`;
 export const MENSAJE_VINCULO_CAMBIO = (cuenta: string) =>
   `El vínculo de la cuenta ${cuenta} cambió mientras tanto: ya no está con la misma persona del árbol. No se guardó nada; vuelve a elegir a la nueva líder.`;
 
@@ -327,23 +331,48 @@ export function textosCambioLider(r: ResumenLider): { pasa: string; equipo: stri
  * sigue activa y vinculada a la misma persona del árbol.
  */
 export function revisarAntesDeGuardarLider(r: ResumenLider, miembros: Miembro[], cuentas: Map<string, CuentaPagina>): string | null {
-  if (!r.cuentaNueva || !r.nueva) return null;
-  const c = cuentas.get(r.cuentaNueva.id);
-  if (!c || !c.activa || miembroDeCuenta(miembros, c.id)?.id !== r.nueva.id) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+  if (r.cuentaNueva && r.nueva) {
+    const c = cuentas.get(r.cuentaNueva.id);
+    if (!c || !c.activa) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+  }
+  return revisarCambioLiderEn(miembros, r);
+}
+
+/**
+ * Vuelve a revisar TODO el cambio contra un árbol (el de la transacción al
+ * guardar): que la persona siga ahí, con la misma líder y el mismo equipo
+ * que se mostraron en la confirmación, que la cuenta siga con la misma
+ * persona y que la nueva líder no esté en su equipo. No escribe nada.
+ */
+export function revisarCambioLiderEn(l: Miembro[], r: ResumenLider): string | null {
+  const p = l.find(m => m.id === r.persona.id);
+  if (!p) return 'Esa persona ya no existe en el árbol.';
+  if ((p.leaderId ?? null) !== (r.actual?.id ?? null)) return MENSAJE_LIDER_CAMBIO(r.persona.fullName);
+  const destino = r.nueva?.id ?? null;
+  if (destino) {
+    if (!l.some(m => m.id === destino)) return 'Esa líder ya no está en el árbol.';
+    if (r.cuentaNueva && miembroDeCuenta(l, r.cuentaNueva.id)?.id !== destino) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+  }
+  const equipo = subarbol(l, r.persona.id);
+  if (destino && equipo.has(destino)) return 'No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).';
+  const directas = l.filter(m => m.leaderId === r.persona.id && m.id !== r.persona.id).length;
+  if (equipo.size - 1 !== r.equipoTotal || directas !== r.equipoDirectas) return MENSAJE_EQUIPO_CAMBIO(r.persona.fullName);
   return null;
 }
 
 /**
  * Lo que se le pasa a cambiarArbol: corre sobre el árbol MÁS RECIENTE (dentro
- * de la transacción). Ahí vuelve a revisar que la cuenta siga con la misma
- * persona y reasignarLider vuelve a revisar el ciclo; si algo falla regresa
- * el error y no se guarda nada. reasignarLider recibe el id del miembro.
+ * de la transacción). Ahí revisa todo otra vez con revisarCambioLiderEn (la
+ * persona, su líder, su equipo, la cuenta y el ciclo) y reasignarLider revisa
+ * lo suyo; si algo falla regresa el error y no se guarda nada.
+ * reasignarLider recibe el id del miembro.
  */
 export function guardadoCambioLider(r: ResumenLider): { cambiar: (l: Miembro[]) => string | null; accion: 'cambiar_lider'; descripcion: string } {
   const destino = r.nueva?.id ?? null;
   return {
     cambiar: l => {
-      if (r.cuentaNueva && destino && miembroDeCuenta(l, r.cuentaNueva.id)?.id !== destino) return MENSAJE_VINCULO_CAMBIO(r.cuentaNueva.nombre);
+      const err = revisarCambioLiderEn(l, r);
+      if (err) return err;
       return reasignarLider(l, r.persona.id, destino);
     },
     accion: 'cambiar_lider',
