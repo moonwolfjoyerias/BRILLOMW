@@ -590,7 +590,10 @@ export function quitarPieza(ventana: Ventana, piezaId: string, motivo: string, u
  * vuelve a ser su depósito (lo que siga disponible). Lo abonado a la pieza
  * que había regresado al excedente vuelve a la pieza. Avisa a la clienta.
  */
-export function descancelarPieza(ventana: Ventana, piezaId: string, usuario: string, creditoDisponible: number, ahora = new Date()): Resultado {
+/** Producto al que se liga la pieza al descancelarla, si el original se eliminó del catálogo. */
+export interface Reemplazo { productoId: string; varianteId: string; producto: string; variante: string; codigo: string }
+
+export function descancelarPieza(ventana: Ventana, piezaId: string, usuario: string, creditoDisponible: number, ahora = new Date(), reemplazo?: Reemplazo): Resultado {
   if (ventana.estado === 'vencida') return { ok: false, error: 'Ese apartado se desapartó por vencimiento; abre uno nuevo.' };
   const v = copia(ventana);
   const p = v.apartados.find(x => x.id === piezaId);
@@ -631,6 +634,13 @@ export function descancelarPieza(ventana: Ventana, piezaId: string, usuario: str
   delete p.retiro;
   p.estado = 'activa';
   p.descancelada = { fecha, usuario };
+  if (reemplazo) {
+    // El producto original se eliminó del catálogo: la pieza queda ligada al nuevo (mismo precio del apartado).
+    v.auditoria.push(historial(`Pieza ligada a ${reemplazo.producto}${reemplazo.codigo ? ` (${reemplazo.codigo})` : ''}: el producto original (${p.producto}) se eliminó del catálogo`, usuario, ahora));
+    p.productoId = reemplazo.productoId;
+    p.varianteId = reemplazo.varianteId;
+    p.variante = reemplazo.variante;
+  }
   v.auditoria.push(historial(`Pieza descancelada (volvió al apartado): ${p.producto}`, usuario, ahora));
   return { ok: true, ventana: v, efectos };
 }

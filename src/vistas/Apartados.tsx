@@ -14,6 +14,7 @@ import { buscarPersonas, nombreCompleto, usePersonas, type Persona } from '../pa
 import { leerMonto } from '../caja/turno';
 import { ejecutarAccion, guardarSinActividad, useApartados } from '../apartados/acciones';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
+import { CampoPieza } from './CajaExtras';
 import {
   CATEGORIAS,
   abrirVentana,
@@ -41,6 +42,7 @@ import {
   piezasActivas,
   quitarPieza,
   descancelarPieza,
+  type Reemplazo,
   referenciaUsada,
   regla,
   registrarPedidoComprobante,
@@ -153,6 +155,8 @@ export function confirmacionDescancelar(v: Ventana, p: Pieza): Confirmacion {
     descontar: p.productoId && p.varianteId ? { productoId: p.productoId, varianteId: p.varianteId } : undefined,
     sinExistencia: `No hay existencia de ${p.producto}${p.variante ? ` (${p.variante})` : ''} en el catálogo. Primero suma en el catálogo la pieza que llegó.`,
     accion: (a, u, creditoDe) => descancelarPieza(a, p.id, u, creditoDe(a.usuarioId)),
+    productoOriginal: p.productoId || undefined,
+    reemplazar: (a, u, creditoDe, r) => descancelarPieza(a, p.id, u, creditoDe(a.usuarioId), new Date(), r),
     exito: `"${p.producto}" volvió al apartado de ${v.usuarioNombre} y se le avisó.`
   };
 }
@@ -167,6 +171,9 @@ export interface Confirmacion {
   /** Pieza cuya existencia se descuenta al confirmar (descancelar). */
   descontar?: { productoId: string; varianteId: string };
   sinExistencia?: string;
+  /** Producto de la pieza: si ya no existe en el catálogo, se pide escanear el nuevo y se usa `reemplazar`. */
+  productoOriginal?: string;
+  reemplazar?: (v: Ventana, usuario: string, creditoDe: (usuarioId: string) => number, r: Reemplazo) => Resultado;
   exito: string;
 }
 
@@ -679,17 +686,43 @@ function FilaVentana({
 
 export function Confirmar({ c, perfil, correr, onCerrar }: { c: Confirmacion; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void }) {
   const { enviando, error, enviar } = useEnvio();
+  const catalogo = useCatalogo();
+  const [nueva, setNueva] = useState<{ producto: Producto; varianteId: string } | null>(null);
+  // La pieza era de un producto que se eliminó del catálogo: se liga al que se escanee.
+  const falta = !!(c.reemplazar && c.productoOriginal && catalogo.estado === 'listo' && !catalogo.productos.some(x => x.id === c.productoOriginal));
+  const reemplazo: Reemplazo | null = nueva ? {
+    productoId: nueva.producto.id,
+    varianteId: nueva.varianteId,
+    producto: nueva.producto.nombre,
+    variante: etiquetaVariante(nueva.producto.variantes.find(x => x.id === nueva.varianteId) ?? { color: '', talla: '' }),
+    codigo: nueva.producto.codigo
+  } : null;
+  const ejecutar = () => enviar(() => correr(
+    falta && reemplazo
+      ? { ventanaId: c.ventanaId, descontar: { productoId: reemplazo.productoId, varianteId: reemplazo.varianteId }, sinExistencia: `No hay existencia de ${reemplazo.producto}. Primero súmala en el catálogo.`, accion: (a, creditoDe) => (a ? c.reemplazar!(a, perfil.nombre, creditoDe, reemplazo) : { ok: false, error: 'Ese apartado ya no existe.' }) }
+      : { ventanaId: c.ventanaId, descontar: c.descontar, sinExistencia: c.sinExistencia, accion: (a, creditoDe) => (a ? c.accion(a, perfil.nombre, creditoDe) : { ok: false, error: 'Ese apartado ya no existe.' }) },
+    c.exito
+  ));
   return (
     <MarcoModal titulo={c.titulo} onCerrar={onCerrar} enviando={enviando}>
-      <p>{c.mensaje}</p>
+      {falta ? (
+        <>
+          <p className="aviso-pendiente">El producto de esta pieza <strong>se eliminó del catálogo</strong>. Escanea o busca la pieza que la reemplaza (por ejemplo, la que se dio de alta otra vez): la pieza del apartado queda ligada a ella, con el mismo precio.</p>
+          {nueva ? (
+            <p className="small">Se liga a: <strong>{reemplazo!.producto}</strong>{reemplazo!.variante && reemplazo!.variante !== 'Única' ? ` · ${reemplazo!.variante}` : ''} <span className="muted">({reemplazo!.codigo})</span> <button className="btn mini" onClick={() => setNueva(null)} disabled={enviando}>Cambiar</button></p>
+          ) : (
+            <CampoPieza etiqueta="Pieza que la reemplaza" productos={catalogo.estado === 'listo' ? catalogo.productos : []} soloConExistencias onPieza={(producto, varianteId) => setNueva({ producto, varianteId })} autoFocus />
+          )}
+        </>
+      ) : <p>{c.mensaje}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>Volver</button>
         <button
           className={c.peligrosa ? 'btn peligro-lleno' : 'btn primario'}
-          disabled={enviando}
-          autoFocus
-          onClick={() => enviar(() => correr({ ventanaId: c.ventanaId, descontar: c.descontar, sinExistencia: c.sinExistencia, accion: (a, creditoDe) => (a ? c.accion(a, perfil.nombre, creditoDe) : { ok: false, error: 'Ese apartado ya no existe.' }) }, c.exito))}
+          disabled={enviando || (falta && !reemplazo)}
+          autoFocus={!falta}
+          onClick={() => void ejecutar()}
         >
           {enviando ? 'Guardando…' : c.textoBoton}
         </button>
