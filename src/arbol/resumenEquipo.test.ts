@@ -1,5 +1,7 @@
 // Resumen por persona para el portal (resumenEquipo/{personaId}).
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 // Firestore en memoria: cuenta los documentos escritos y los lotes.
 const falsa = vi.hoisted(() => {
@@ -38,6 +40,8 @@ import {
   actualizarResumenes,
   armarResumenes,
   cancelarResumenesProgramados,
+  COL_RESUMEN,
+  COL_RESUMEN_META,
   escribirResumenes,
   hashResumen,
   HASH_VACIO,
@@ -378,5 +382,30 @@ describe('en segundo plano', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(warn).toHaveBeenCalledWith('No se pudieron actualizar los resúmenes de equipo', expect.any(Error));
     warn.mockRestore();
+  });
+});
+
+describe('reglas de Firestore para los resúmenes (Codex P1)', () => {
+  const reglas = readFileSync(join(__dirname, '../../reglas/resumenEquipo.rules'), 'utf8');
+  /** Cuerpo del bloque `match /col/{x} { ... }`. */
+  const bloque = (col: string) => reglas.replace(/\r\n/g, '\n').match(new RegExp(String.raw`match /${col}/\{\w+\} \{([\s\S]*?)\n    \}`))?.[1] ?? null;
+
+  it('hay regla para cada colección que escribe BRILLO', () => {
+    expect(bloque(COL_RESUMEN)).not.toBeNull();
+    expect(bloque(COL_RESUMEN_META)).not.toBeNull();
+  });
+
+  it('resumenEquipo: el personal interno escribe; cada persona lee solo el suyo; nadie borra', () => {
+    const b = bloque(COL_RESUMEN)!;
+    expect(b).toMatch(/allow create, update: if esInterno\(\);/);
+    expect(b).toMatch(/allow read: if esInterno\(\) \|\| \(estaAutenticado\(\) && miPerfil\(\)\.personaId == personaId\);/);
+    expect(b).toMatch(/allow delete: if false;/);
+  });
+
+  it('resumenEquipoMeta: solo personal interno; nadie borra', () => {
+    const b = bloque(COL_RESUMEN_META)!;
+    expect(b).toMatch(/allow read, create, update: if esInterno\(\);/);
+    expect(b).toMatch(/allow delete: if false;/);
+    expect(b).not.toMatch(/personaId|estaAutenticado/);
   });
 });
