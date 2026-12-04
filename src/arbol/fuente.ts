@@ -144,6 +144,8 @@ export async function modificarArbol(
     let s, sm;
     try {
       s = await tx.get(refArbol(c));
+      // La meta se lee siempre que se va a cambiar: si brilloArbol/meta aún no
+      // existe, se crea con los valores en blanco más el cambio.
       sm = opciones.meta ? await tx.get(refMeta(c)) : null;
     } catch {
       throw new Error(SIN_ARBOL_MW);
@@ -154,8 +156,8 @@ export async function modificarArbol(
     if (typeof r === 'string') throw new Error(r);
     if (r === SIN_CAMBIOS) return false;
     tx.set(refArbol(c), { value: JSON.stringify(sinContrasenas(lista)), updatedAt: serverTimestamp() });
-    if (opciones.meta && sm) {
-      const meta = leerMeta(sm.exists() ? sm.data().value : '');
+    if (opciones.meta) {
+      const meta = leerMeta(sm?.exists() ? sm.data().value : '');
       opciones.meta(meta);
       tx.set(refMeta(c), { value: JSON.stringify(meta), updatedAt: serverTimestamp() }, { merge: true });
     }

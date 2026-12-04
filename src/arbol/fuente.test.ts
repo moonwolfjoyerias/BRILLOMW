@@ -114,6 +114,18 @@ describe('leer y guardar en la Firebase de MW', () => {
     expect(JSON.parse(String(c.mw.docs.get('brilloArbol/meta')!.value))).toEqual({ ...META, lastTreeUpdate: '2026-12-04T00:00:00.000Z' });
   });
 
+  it('si brilloArbol/meta todavía no existe, se crea con la fecha del cambio (Codex P1)', async () => {
+    const { c, con } = conexiones();
+    c.mw.docs.set('brilloArbol/arbol', { value: JSON.stringify(arbolEjemplo()) });
+    expect(c.mw.docs.has('brilloArbol/meta')).toBe(false);
+    await modificarArbol(l => { l[0].fullName = 'Ana'; return null; }, { meta: m => { m.lastTreeUpdate = '2026-12-04T10:00:00.000Z'; } }, con);
+    expect(JSON.parse(String(c.mw.docs.get('brilloArbol/meta')!.value))).toEqual({ lastTreeUpdate: '2026-12-04T10:00:00.000Z', lastPointsUpdate: null });
+    // Y por cambiarArbol (puntos): también queda lastPointsUpdate.
+    c.mw.docs.delete('brilloArbol/meta');
+    expect(await cambiarArbol(c.mw as never, l => { l[1].fullName = 'Bety 2'; }, 'puntos', PERFIL, 'Caja 1', { accion: 'puntos', descripcion: 'x' }, { conexiones: con })).toEqual({ ok: true });
+    expect(JSON.parse(String(c.mw.docs.get('brilloArbol/meta')!.value)).lastPointsUpdate).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
   it('SIN_CAMBIOS no escribe', async () => {
     const { c, con } = conexiones();
     enMW(c, arbolEjemplo());
