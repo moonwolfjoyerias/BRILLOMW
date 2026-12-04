@@ -32,6 +32,16 @@ describe('ticket de corte: "Tickets editados" en EFECTIVO EN CAJA', () => {
     expect(t).toContain('Esperado: $4,008.40');
   });
 
+  it('una anulación sale como "(anulado)" y el renglón dice "editados o anulados"; sigue cuadrando', () => {
+    const anul = { ...ajuste('26-200-000009', '2026-11-30', -300), tipo: 'anulacion' as const };
+    const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [venta('26-200-000020', 500)], [anul]);
+    const t = texto(renderToStaticMarkup(<TicketCorte titulo="CORTE CAJA 1" fecha="2026-12-04" resumen={r} />));
+    expect(t).toContain('Ventas en efectivo (como se cobraron): $500.00');
+    expect(t).toContain('Tickets editados o anulados: -$300.00');
+    expect(t).toContain('26-200-000009 · -$300.00 (anulado)');
+    expect(t).toContain('Esperado: $1,200.00');
+  });
+
   it('sin ediciones en efectivo no sale el renglón y "Ventas en efectivo" es el de siempre', () => {
     const r = calcularCorte({ fondoInicial: 100, movimientos: [] }, [venta('26-200-000001', 50)]);
     const t = texto(renderToStaticMarkup(<TicketCorte titulo="CORTE CAJA 1" fecha="2026-12-04" resumen={r} />));

@@ -93,9 +93,9 @@ export function TicketCorte({
       <Fila izq="Salidas:" der={`-${$(c.retiros)}`} />
       {editados.length > 0 && (
         <>
-          <Fila izq="Tickets editados:" der={signo(totalEditados)} />
+          <Fila izq={editados.some(x => x.anulado) ? 'Tickets editados o anulados:' : 'Tickets editados:'} der={signo(totalEditados)} />
           {editados.map((x, i) => (
-            <div key={i} className="t-sangria t-chico">{x.folio} · {signo(x.monto)}</div>
+            <div key={i} className="t-sangria t-chico">{x.folio} · {signo(x.monto)}{x.anulado ? ' (anulado)' : ''}</div>
           ))}
         </>
       )}

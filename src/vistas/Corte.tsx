@@ -228,8 +228,8 @@ function Resumen({ r }: { r: ResumenCorte }) {
       {(r.edicionesEfectivo ?? []).some(x => x.monto !== 0) && (
         <>
           <dt>
-            Tickets editados (efectivo, ya incluido arriba)
-            <span className="muted small"> · {(r.edicionesEfectivo ?? []).filter(x => x.monto !== 0).map(x => `${x.folio} ${x.monto < 0 ? '−' : '+'}${$(Math.abs(x.monto))}`).join(' · ')}</span>
+            Tickets {(r.edicionesEfectivo ?? []).some(x => x.anulado) ? 'editados o anulados' : 'editados'} (efectivo, ya incluido arriba)
+            <span className="muted small"> · {(r.edicionesEfectivo ?? []).filter(x => x.monto !== 0).map(x => `${x.folio} ${x.monto < 0 ? '−' : '+'}${$(Math.abs(x.monto))}${x.anulado ? ' (anulado)' : ''}`).join(' · ')}</span>
           </dt>
           <dd>{totalEdicionesEfectivo(r) < 0 ? '−' : '+'}{$(Math.abs(totalEdicionesEfectivo(r)))}</dd>
         </>

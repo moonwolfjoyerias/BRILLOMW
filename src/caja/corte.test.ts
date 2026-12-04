@@ -125,6 +125,25 @@ describe('corte de caja', () => {
       expect(r.porMetodo.efectivo.monto - totalEdicionesEfectivo(r)).toBeCloseTo(1694, 2);
     });
 
+    it('anular un ticket de otro día pagado en efectivo: baja el esperado de hoy UNA sola vez y se marca "anulado"', () => {
+      // La app pide "Devuelve $X en efectivo de la caja": ese dinero sale hoy. La venta original contó en su día.
+      const anul = { ...ajuste('2026-11-28', -500, -500, undefined, '26-200-000001'), tipo: 'anulacion' as const };
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)], [anul]);
+      expect(r.efectivoEsperado).toBe(1000);          // 1000 + 500 − 500 (no 1000 − 500 − 500)
+      expect(r.porMetodo.efectivo.monto).toBe(0);
+      expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000001', monto: -500, anulado: true }]);
+    });
+
+    it('anular un ticket del mismo día (caja ya cerrada o anulación): la venta sale y el ajuste solo se lista; baja una vez', () => {
+      const cancelada = { ...efectivo(300, '26-200-000011'), estado: 'cancelada' as const };
+      // Ajuste guardado antes de que llevara "tipo": se reconoce por la venta cancelada.
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500), cancelada], [ajuste('2026-12-02', -300, -300, undefined, '26-200-000011')]);
+      expect(r.efectivoEsperado).toBe(1500);          // la cancelada nunca entra; no se resta otra vez
+      expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000011', monto: -300, anulado: true }]);
+      // Los renglones del ticket cuadran: ventas como se cobraron (800) − anulado (300) = 500 en efectivo.
+      expect(r.porMetodo.efectivo.monto - totalEdicionesEfectivo(r)).toBe(800);
+    });
+
     it('el corte general junta los tickets editados de las cajas', () => {
       const c1 = calcularCorte({ fondoInicial: 0, movimientos: [] }, [], [ajuste('2026-11-28', -10, -10, undefined, 'A')]);
       const c2 = calcularCorte({ fondoInicial: 0, movimientos: [] }, [], [ajuste('2026-11-28', -5, -5, undefined, 'B')]);

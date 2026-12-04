@@ -49,7 +49,7 @@ export interface ResumenCorte {
    * dentro de porMetodo.efectivo; aquí solo se listan para el ticket de corte.
    * Opcional: los cortes guardados antes no lo traen.
    */
-  edicionesEfectivo?: { folio: string; monto: number }[];
+  edicionesEfectivo?: { folio: string; monto: number; anulado?: boolean }[];
   primerFolio: string | null;
   ultimoFolio: string | null;
   fondoInicial: number;
@@ -101,6 +101,8 @@ export function calcularCorte(
 ): ResumenCorte {
   const c = vacio();
   const validas = ventas.filter(v => v.estado === 'completada').sort((a, b) => a.folio.localeCompare(b.folio));
+  // Anuladas hoy (para reconocer ajustes de anulación guardados antes de que llevaran "tipo").
+  const canceladas = new Set(ventas.filter(v => v.estado === 'cancelada').map(v => v.folio));
   for (const v of validas) {
     c.ventas++;
     c.piezas += v.totales.piezas;
@@ -125,7 +127,13 @@ export function calcularCorte(
   for (const ajuste of ajustes) {
     c.ajustesEdicion++;
     const d = ajuste.diferencia;
-    if (d.porMetodo.efectivo) c.edicionesEfectivo!.push({ folio: ajuste.folio, monto: r2(d.porMetodo.efectivo) });
+    // Anular un ticket pagado en efectivo = se le devuelve ese efectivo de la caja de hoy
+    // (así lo pide la app al anular): baja el esperado UNA vez, igual que una edición.
+    // Solo se marca para que en el corte no se vea como "editado".
+    if (d.porMetodo.efectivo) {
+      const anulado = ajuste.tipo === 'anulacion' || canceladas.has(ajuste.folio);
+      c.edicionesEfectivo!.push({ folio: ajuste.folio, monto: r2(d.porMetodo.efectivo), ...(anulado ? { anulado: true } : {}) });
+    }
     // Del mismo día: la venta ya trae sus pagos nuevos (porMetodo ya está bien).
     if (ajuste.fechaVenta === ajuste.fechaDia) continue;
     c.piezas += d.piezas;
