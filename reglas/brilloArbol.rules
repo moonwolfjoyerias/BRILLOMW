@@ -12,8 +12,8 @@
 //   - Crear (la mudanza, una sola vez): solo admin.
 //   - Actualizar: admin, encargado y staff. Staff también, porque cada
 //     compra que registra en caja actualiza los puntos de esa persona.
-//   - Borrar: NADIE. Si brilloArbol/arbol desapareciera, BRILLO volvería a
-//     leer y guardar en mi-equipo (el interruptor), con datos viejos.
+//   - Borrar: NADIE. Sin brilloArbol/arbol, BRILLO no puede leer ni guardar
+//     el árbol ("No se pudo leer el árbol de MW").
 // Forma: solo los campos `value` (texto, máx. 900 KB y sin contraseñas) y
 // `updatedAt` (la hora del servidor).
 

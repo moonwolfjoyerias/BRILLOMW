@@ -9,6 +9,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useVersionesConfig } from '../config/configuracion';
+import { refrescarResumenesPorConfig } from '../arbol/fuente';
 import { PARAMETROS, formatearValor, leerValor, type Parametro, type PestanaConfig } from '../config/parametros';
 import {
   EVENTOS_AVISO, clabeValida, guardarConfigSimple, guardarVersion, programadoDe, useConfigSimple, versionesDe, vigenteDe,
@@ -175,7 +176,11 @@ function EditarParametro({ p, versiones, perfil, onCerrar }: { p: Parametro; ver
     if (desde < hoyISO() && !motivo.trim()) return setError('Para aplicar un cambio con fecha pasada, escribe el motivo.');
     void enviar(async () => {
       const err = await guardarVersion(db, p, r.valor, desde, motivo, versiones, perfil, equipoActual());
-      if (!err) onCerrar(`${p.etiqueta}: ${formatearValor(r.valor, p.tipoValor)} desde ${fechaCorta(desde)}.`);
+      if (!err) {
+        // Reglas del plan: los resúmenes de equipo del portal se recalculan en segundo plano.
+        void refrescarResumenesPorConfig(p.tipo);
+        onCerrar(`${p.etiqueta}: ${formatearValor(r.valor, p.tipoValor)} desde ${fechaCorta(desde)}.`);
+      }
       return err;
     });
   }

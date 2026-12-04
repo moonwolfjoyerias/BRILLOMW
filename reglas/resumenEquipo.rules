@@ -1,0 +1,31 @@
+// Reglas de Firestore para los resúmenes de equipo en la Firebase de MW
+// (moonwolf-portal). NO se publican desde BRILLO: este bloque va dentro de
+// `match /databases/{database}/documents { ... }` en el firestore.rules del
+// portal (repo mw-joyeria-portal, junto a brilloArbol) y se publica desde allá.
+// Usa las funciones que ese archivo ya tiene: estaAutenticado(), miPerfil()
+// y esInterno() (rol staff, encargado o admin en users/{uid}).
+//
+// Documentos (ver src/arbol/resumenEquipo.ts):
+//   resumenEquipo/{personaId}   resumen de cada persona (personaId = su cuenta
+//                               en personas/): sus meses, rango, comisión y equipo.
+//   resumenEquipoMeta/hashes    { personaId: hash } para escribir solo lo que cambió.
+//
+// Quién:
+//   - resumenEquipo: el personal interno lee y escribe (staff también, porque
+//     cada compra en caja actualiza puntos y con ellos los resúmenes); cada
+//     persona lee SOLO el suyo. Nadie borra: quien deja de tener cuenta
+//     recibe un resumen vacío.
+//   - resumenEquipoMeta: solo personal interno. Nadie borra.
+//
+// Ninguna regla general las abre: la de `{coleccion}/{id}` solo aplica a
+// colecciones `brillo[A-Z].*` y al final `{document=**}` niega todo lo demás.
+
+    match /resumenEquipo/{personaId} {
+      allow read: if esInterno() || (estaAutenticado() && miPerfil().personaId == personaId);
+      allow create, update: if esInterno();
+      allow delete: if false;
+    }
+    match /resumenEquipoMeta/{docId} {
+      allow read, create, update: if esInterno();
+      allow delete: if false;
+    }
