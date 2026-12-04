@@ -18,8 +18,7 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { PlanMWPersona } from './PlanMWArbol';
-import { dbEquipo } from '../firebase';
-import { useArbol } from '../arbol/acciones';
+import { useArbol } from '../arbol/fuente';
 import { comisionesDelMes, mesKey as mesKeyArbol, subarbol } from '../arbol/modelo';
 import { personasPorMiembro } from '../arbol/planmw';
 import { useApartados } from '../apartados/acciones';
@@ -75,7 +74,7 @@ const MXN_SALDO = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 
 export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const datos = usePersonasAdmin(db, true);
   const apartados = useApartados(db);
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   // Rango vigente de cada líder (con el que cobra este mes), del árbol de mi-equipo.
   const rangos = useMemo(() => {
     const m = new Map<string, string>();

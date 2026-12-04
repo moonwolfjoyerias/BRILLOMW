@@ -1,16 +1,19 @@
 // Plan MW (solo Administración): todo lo de Emprendedoras y Líderes que va de
 // la mano, en una sola sección con pestañas. Rangos, comisiones y boletos
-// salen SIEMPRE del árbol de mi-equipo (lee y guarda en su base, así que lo
-// que se cambie aquí lo ven al instante en mi-equipo y viceversa):
+// salen SIEMPRE del árbol de equipo (arbol/fuente.ts: la Firebase de MW o,
+// antes de mudarlo, mi-equipo; mientras el portal lea mi-equipo, cada
+// guardado se copia allá también):
 //   Árbol completo · Comisiones (del árbol + pago y comprobante) ·
-//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular
+//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular · Mudar árbol
 import { documentoVentasMiEquipo } from '../arbol/ventasMiEquipo';
 import { descargarXlsx } from '../exportar/xlsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { db, dbEquipo } from '../firebase';
+import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { cambiarArbol, useArbol } from '../arbol/acciones';
+import { cambiarArbol } from '../arbol/acciones';
+import { NOMBRE_ORIGEN, useArbol } from '../arbol/fuente';
+import { MudarArbol } from './ArbolMudar';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
 import { sincronizarPuntos } from '../compras/sincronizar';
 import { excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones } from '../arbol/excel';
@@ -47,21 +50,23 @@ import type { PersonaAdmin } from '../personas/modelo';
 import { personasPorMiembro } from '../arbol/planmw';
 import { Rifa } from './Rifa';
 
-type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular';
+type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular' | 'mudar';
 type Ventana = { tipo: 'auditoria' | 'lineas' | 'comisiones' | 'pago'; id: string } | null;
 
 const GRUPOS: { titulo: string; pestanas: [Pestana, string][] }[] = [
   { titulo: 'Pagos y premios', pestanas: [['comisiones', 'Comisiones'], ['rangos', 'Rangos y logros'], ['constancia', 'Constancia'], ['rifa', 'Rifa del mes']] },
-  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página']] }
+  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página'], ['mudar', 'Mudar árbol']] }
 ];
 /** Pestañas que no usan el mes del árbol (tienen el suyo). */
-const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular']);
+const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular', 'mudar']);
 
 const fechaHora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Sin registros todavía');
 
 export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   const [pestana, setPestana] = useState<Pestana>('comisiones');
+  /** Aviso amarillo: se guardó, pero no se pudo copiar a mi-equipo. */
+  const [avisoEspejo, setAvisoEspejo] = useState<string | null>(null);
   // Abre en el último periodo que ya cerró (el que toca pagar).
   const porPagar = useMemo(() => periodoPorPagar(), []);
   const [mk, setMk] = useState<string>('');
@@ -90,9 +95,12 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   const encabezado = (
     <div className="encabezado-seccion">
       <h1>Plan MW</h1>
-      <p className="muted">Rangos, comisiones y boletos salen del árbol de mi-equipo.</p>
+      <p className="muted">Rangos, comisiones y boletos salen del árbol de equipo{arbol.estado === 'listo' ? ` (guardado en ${NOMBRE_ORIGEN[arbol.origen]})` : ''}.</p>
     </div>
   );
+
+  // Mudar el árbol a la Firebase de MW (una sola vez): no depende del árbol cargado.
+  if (pestana === 'mudar') return <section className="arbol plan-mw">{encabezado}{navegacion}<MudarArbol perfil={perfil} /></section>;
 
   // Constancia y Rifa no dependen del árbol para mostrarse.
   if (pestana === 'constancia' || pestana === 'rifa') {
@@ -107,7 +115,15 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   if (arbol.estado === 'error') return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="error" role="alert">{arbol.mensaje}</p></section>;
   if (arbol.estado !== 'listo' || !miembros || !mk) return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="muted">Cargando el árbol…</p></section>;
 
-  const guardar: Guardar = (cambiar, tipo, accion, descripcion) => cambiarArbol(dbEquipo, db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion });
+  const guardarEn = (soloMiEquipo: boolean): Guardar => async (cambiar, tipo, accion, descripcion) => {
+    const r = await cambiarArbol(db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion }, { soloMiEquipo });
+    if (!r.ok) return r.error;
+    setAvisoEspejo(r.aviso);
+    return null;
+  };
+  const guardar = guardarEn(false);
+  // Contraseñas de vista: solo en mi-equipo (en la Firebase de MW no hay contraseñas).
+  const guardarMiEquipo = guardarEn(true);
 
   // Auditoría de rango: pantalla completa (con "Regresar"), no ventana.
   if (ventana?.tipo === 'auditoria') {
@@ -130,11 +146,12 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
           </details>
         </div>
       )}
+      {avisoEspejo && <p className="aviso-pendiente" role="status">{avisoEspejo}</p>}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} />}
       {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} />}
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
-      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
+      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} guardarMiEquipo={guardarMiEquipo} />}
       {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
@@ -445,7 +462,7 @@ function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
       {(rol === 'admin' || rol === 'encargado') && (
         <button className="btn mini" disabled={enviando} onClick={async () => {
           setEnviando(true);
-          const r = await sincronizarPuntos(db, dbEquipo, mk);
+          const r = await sincronizarPuntos(db, mk);
           setEnviando(false);
           setAviso(r.mensaje);
         }}>{enviando ? 'Recalculando…' : 'Recalcular puntos'}</button>

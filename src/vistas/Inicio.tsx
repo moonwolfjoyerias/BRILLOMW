@@ -22,8 +22,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { usePersonas } from '../pagina/persona';
 import { MODULOS_ACTIVIDAD, ROLES_ACTIVIDAD, normalizarRegistro, type RegistroLeido } from '../pagina/actividad';
 import { periodoKeyDe, proximoPeriodoPago } from '../cuenta/nomina';
-import { dbEquipo } from '../firebase';
-import { useArbol } from '../arbol/acciones';
+import { useArbol } from '../arbol/fuente';
 import { comisionesDelMes, lideres, mesKey } from '../arbol/modelo';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -156,7 +155,7 @@ function ResumenAdmin({ onIr }: { onIr: Ir }) {
   );
   const ps = personas.estado === 'listo' ? personas.personas : [];
   // Comisiones del mes en curso aún sin marcar como pagadas (árbol de mi-equipo).
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   const mk = mesKey(new Date());
   const porPagar = arbol.estado === 'listo'
     ? lideres(arbol.miembros).filter(m => !m.commissionPaid?.[mk] && (comisionesDelMes(arbol.miembros, m.id, mk)?.total ?? 0) > 0.005).length

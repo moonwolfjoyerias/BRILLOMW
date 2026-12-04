@@ -2,7 +2,7 @@
 // sube la lista de clientes de Aronium, enseña qué se va a hacer y lo
 // guarda; después "Crear cuentas" da usuario y contraseña a quien no tiene.
 import { useMemo, useRef, useState } from 'react';
-import { app, db, dbEquipo } from '../firebase';
+import { app, db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { PersonaAdmin } from '../personas/modelo';
@@ -45,9 +45,9 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
     if (!conDefecto || !listo) return;
     if (!conDefecto.celia) { setError('Elige con quién van las que no tienen a nadie arriba.'); return; }
     setError(null); setAvance('Guardando…');
-    const r = await aplicarClientes(db, dbEquipo, conDefecto, listo, perfil, equipoActual(), (h, t) => setAvance(`Guardando… ${n(h)} de ${n(t)}`));
+    const r = await aplicarClientes(db, conDefecto, listo, perfil, equipoActual(), (h, t) => setAvance(`Guardando… ${n(h)} de ${n(t)}`));
     if (!r.ok) { setError(r.error); return; }
-    setResultado(`Listo: ${n(r.nuevas)} nuevas y ${n(r.actualizadas)} actualizadas.${r.arbol ? ` El árbol NO se actualizó: ${r.arbol}` : ' El árbol de mi-equipo quedó al día.'} Ahora crea las cuentas de las que no tienen con "Crear cuentas".`);
+    setResultado(`Listo: ${n(r.nuevas)} nuevas y ${n(r.actualizadas)} actualizadas.${r.arbol ? ` El árbol NO se actualizó: ${r.arbol}` : r.avisoArbol ? ` El árbol quedó al día. ${r.avisoArbol}` : ' El árbol quedó al día.'} Ahora crea las cuentas de las que no tienen con "Crear cuentas".`);
   }
 
   const c = plan?.clientes ?? [];

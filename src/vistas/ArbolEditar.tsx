@@ -25,6 +25,7 @@ import {
   type Miembro
 } from '../arbol/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
+import { useContrasenasMiEquipo } from '../arbol/fuente';
 
 export type Guardar = (cambiar: (l: Miembro[]) => string | null | void, tipo: 'arbol' | 'puntos' | 'pagos', accion: string, descripcion: string) => Promise<string | null>;
 
@@ -202,7 +203,9 @@ function Mover({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar })
   );
 }
 
+/** Se guarda SOLO en mi-equipo: en la Firebase de MW no hay contraseñas. */
 function Contrasena({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar }) {
+  const claves = useContrasenasMiEquipo();
   const [id, setId] = useState('');
   const [clave, setClave] = useState('');
   const [ok, setOk] = useState<string | null>(null);
@@ -216,8 +219,9 @@ function Contrasena({ miembros, guardar }: { miembros: Miembro[]; guardar: Guard
   return (
     <div className="tarjeta-caja">
       <h3>Contraseña para ver su árbol en mi-equipo</h3>
-      <p className="muted small">Solo para mi-equipo. En la página, cada Emprendedora/Líder ya ve su equipo con su propia cuenta.</p>
-      <ElegirPersona miembros={miembros} valor={id} onElegir={x => { setId(x); setOk(null); setClave(miembros.find(m => m.id === x)?.viewPassword ?? ''); }} etiqueta="Persona" />
+      <p className="aviso-pendiente small">Solo para la página de mi-equipo, que se retirará.</p>
+      <p className="muted small">En la página, cada Emprendedora/Líder ya ve su equipo con su propia cuenta.</p>
+      <ElegirPersona miembros={miembros} valor={id} onElegir={x => { setId(x); setOk(null); setClave(claves?.get(x) ?? ''); }} etiqueta="Persona" />
       {p && <label className="campo"><span>Contraseña</span><input value={clave} onChange={e => setClave(e.target.value)} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
       {ok && <p className="aviso-ok" role="status">{ok}</p>}
@@ -388,14 +392,14 @@ function Importar({ miembros, mk, guardar }: { miembros: Miembro[]; mk: string; 
   );
 }
 
-export function EditarArbol({ miembros, mk, guardar }: { miembros: Miembro[]; mk: string; guardar: Guardar }) {
+export function EditarArbol({ miembros, mk, guardar, guardarMiEquipo }: { miembros: Miembro[]; mk: string; guardar: Guardar; guardarMiEquipo: Guardar }) {
   return (
     <div className="arbol-editar">
       <Registrar miembros={miembros} guardar={guardar} />
       <EditarPersona miembros={miembros} guardar={guardar} />
       <Mover miembros={miembros} guardar={guardar} />
       <CargarPuntos miembros={miembros} guardar={guardar} />
-      <Contrasena miembros={miembros} guardar={guardar} />
+      <Contrasena miembros={miembros} guardar={guardarMiEquipo} />
       <Importar miembros={miembros} mk={mk} guardar={guardar} />
     </div>
   );

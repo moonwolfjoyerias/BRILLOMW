@@ -2,7 +2,7 @@
 // si tiene otra cuenta para pasarle sus datos; si no, a quién pasa su equipo.
 // Se confirma escribiendo su nombre. Ver personas/borrarCuenta.ts.
 import { useMemo, useState } from 'react';
-import { db, dbEquipo } from '../firebase';
+import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal } from './Modal';
@@ -38,7 +38,7 @@ export function BorrarCuenta({ p, personas, perfil, onCerrar, onListo }: { p: Pe
         e.preventDefault();
         if (!listo) return;
         setEnviando(true);
-        const r = await borrarCuenta(db, dbEquipo, p, personas, { fusionarCon: tieneOtra ? destino : null, liderEquipo: lider || null }, perfil, equipoActual());
+        const r = await borrarCuenta(db, p, personas, { fusionarCon: tieneOtra ? destino : null, liderEquipo: lider || null }, perfil, equipoActual());
         setEnviando(false);
         if (!r.ok) return setError(r.mensaje);
         onListo(r.mensaje);

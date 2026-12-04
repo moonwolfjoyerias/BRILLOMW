@@ -6,13 +6,13 @@
 // - Al abrir BRILLO (Admin/Encargado) y desde Plan MW → "Recalcular puntos"
 //   se recalcula el mes completo: así se corrige cualquier compra que se
 //   haya confirmado desde la página o sin conexión.
-// Los puntos se escriben en el mismo documento que usa mi-equipo, así que
-// mi-equipo, la página y BRILLO ven lo mismo.
-import { collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, updateDoc, where, type Firestore } from '../datos/firestore';
+// Los puntos se escriben en el árbol por arbol/fuente.ts (Firebase de MW o,
+// antes de mudarlo, mi-equipo), así que mi-equipo, la página y BRILLO ven lo mismo.
+import { collection, doc, getDoc, getDocs, query, updateDoc, where, type Firestore } from '../datos/firestore';
 import { COL_COMPRAS } from './modelo';
 import { cuentaConBrillo, puntosDelMesPorPersona, quincenaDe, quincenaEmpezo, rangoConsultaMes, type CompraParaPuntos, type PuntosPersona } from './puntos';
-import { buscarPersonaEnArbol, leerMiembros, pisoPuntos, type Miembro } from '../arbol/modelo';
-import { COL_ARBOL, DOC_ARBOL, DOC_META, leerMeta } from '../arbol/acciones';
+import { buscarPersonaEnArbol, pisoPuntos, type Miembro } from '../arbol/modelo';
+import { conexionesBrillo, modificarArbol, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
 import { COL_PLAN } from '../constancia/acciones';
 import { normalizarPlan } from '../constancia/plan';
 
@@ -22,6 +22,8 @@ export interface ResultadoSincronizar {
   /** Personas con compras que no se encontraron en el árbol (no suman puntos). */
   sinArbol: string[];
   personas: number;
+  /** Se guardó, pero no se pudo copiar a mi-equipo (aviso amarillo). */
+  aviso?: string | null;
 }
 
 const nombreDe = (d: Record<string, unknown> | undefined) => [d?.nombre, d?.apellidos].filter(Boolean).join(' ').trim();
@@ -33,7 +35,7 @@ export const mesTiendaHoy = (ahora = new Date()) => quincenaDe(ahora.toISOString
  * Recalcula los puntos y la constancia de un mes. Con `personaId`, solo de
  * esa persona (lee solo sus compras); sin él, de todas.
  */
-export async function sincronizarPuntos(db: Firestore, dbEquipo: Firestore, mk: string, opciones: { personaId?: string; ahora?: Date } = {}): Promise<ResultadoSincronizar> {
+export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { personaId?: string; ahora?: Date; conexiones?: Conexiones } = {}): Promise<ResultadoSincronizar> {
   const sin: ResultadoSincronizar = { ok: true, mensaje: 'Ese mes todavía usa los puntos de mi-equipo (Excel).', sinArbol: [], personas: 0 };
   if (!cuentaConBrillo(mk)) return sin;
   const ahoraIso = (opciones.ahora ?? new Date()).toISOString();
@@ -58,16 +60,10 @@ export async function sincronizarPuntos(db: Firestore, dbEquipo: Firestore, mk: 
     const p2Empezo = quincenaEmpezo(mk, 2, ahoraIso);
     const valor = (p: PuntosPersona) => ({ p1: pisoPuntos(p.p1), p2: p2Empezo ? pisoPuntos(p.p2) : null });
 
-    // 3) Árbol de mi-equipo (una transacción sobre lo más reciente).
+    // 3) Árbol (una transacción sobre lo más reciente, en la fuente que toque).
     const sinArbol: string[] = [];
-    await runTransaction(dbEquipo, async tx => {
-      const ref = doc(dbEquipo, COL_ARBOL, DOC_ARBOL);
-      const refMeta = doc(dbEquipo, COL_ARBOL, DOC_META);
-      const s = await tx.get(ref);
-      const sm = await tx.get(refMeta);
-      if (!s.exists()) return;
-      const lista: Miembro[] = leerMiembros(s.data().value);
-      if (!lista.length) return;
+    const guardado = await modificarArbol(lista => {
+      if (!lista.length) return SIN_CAMBIOS;
       sinArbol.length = 0;
       let cambio = false;
       const tocados = new Set<string>();
@@ -91,12 +87,8 @@ export async function sincronizarPuntos(db: Firestore, dbEquipo: Firestore, mk: 
           poner(m, { p1: 0, p2: p2Empezo ? 0 : null });
         }
       }
-      if (!cambio) return;
-      tx.set(ref, { value: JSON.stringify(lista), updatedAt: serverTimestamp() });
-      const meta = leerMeta(sm.exists() ? sm.data().value : '');
-      meta.lastPointsUpdate = ahoraIso;
-      tx.set(refMeta, { value: JSON.stringify(meta), updatedAt: serverTimestamp() });
-    });
+      return cambio ? null : SIN_CAMBIOS;
+    }, { soloSiExiste: true, meta: m => { m.lastPointsUpdate = ahoraIso; } }, opciones.conexiones ?? conexionesBrillo());
 
     // 4) Plan de constancia: la compra del mes de quien tenga plan.
     const planes = opciones.personaId
@@ -116,7 +108,7 @@ export async function sincronizarPuntos(db: Firestore, dbEquipo: Firestore, mk: 
       });
     }
     const n = opciones.personaId ? 1 : mapa.size;
-    return { ok: true, sinArbol, personas: n, mensaje: `Puntos de ${mk} al día (${n} persona${n === 1 ? '' : 's'} con compras).${sinArbol.length ? ` Sin encontrar en el árbol: ${sinArbol.join(', ')}.` : ''}` };
+    return { ok: true, sinArbol, personas: n, mensaje: `Puntos de ${mk} al día (${n} persona${n === 1 ? '' : 's'} con compras).${sinArbol.length ? ` Sin encontrar en el árbol: ${sinArbol.join(', ')}.` : ''}${guardado.aviso ? ` ${guardado.aviso}` : ''}`, aviso: guardado.aviso };
   } catch (e) {
     const m = (e as Error)?.message ?? '';
     return { ok: false, sinArbol: [], personas: 0, mensaje: /permission/i.test(m) ? 'Tu cuenta no tiene permiso para actualizar los puntos.' : 'No se pudieron actualizar los puntos. Revisa la conexión.' };
@@ -127,28 +119,28 @@ export async function sincronizarPuntos(db: Firestore, dbEquipo: Firestore, mk: 
  * Después de una compra de una e/l: actualiza sus puntos del mes en que
  * cuenta. No detiene nada si falla (el recálculo del mes lo corrige).
  */
-export function alRegistrarCompra(db: Firestore, dbEquipo: Firestore, personaId: string | null | undefined, fechaCuenta?: string) {
+export function alRegistrarCompra(db: Firestore, personaId: string | null | undefined, fechaCuenta?: string) {
   if (!personaId) return;
   const mk = quincenaDe(fechaCuenta ?? new Date().toISOString())?.mk;
   if (!mk || !cuentaConBrillo(mk)) return;
-  void sincronizarPuntos(db, dbEquipo, mk, { personaId }).catch(() => undefined);
+  void sincronizarPuntos(db, mk, { personaId }).catch(() => undefined);
 }
 
 const CLAVE_ULTIMA = 'brillo.puntosSincronizados';
 
 /** Al abrir BRILLO: recalcula el mes actual (y el anterior los primeros días) como mucho cada hora. */
-export async function sincronizarAlAbrir(db: Firestore, dbEquipo: Firestore, ahora = new Date()) {
+export async function sincronizarAlAbrir(db: Firestore, ahora = new Date()) {
   try {
     const ultima = Number(localStorage.getItem(CLAVE_ULTIMA) || 0);
     if (ahora.getTime() - ultima < 3600_000) return;
     localStorage.setItem(CLAVE_ULTIMA, String(ahora.getTime()));
   } catch { /* sin almacenamiento: se intenta igual */ }
   const mk = mesTiendaHoy(ahora);
-  await sincronizarPuntos(db, dbEquipo, mk, { ahora });
+  await sincronizarPuntos(db, mk, { ahora });
   const dia = Number(ahora.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }).slice(8, 10));
   if (dia <= 3) {
     const [a, m] = mk.split('-').map(Number);
     const anterior = m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
-    await sincronizarPuntos(db, dbEquipo, anterior, { ahora });
+    await sincronizarPuntos(db, anterior, { ahora });
   }
 }

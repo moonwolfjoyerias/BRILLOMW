@@ -8,8 +8,8 @@
 //   comprobante para imprimir o guardar en PDF.
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { db, dbEquipo } from '../firebase';
-import { useArbol } from '../arbol/acciones';
+import { db } from '../firebase';
+import { useArbol } from '../arbol/fuente';
 import { usePlanesConstancia } from '../constancia/acciones';
 import { calcularPlan } from '../constancia/plan';
 import { equipoActual } from '../plataforma';
@@ -323,7 +323,7 @@ function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onL
 
 /** Plan MW de una persona con los datos del árbol y su Plan de constancia. */
 export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { personaId: string; usuario: string; nombre: string; esLider: boolean }) {
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   const planes = usePlanesConstancia(db);
   const mk = mesKey(new Date());
   if (arbol.estado === 'cargando' || !planes) return <p className="muted">Cargando su Plan MW…</p>;
