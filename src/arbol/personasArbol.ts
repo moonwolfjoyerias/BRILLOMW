@@ -2,7 +2,7 @@
 // su cuenta de la página (portalPersonaId). Aquí solo la lógica pura: filas,
 // contadores, filtros, el cambio de cuenta y cuántos puntos se mueven.
 // Nunca borra personas ni junta registros.
-import { buscarPersonaEnArbol, normalizarNombre, pisoPuntos, sugerirMiembro, vincularPersona, type Miembro } from './modelo';
+import { buscarPersonaEnArbol, normalizarNombre, pisoPuntos, reasignarLider, subarbol, sugerirMiembro, vincularPersona, type Miembro } from './modelo';
 import { INICIO_PUNTOS_BRILLO, puntosDelMesPorPersona, quincenaDe, type CompraParaPuntos } from '../compras/puntos';
 
 /** Lo que se necesita de una cuenta de la página (personas/{id}). */
@@ -190,5 +190,67 @@ export function resumenCambio(
     puntosAnterior: anterior && !anteriorSigueAqui && anterior.id !== cuentaNueva ? puntosDesdeDiciembre(compras, anterior.id).total : 0,
     puntosNueva: nueva && nueva.id !== idAnterior ? puntosDesdeDiciembre(compras, nueva.id).total : 0,
     anteriorSigueAqui
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Cambiar líder (con todo su equipo), igual que "Cambiar de líder" en Editar
+// árbol: solo usa reasignarLider y subarbol de modelo.ts.
+
+export const LIDER_ACTUAL_NINGUNO = 'ninguno (es raíz del árbol)';
+export const LIDER_NUEVA_NINGUNO = 'ninguno (ahora es raíz)';
+export const TEXTO_OJO_LIDER =
+  'Ojo: el árbol no guarda quién era líder en meses pasados. Los rangos y comisiones de meses anteriores también se volverán a calcular con la líder nueva.';
+
+/** Quiénes NO pueden ser su nueva líder: ella misma y todo su equipo. */
+export function excluidasComoLider(miembros: Miembro[], id: string): Set<string> {
+  return subarbol(miembros, id);
+}
+
+export interface ResumenLider {
+  persona: Miembro;
+  actual: Miembro | null;
+  nueva: Miembro | null;
+  /** Personas debajo de ella, en todos los niveles (sin contarla). */
+  equipoTotal: number;
+  /** Sus directas. */
+  equipoDirectas: number;
+}
+
+/** Lo que pasará al cambiarle la líder, simulado con reasignarLider sobre una copia (no escribe nada). */
+export function resumenCambioLider(miembros: Miembro[], id: string, nuevoLider: string | null): ResumenLider | string {
+  const persona = miembros.find(m => m.id === id);
+  if (!persona) return 'Esa persona ya no existe en el árbol.';
+  if ((persona.leaderId ?? null) === (nuevoLider || null)) return 'Esa ya es su líder: no hay nada que cambiar.';
+  const err = reasignarLider(miembros.map(m => ({ ...m })), id, nuevoLider || null);
+  if (err) return err;
+  return {
+    persona,
+    actual: persona.leaderId ? miembros.find(m => m.id === persona.leaderId) ?? null : null,
+    nueva: nuevoLider ? miembros.find(m => m.id === nuevoLider) ?? null : null,
+    equipoTotal: subarbol(miembros, id).size - 1,
+    equipoDirectas: miembros.filter(m => m.leaderId === id && m.id !== id).length
+  };
+}
+
+/** Los textos de la confirmación. */
+export function textosCambioLider(r: ResumenLider): { pasa: string; equipo: string | null } {
+  return {
+    pasa: `${r.persona.fullName} pasará de ${r.actual?.fullName ?? LIDER_ACTUAL_NINGUNO} a ${r.nueva?.fullName ?? LIDER_NUEVA_NINGUNO}.`,
+    equipo: r.equipoTotal ? `Su equipo (${r.equipoTotal.toLocaleString('es-MX')} personas en total, ${r.equipoDirectas.toLocaleString('es-MX')} directas) se va con ella.` : null
+  };
+}
+
+/**
+ * Lo que se le pasa a cambiarArbol: corre sobre el árbol MÁS RECIENTE (dentro
+ * de la transacción), así que reasignarLider vuelve a revisar ahí el ciclo; si
+ * regresa error no se guarda nada.
+ */
+export function guardadoCambioLider(r: ResumenLider): { cambiar: (l: Miembro[]) => string | null; accion: 'cambiar_lider'; descripcion: string } {
+  const destino = r.nueva?.id ?? null;
+  return {
+    cambiar: l => reasignarLider(l, r.persona.id, destino),
+    accion: 'cambiar_lider',
+    descripcion: `Árbol: ${r.persona.fullName} ahora depende de ${r.nueva?.fullName ?? LIDER_NUEVA_NINGUNO}`
   };
 }

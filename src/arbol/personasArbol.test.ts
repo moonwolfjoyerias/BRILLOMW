@@ -7,10 +7,15 @@ import {
   filtrarPersonas,
   puntosDesdeDiciembre,
   resumenCambio,
+  excluidasComoLider,
+  guardadoCambioLider,
+  resumenCambioLider,
+  textosCambioLider,
   MENSAJE_CUENTA_OCUPADA,
+  TEXTO_OJO_LIDER,
   type CuentaPagina
 } from './personasArbol';
-import type { Miembro } from './modelo';
+import { reasignarLider, type Miembro } from './modelo';
 import type { CompraParaPuntos } from '../compras/puntos';
 
 const cuenta = (id: string, nombre: string, usuario: string, activa = true): CuentaPagina => ({ id, nombre, usuario, activa });
@@ -139,5 +144,76 @@ describe('filas, contadores y filtros', () => {
     expect(lista[0]).toMatchObject({ cuenta: { id: 'pA' }, sugerida: true });
     expect(lista.some(x => x.cuenta.id === 'pX')).toBe(false);
     expect(cuentasParaElegir(c, [...CUENTAS.values()], 'MW0004').map(x => x.cuenta.id)).toEqual(['pC']);
+  });
+});
+
+describe('cambiar líder (con su equipo)', () => {
+  /** R → L → A, B; A → D → E; R → Z. */
+  const grande = (): Miembro[] => [
+    { id: 'R', fullName: 'Rosa Raíz', leaderId: null },
+    { id: 'L', fullName: 'Lidia Líder', leaderId: 'R' },
+    { id: 'A', fullName: 'Ana', leaderId: 'L' },
+    { id: 'B', fullName: 'Bety', leaderId: 'L' },
+    { id: 'D', fullName: 'Dora', leaderId: 'A' },
+    { id: 'E', fullName: 'Eva', leaderId: 'D' },
+    { id: 'Z', fullName: 'Zoe', leaderId: 'R' }
+  ];
+
+  it('la confirmación cuenta N (todo su equipo) y D (directas)', () => {
+    const r = resumenCambioLider(grande(), 'L', 'Z');
+    if (typeof r === 'string') throw new Error(r);
+    expect([r.equipoTotal, r.equipoDirectas]).toEqual([4, 2]);
+    expect(textosCambioLider(r)).toEqual({
+      pasa: 'Lidia Líder pasará de Rosa Raíz a Zoe.',
+      equipo: 'Su equipo (4 personas en total, 2 directas) se va con ella.'
+    });
+    expect(TEXTO_OJO_LIDER).toBe('Ojo: el árbol no guarda quién era líder en meses pasados. Los rangos y comisiones de meses anteriores también se volverán a calcular con la líder nueva.');
+  });
+
+  it('sin equipo no muestra la línea del equipo; a raíz y desde raíz', () => {
+    const sola = resumenCambioLider(grande(), 'E', null);
+    if (typeof sola === 'string') throw new Error(sola);
+    expect(textosCambioLider(sola)).toEqual({ pasa: 'Eva pasará de Dora a ninguno (ahora es raíz).', equipo: null });
+    const raiz = resumenCambioLider(grande(), 'R', 'X-no-existe');
+    expect(raiz).toBe('Esa líder ya no está en el árbol.');
+  });
+
+  it('la lista de "Nueva líder" no incluye a la persona ni a su equipo', () => {
+    const fuera = excluidasComoLider(grande(), 'L');
+    expect([...fuera].sort()).toEqual(['A', 'B', 'D', 'E', 'L']);
+    const posibles = grande().filter(m => !fuera.has(m.id)).map(m => m.id);
+    expect(posibles).toEqual(['R', 'Z']);
+  });
+
+  it('elegir a alguien de su equipo da el error de reasignarLider y no cambia nada', () => {
+    const l = grande();
+    const antes = JSON.stringify(l);
+    expect(resumenCambioLider(l, 'L', 'E')).toBe('No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).');
+    expect(JSON.stringify(l)).toBe(antes);
+  });
+
+  it('al guardar se usa reasignarLider y la tabla muestra a la líder nueva', () => {
+    const l = grande();
+    const r = resumenCambioLider(l, 'L', 'Z');
+    if (typeof r === 'string') throw new Error(r);
+    const g = guardadoCambioLider(r);
+    expect(g.accion).toBe('cambiar_lider');
+    expect(g.descripcion).toBe('Árbol: Lidia Líder ahora depende de Zoe');
+    expect(g.cambiar(l)).toBeNull();
+    const filas = filasPersonasArbol(l, new Map());
+    expect(filas.find(f => f.miembro.id === 'L')!.lider?.fullName).toBe('Zoe');
+    expect(filas.find(f => f.miembro.id === 'E')!.nivel).toBe(6); // su equipo se fue con ella
+    expect(l.find(m => m.id === 'A')!.leaderId).toBe('L');
+  });
+
+  it('si en el árbol más reciente ya sería un ciclo, el guardado regresa el error', () => {
+    const viejo = grande();
+    const r = resumenCambioLider(viejo, 'L', 'Z');
+    if (typeof r === 'string') throw new Error(r);
+    const reciente = grande();
+    expect(reasignarLider(reciente, 'Z', 'E')).toBeNull(); // alguien puso a Zoe debajo de Eva
+    const antes = JSON.stringify(reciente);
+    expect(guardadoCambioLider(r).cambiar(reciente)).toBe('No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).');
+    expect(JSON.stringify(reciente)).toBe(antes);
   });
 });
