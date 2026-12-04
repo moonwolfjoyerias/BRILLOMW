@@ -274,6 +274,19 @@ describe('mudar el árbol', () => {
     expect(await mudarArbol(con)).toEqual({ ok: false, mensaje: 'El árbol ya vive en la Firebase de MW.' });
   });
 
+  it('sin las reglas de brilloArbol publicadas no muda ni marca mi-equipo', async () => {
+    const { c, con } = conexiones();
+    enEquipo(c, arbolEjemplo());
+    c.mw.sinPermiso = true;
+    expect((await revisarMudanza(con)).bloqueo).toMatch(/publica las reglas/);
+    const r = await mudarArbol(con);
+    expect(r.ok).toBe(false);
+    expect(c.equipo.docs.get('arbolEquipo/team-tree-meta')).not.toHaveProperty('mudadoAMW');
+    // Los puntos se siguen guardando en mi-equipo.
+    const g = await modificarArbol(l => { l[0].fullName = 'Ana L.'; return null; }, {}, con);
+    expect(g.origen).toBe('mi-equipo');
+  });
+
   it('no muda si pesa más de 700 KB', async () => {
     const { c, con } = conexiones();
     enEquipo(c, Array.from({ length: 4000 }, (_, i) => ({ id: `p${i}`, fullName: 'X'.repeat(200), leaderId: null })));

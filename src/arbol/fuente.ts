@@ -371,12 +371,21 @@ async function leerMiEquipo(c: Conexiones) {
   return { lista, tal, metaTexto, ilegible, existe: s.exists() };
 }
 
+/** Sin reglas de brilloArbol publicadas no se muda (ver revisarMudanza). */
+export const FALTAN_REGLAS = 'Primero publica las reglas de brilloArbol en Firebase (Firestore → Reglas). Sin ellas no se puede mudar: el árbol quedaría marcado como mudado y nadie podría guardar puntos.';
+
 /** Lo que se va a mudar, sin escribir nada. */
 export async function revisarMudanza(c: Conexiones = conexionesBrillo()): Promise<RevisionMudanza> {
+  // ¿Esta cuenta ya puede leer brilloArbol? Si no, las reglas no están
+  // publicadas: mudar pondría la marca en mi-equipo y fallaría la escritura
+  // en MW, y desde ahí todo guardado del árbol se bloquearía (SIN_PERMISO_MW).
+  let sinReglas = false;
+  try { await getDoc(refArbol(c, 'mw')); } catch (e) { if (esPermiso(e)) sinReglas = true; else throw e; }
   const origen = await origenActual(c);
   const { lista, ilegible, existe } = await leerMiEquipo(c);
   const kb = tamanoBytes(JSON.stringify(sinContrasenas(lista))) / 1024;
   const bloqueo = origen === 'mw' ? 'El árbol ya vive en la Firebase de MW.'
+    : sinReglas ? FALTAN_REGLAS
     : !existe || !lista.length ? (ilegible ? 'El árbol de mi-equipo no se pudo leer.' : 'mi-equipo no tiene árbol que mudar.')
     : kb > LIMITE_KB ? `El árbol pesa ${kb.toFixed(1)} KB, más de ${LIMITE_KB} KB. Avisa antes de mudarlo (Firestore permite 1 MB por documento).`
     : null;
