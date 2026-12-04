@@ -134,6 +134,16 @@ describe('corte de caja', () => {
       expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000001', monto: -500, anulado: true }]);
     });
 
+    it('anular el mismo día: cuadra con el dinero real (se cobró 300 y se devolvió 300 → no cambia la caja)', () => {
+      // Caja real: fondo 1000 + A 500 + B 300 (cobro) − B 300 (devolución) = 1500.
+      const b = { ...efectivo(300, '26-200-000011'), estado: 'cancelada' as const };
+      const anul = { ...ajuste('2026-12-02', -300, -300, undefined, '26-200-000011'), tipo: 'anulacion' as const };
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500), b], [anul]);
+      expect(r.efectivoEsperado).toBe(1000 + 500 + 300 - 300);
+      // Restar también la devolución (1200) la contaría dos veces: el cobro de B ya no está sumado.
+      expect(r.efectivoEsperado).not.toBe(1200);
+    });
+
     it('anular un ticket del mismo día (caja ya cerrada o anulación): la venta sale y el ajuste solo se lista; baja una vez', () => {
       const cancelada = { ...efectivo(300, '26-200-000011'), estado: 'cancelada' as const };
       // Ajuste guardado antes de que llevara "tipo": se reconoce por la venta cancelada.

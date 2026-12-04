@@ -135,6 +135,9 @@ export function calcularCorte(
       c.edicionesEfectivo!.push({ folio: ajuste.folio, monto: r2(d.porMetodo.efectivo), ...(anulado ? { anulado: true } : {}) });
     }
     // Del mismo día: la venta ya trae sus pagos nuevos (porMetodo ya está bien).
+    // Si se ANULÓ el mismo día, la venta está 'cancelada' y no entra en porMetodo:
+    // su cobro y su devolución se cancelan entre sí, así que NO se resta otra vez
+    // (el ajuste y el estado 'cancelada' se guardan en la misma transacción).
     if (ajuste.fechaVenta === ajuste.fechaDia) continue;
     c.piezas += d.piezas;
     c.total += d.total;
