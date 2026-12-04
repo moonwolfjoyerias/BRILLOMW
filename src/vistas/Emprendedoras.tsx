@@ -75,7 +75,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const datos = usePersonasAdmin(db, true);
   const apartados = useApartados(db);
   const arbol = useArbol();
-  // Rango vigente de cada líder (con el que cobra este mes), del árbol de mi-equipo.
+  // Rango vigente de cada líder (con el que cobra este mes), del árbol de equipo.
   const rangos = useMemo(() => {
     const m = new Map<string, string>();
     if (arbol.estado !== 'listo' || datos.estado !== 'listo') return m;
@@ -217,7 +217,7 @@ function Insignias({ p, rango }: { p: PersonaAdmin; rango: string }) {
       <span className="chip neutro">{p.tipo === 'lider' ? 'Líder' : 'Emprendedora'}</span>
       <span className={CHIP_ESTADO[p.estado] ?? 'chip neutro'}>{ESTADOS_CUENTA_PERSONA[p.estado] ?? p.estado}</span>
       <span className="chip neutro">{CATEGORIAS_PERSONA[p.categoria] ?? p.categoria}</span>
-      {p.tipo === 'lider' && <span className="chip neutro" title="Rango vigente (árbol de mi-equipo)">{rangoLabel(rango)}</span>}
+      {p.tipo === 'lider' && <span className="chip neutro" title="Rango vigente (árbol de equipo)">{rangoLabel(rango)}</span>}
       {p.solicitudCambioRamaPendiente && <span className="chip agotado">Solicitud de cambio de rama</span>}
     </>
   );
@@ -733,7 +733,7 @@ function Equipo({ p, personas, perfil }: { p: PersonaAdmin; personas: PersonaAdm
 
   return (
     <>
-      <p className="muted small">Su rango y lo que le falta para el siguiente salen del árbol de mi-equipo: pestaña Plan MW.</p>
+      <p className="muted small">Su rango y lo que le falta para el siguiente salen del árbol de equipo: pestaña Plan MW.</p>
       <h3>Equipo</h3>
       <div className="resumen-apartados niveles">
         {[1, 2, 3, 4, 5].map(n => (

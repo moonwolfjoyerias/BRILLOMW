@@ -1,4 +1,4 @@
-// Editar el árbol (Administración): lo mismo que el panel de edición de mi-equipo.
+// Editar el árbol (Administración): registrar, editar, mover, cargar puntos e importar.
 import { cuentaConBrillo } from '../compras/puntos';
 import { useMemo, useState, type FormEvent } from 'react';
 import { leerObjetosXlsx } from '../exportar/leerXlsx';
@@ -11,7 +11,6 @@ import {
   eliminarPersona,
   etiquetaMes,
   etiquetaMiembro,
-  fijarContrasena,
   mesesConPuntos,
   mesesRecientes,
   miembrosDesdeExcel,
@@ -25,11 +24,10 @@ import {
   type Miembro
 } from '../arbol/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
-import { useContrasenasMiEquipo } from '../arbol/fuente';
 
 export type Guardar = (cambiar: (l: Miembro[]) => string | null | void, tipo: 'arbol' | 'puntos' | 'pagos', accion: string, descripcion: string | (() => string)) => Promise<string | null>;
 
-/** Buscador de persona con sugerencias (como los de mi-equipo). */
+/** Buscador de persona con sugerencias. */
 export function ElegirPersona({ miembros, valor, onElegir, etiqueta, placeholder, excluir, buscarEn }: {
   miembros: Miembro[];
   valor: string;
@@ -205,38 +203,6 @@ function Mover({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar })
   );
 }
 
-/** Se guarda SOLO en mi-equipo: en la Firebase de MW no hay contraseñas. */
-function Contrasena({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar }) {
-  const claves = useContrasenasMiEquipo();
-  const [id, setId] = useState('');
-  const [clave, setClave] = useState('');
-  const [ok, setOk] = useState<string | null>(null);
-  const { enviando, error, enviar } = useEnvio();
-  const p = miembros.find(m => m.id === id);
-  const guardarClave = (v: string) => p && void enviar(async () => {
-    const err = await guardar(l => fijarContrasena(l, p.id, v), 'pagos', 'contrasena_vista', `Árbol: ${v.trim() ? 'se cambió' : 'se quitó'} la contraseña de vista de ${p.fullName}`);
-    if (!err) { setOk(v.trim() ? `Contraseña de ${p.fullName} guardada.` : `Se quitó la contraseña de ${p.fullName}.`); if (!v.trim()) setClave(''); }
-    return err;
-  });
-  return (
-    <div className="tarjeta-caja">
-      <h3>Contraseña para ver su árbol en mi-equipo</h3>
-      <p className="aviso-pendiente small">Solo para la página de mi-equipo, que se retirará.</p>
-      <p className="muted small">En la página, cada Emprendedora/Líder ya ve su equipo con su propia cuenta.</p>
-      <ElegirPersona miembros={miembros} valor={id} onElegir={x => { setId(x); setOk(null); setClave(claves?.get(x) ?? ''); }} etiqueta="Persona" />
-      {p && <label className="campo"><span>Contraseña</span><input value={clave} onChange={e => setClave(e.target.value)} /></label>}
-      {error && <p className="error" role="alert">{error}</p>}
-      {ok && <p className="aviso-ok" role="status">{ok}</p>}
-      {p && (
-        <AccionesModal>
-          <button className="btn" disabled={enviando} onClick={() => guardarClave('')}>Quitar contraseña</button>
-          <button className="btn primario" disabled={enviando || !clave.trim()} onClick={() => guardarClave(clave)}>Guardar</button>
-        </AccionesModal>
-      )}
-    </div>
-  );
-}
-
 function CargarPuntos({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar }) {
   const meses = useMemo(() => [...new Set([...mesesRecientes(12), ...mesesConPuntos(miembros)])].sort().reverse(), [miembros]);
   const [mk, setMk] = useState(meses[0]);
@@ -394,14 +360,13 @@ function Importar({ miembros, mk, guardar }: { miembros: Miembro[]; mk: string; 
   );
 }
 
-export function EditarArbol({ miembros, mk, guardar, guardarMiEquipo }: { miembros: Miembro[]; mk: string; guardar: Guardar; guardarMiEquipo: Guardar }) {
+export function EditarArbol({ miembros, mk, guardar }: { miembros: Miembro[]; mk: string; guardar: Guardar }) {
   return (
     <div className="arbol-editar">
       <Registrar miembros={miembros} guardar={guardar} />
       <EditarPersona miembros={miembros} guardar={guardar} />
       <Mover miembros={miembros} guardar={guardar} />
       <CargarPuntos miembros={miembros} guardar={guardar} />
-      <Contrasena miembros={miembros} guardar={guardarMiEquipo} />
       <Importar miembros={miembros} mk={mk} guardar={guardar} />
     </div>
   );

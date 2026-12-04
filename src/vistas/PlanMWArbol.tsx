@@ -1,4 +1,4 @@
-// Partes de Plan MW que salen del árbol de mi-equipo (la verdad para rangos,
+// Partes de Plan MW que salen del árbol de equipo (la verdad para rangos,
 // comisiones y boletos):
 // - Rangos y logros: quién está cerca de subir de rango (con lo que le falta
 //   de cada requisito) y quién subió en el mes.
@@ -143,7 +143,7 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
       <p className="muted">{c.lider.fullName} · {etiquetaMes(mk)} · Rango aplicado: <b>{c.rangoInfo.rango.label}</b>{c.esManual ? ' (manual)' : ` (logrado en ${etiquetaMes(c.mesBase)})`}</p>
       {cargando && <p className="muted small">Cargando datos de la página…</p>}
       {per.estado === 'listo' && !persona && (
-        <p className="nota-apartado">Esta persona del árbol no está vinculada con su cuenta de la página: vincúlala en la pestaña "Vincular con la página" para ver sus datos bancarios, registrar el pago y avisarle.</p>
+        <p className="nota-apartado">Esta persona del árbol no está vinculada con su cuenta de la página: vincúlala en la pestaña "Personas del árbol" para ver sus datos bancarios, registrar el pago y avisarle.</p>
       )}
       {persona && (
         <>
@@ -344,9 +344,9 @@ export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { persona
   return (
     <>
       <h3>Rango y puntos · {etiquetaMes(mk)}</h3>
-      {arbol.estado === 'error' && <p className="error small">No se pudo leer el árbol de mi-equipo.</p>}
+      {arbol.estado === 'error' && <p className="error small">{arbol.mensaje}</p>}
       {!m ? (
-        <p className="nota-apartado">No está en el árbol de mi-equipo (o no está vinculada): su rango, comisiones y boletos salen del árbol. Vincúlala en Plan MW → "Vincular con la página".</p>
+        <p className="nota-apartado">No está en el árbol de equipo (o no está vinculada): su rango, comisiones y boletos salen del árbol. Vincúlala en Plan MW → "Personas del árbol".</p>
       ) : (
         <>
           <div className="resumen-apartados">
