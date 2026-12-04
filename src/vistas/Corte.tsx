@@ -12,7 +12,7 @@ import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from '../caja/turno';
 import { anularMovimiento, cerrarCaja, puedeMoverEfectivo, registrarMovimiento, useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
-import { metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, type ResumenCorte } from '../caja/corte';
+import { metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from '../caja/corte';
 import { TicketCorte } from '../caja/TicketCorte';
 import { nombreMetodo } from '../venta/carrito';
 import type { VentaRegistrada } from '../venta/registrarVenta';
@@ -223,6 +223,15 @@ function Resumen({ r }: { r: ResumenCorte }) {
         <>
           <dt>Entradas / salidas</dt>
           <dd>+{$(r.ingresos)} / −{$(r.retiros)}</dd>
+        </>
+      )}
+      {(r.edicionesEfectivo ?? []).some(x => x.monto !== 0) && (
+        <>
+          <dt>
+            Tickets {(r.edicionesEfectivo ?? []).some(x => x.anulado) ? 'editados o anulados' : 'editados'} (efectivo, ya incluido arriba)
+            <span className="muted small"> · {(r.edicionesEfectivo ?? []).filter(x => x.monto !== 0).map(x => `${x.folio} ${x.monto < 0 ? '−' : '+'}${$(Math.abs(x.monto))}${x.anulado ? ' (anulado)' : ''}`).join(' · ')}</span>
+          </dt>
+          <dd>{totalEdicionesEfectivo(r) < 0 ? '−' : '+'}{$(Math.abs(totalEdicionesEfectivo(r)))}</dd>
         </>
       )}
       <dt className="total">Efectivo esperado</dt>

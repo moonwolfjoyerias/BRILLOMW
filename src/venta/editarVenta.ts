@@ -159,6 +159,16 @@ export function diferenciaCorteVenta(antes: VentaRegistrada, despues: VentaRegis
   };
 }
 
+/**
+ * Cuánto cambia el EFECTIVO del ticket al editarlo (negativo = se le regresa
+ * dinero a la clienta). Es lo mismo que la diferencia en efectivo que va al
+ * corte del día de edición (diferenciaCorteVenta → porMetodo.efectivo).
+ */
+export function diferenciaEfectivo(antes: { metodo: string; monto: number }[], despues: { metodo: string; monto: number }[]): number {
+  const suma = (l: { metodo: string; monto: number }[]) => l.filter(p => p.metodo === 'efectivo').reduce((s, p) => s + (Number(p.monto) || 0), 0);
+  return Math.round((suma(despues) - suma(antes)) * 100) / 100;
+}
+
 export interface Edicion {
   cliente: ClienteVenta;
   carrito: LineaCarrito[];

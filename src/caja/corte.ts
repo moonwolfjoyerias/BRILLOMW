@@ -44,12 +44,22 @@ export interface ResumenCorte {
   /** Lo que pagaron de más y se guardó como saldo a favor (entró dinero, no es venta). */
   excedenteASaldo: number;
   ajustesEdicion: number;
+  /**
+   * Tickets editados que cambiaron el EFECTIVO (folio y diferencia). Ya están
+   * dentro de porMetodo.efectivo; aquí solo se listan para el ticket de corte.
+   * Opcional: los cortes guardados antes no lo traen.
+   */
+  edicionesEfectivo?: { folio: string; monto: number; anulado?: boolean }[];
   primerFolio: string | null;
   ultimoFolio: string | null;
   fondoInicial: number;
   ingresos: number;
   retiros: number;
-  /** fondo + efectivo de ventas + ingresos − retiros. */
+  /**
+   * fondo + efectivo de ventas + ingresos − retiros. El efectivo de ventas ya
+   * incluye la diferencia de los tickets editados (del mismo día o de días
+   * anteriores): un reembolso en efectivo baja el esperado sin registrar Salida.
+   */
   efectivoEsperado: number;
 }
 
@@ -73,6 +83,7 @@ function vacio(): ResumenCorte {
     cambioEntregado: 0,
     excedenteASaldo: 0,
     ajustesEdicion: 0,
+    edicionesEfectivo: [],
     primerFolio: null,
     ultimoFolio: null,
     fondoInicial: 0,
@@ -89,8 +100,9 @@ export function calcularCorte(
   ajustes: AjusteVentaCorte[] = []
 ): ResumenCorte {
   const c = vacio();
-  let ajusteEfectivo = 0;
   const validas = ventas.filter(v => v.estado === 'completada').sort((a, b) => a.folio.localeCompare(b.folio));
+  // Anuladas hoy (para reconocer ajustes de anulación guardados antes de que llevaran "tipo").
+  const canceladas = new Set(ventas.filter(v => v.estado === 'cancelada').map(v => v.folio));
   for (const v of validas) {
     c.ventas++;
     c.piezas += v.totales.piezas;
@@ -115,7 +127,17 @@ export function calcularCorte(
   for (const ajuste of ajustes) {
     c.ajustesEdicion++;
     const d = ajuste.diferencia;
-    ajusteEfectivo += d.porMetodo.efectivo ?? 0;
+    // Anular un ticket pagado en efectivo = se le devuelve ese efectivo de la caja de hoy
+    // (así lo pide la app al anular): baja el esperado UNA vez, igual que una edición.
+    // Solo se marca para que en el corte no se vea como "editado".
+    if (d.porMetodo.efectivo) {
+      const anulado = ajuste.tipo === 'anulacion' || canceladas.has(ajuste.folio);
+      c.edicionesEfectivo!.push({ folio: ajuste.folio, monto: r2(d.porMetodo.efectivo), ...(anulado ? { anulado: true } : {}) });
+    }
+    // Del mismo día: la venta ya trae sus pagos nuevos (porMetodo ya está bien).
+    // Si se ANULÓ el mismo día, la venta está 'cancelada' y no entra en porMetodo:
+    // su cobro y su devolución se cancelan entre sí, así que NO se resta otra vez
+    // (el ajuste y el estado 'cancelada' se guardan en la misma transacción).
     if (ajuste.fechaVenta === ajuste.fechaDia) continue;
     c.piezas += d.piezas;
     c.total += d.total;
@@ -139,18 +161,18 @@ export function calcularCorte(
   c.fondoInicial = turno.fondoInicial;
   c.ingresos = sumaMovimientos(turno.movimientos, 'ingreso');
   c.retiros = sumaMovimientos(turno.movimientos, 'retiro');
-  return redondear(c, ajusteEfectivo);
+  return redondear(c);
 }
 
 function sumaMovimientos(movs: MovimientoEfectivo[], tipo: MovimientoEfectivo['tipo']) {
   return movs.filter(m => m.tipo === tipo && !m.anulado).reduce((s, m) => s + m.monto, 0);
 }
 
-function redondear(c: ResumenCorte, ajusteEfectivo = 0): ResumenCorte {
+function redondear(c: ResumenCorte): ResumenCorte {
   const n = (k: keyof ResumenCorte) => ((c[k] as number) = r2(c[k] as number));
   (['total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const).forEach(n);
   Object.keys(c.porMetodo).forEach(m => (c.porMetodo[m].monto = r2(c.porMetodo[m].monto)));
-  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto - ajusteEfectivo + c.ingresos - c.retiros);
+  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto + c.ingresos - c.retiros);
   return c;
 }
 
@@ -167,6 +189,7 @@ export function sumarCortes(cortes: ResumenCorte[]): ResumenCorte {
       t.pagos += c.porMetodo[m]?.pagos ?? 0;
     });
     g.referencias.push(...c.referencias);
+    g.edicionesEfectivo!.push(...(c.edicionesEfectivo ?? []));
     if (c.primerFolio && (!g.primerFolio || c.primerFolio < g.primerFolio)) g.primerFolio = c.primerFolio;
     if (c.ultimoFolio && (!g.ultimoFolio || c.ultimoFolio > g.ultimoFolio)) g.ultimoFolio = c.ultimoFolio;
   }
@@ -196,3 +219,6 @@ export function validarMovimiento(tipo: string, monto: number | null, motivo: st
   if (!motivo.trim()) return 'Escribe el motivo (por ejemplo: pago a proveedor, depósito al banco, más cambio).';
   return null;
 }
+
+/** Suma de la diferencia en efectivo de los tickets editados (para el renglón "Tickets editados"). */
+export const totalEdicionesEfectivo = (c: Pick<ResumenCorte, 'edicionesEfectivo'>) => r2((c.edicionesEfectivo ?? []).reduce((s, x) => s + x.monto, 0));

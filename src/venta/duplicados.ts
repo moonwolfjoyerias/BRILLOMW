@@ -266,7 +266,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       // Corte: el ajuste va al corte de hoy de esa caja.
       const vacia = { ...v, totales: { ...v.totales, piezas: 0, total: 0, totalEtiqueta: 0, descuentoMayoreo: 0, descuentoManual: 0, baseSinIva: 0, iva: 0, totalSouvenirs: 0 }, pagos: [], cambio: 0, excedenteASaldo: 0 } as VentaRegistrada;
       const ajuste: AjusteVentaCorte = {
-        id: ajusteRef.id, fechaDia: hoy, fechaVenta: v.fechaDia, caja: v.caja, folio, por: perfil.nombre, en: ahora.toISOString(),
+        id: ajusteRef.id, fechaDia: hoy, fechaVenta: v.fechaDia, caja: v.caja, folio, por: perfil.nombre, en: ahora.toISOString(), tipo: 'anulacion',
         diferencia: diferenciaCorteVenta(v, vacia)
       };
       tx.set(ajusteRef, ajuste);
