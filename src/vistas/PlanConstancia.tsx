@@ -3,12 +3,12 @@
 // la hoja "PLAN DE CONSTANCIA" del Excel de Administración, y luego Admin
 // carga "lo que va del mes" al corte del día 14 y al cierre de cada mes.
 import { useMemo, useState, type ReactNode } from 'react';
-import { db, dbEquipo } from '../firebase';
+import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { usePersonasAdmin } from '../personas/acciones';
 import { HITOS_CONSTANCIA, nombreCompletoPersona, type PersonaAdmin } from '../personas/modelo';
-import { useArbol } from '../arbol/acciones';
+import { useArbol } from '../arbol/fuente';
 import { leerLibroXlsx, leerObjetosXlsx } from '../exportar/leerXlsx';
 import { cambiarPlan, emparejarPersona, guardarPlanes, usePlanesConstancia } from '../constancia/acciones';
 import {
@@ -77,7 +77,7 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
           <button className="btn" onClick={() => setVentana('cargar')}>Corregir a mano</button>
           <button className="btn primario" disabled={recalculando} onClick={async () => {
             setRecalculando(true);
-            const r = await sincronizarPuntos(db, dbEquipo, mesTiendaHoy());
+            const r = await sincronizarPuntos(db, mesTiendaHoy());
             setRecalculando(false);
             avisar(r.ok ? `Constancia al día: ${r.mensaje}` : r.mensaje);
           }}>{recalculando ? 'Recalculando…' : 'Recalcular con BRILLO'}</button>
@@ -310,7 +310,7 @@ function Filtros({ filtro, setFiltro, busca, setBusca, cuentas }: { filtro: Filt
 type FilaVista = FilaImportada & { personaId: string; marcarViaje: boolean };
 
 function Importar({ personas, planes, perfil, onCerrar }: { personas: PersonaAdmin[]; planes: Map<string, PlanConstancia>; perfil: PerfilUsuario; onCerrar: (t?: string) => void }) {
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   const miembros = arbol.estado === 'listo' ? arbol.miembros : [];
   const [filas, setFilas] = useState<FilaVista[] | null>(null);
   const [hoja, setHoja] = useState('');
@@ -420,7 +420,7 @@ function Importar({ personas, planes, perfil, onCerrar }: { personas: PersonaAdm
 interface FilaCarga { nombreExcel: string; personaId: string; monto: number }
 
 function Cargar({ personas, planes, perfil, onCerrar }: { personas: PersonaAdmin[]; planes: Map<string, PlanConstancia>; perfil: PerfilUsuario; onCerrar: (t?: string) => void }) {
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   const miembros = arbol.estado === 'listo' ? arbol.miembros : [];
   const hoy = mesKey(new Date());
   const [mk, setMk] = useState(hoy);

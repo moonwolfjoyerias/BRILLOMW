@@ -5,8 +5,8 @@
 // presencial del día 15.
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { db, dbEquipo } from '../firebase';
-import { useArbol } from '../arbol/acciones';
+import { db } from '../firebase';
+import { useArbol } from '../arbol/fuente';
 import { boletosPorPuntos, buscarPersonaEnArbol, puntosPeriodo } from '../arbol/modelo';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -53,7 +53,7 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
   const [imprimir, setImprimir] = useState(false);
   const [editarPremio, setEditarPremio] = useState(false);
 
-  const arbol = useArbol(dbEquipo);
+  const arbol = useArbol();
   // Boletos ganados el mes pasado: del árbol de mi-equipo (la verdad) para
   // quien esté en él; si no, los que congeló el cierre mensual de la página.
   const ganados = useMemo(() => {

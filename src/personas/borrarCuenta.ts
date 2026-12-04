@@ -3,12 +3,12 @@
 // - Si tiene OTRA cuenta (p. ej. perdió su contraseña y se le creó una
 //   nueva), primero se pasa todo a esa cuenta: compras (Plan MW), tickets,
 //   saldo a favor y sus movimientos, plan de constancia, apartados, pedidos,
-//   ventas, cambios físicos, su equipo y su lugar en el árbol de mi-equipo.
+//   ventas, cambios físicos, su equipo y su lugar en el árbol.
 // - Si no, su equipo pasa a la líder que se elija.
 // - Después ya no puede entrar a la página (se borra su perfil de acceso
 //   users/{uid}) y la persona queda dada de baja: sus ventas, tickets y
 //   comisiones pasadas se conservan para cortes y reportes.
-import { collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, where, writeBatch, type Firestore } from '../datos/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { nuevoRegistroActividad, conOrigen } from '../pagina/actividad';
 import { COL_COMPRAS } from '../compras/modelo';
@@ -18,8 +18,7 @@ import { COL_PLAN } from '../constancia/acciones';
 import { COL_VENTANAS } from '../apartados/acciones';
 import { COL_PEDIDOS_PAGADOS } from '../pedidos/pagados';
 import { COLECCION_VENTAS } from '../venta/registrarVenta';
-import { COL_ARBOL, DOC_ARBOL } from '../arbol/acciones';
-import { leerMiembros } from '../arbol/modelo';
+import { conexionesBrillo, modificarArbol, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
 import { nombreCompletoPersona, type PersonaAdmin } from './modelo';
 
 export interface OpcionesBorrar {
@@ -43,7 +42,7 @@ async function enLotes(db: Firestore, ops: ((b: ReturnType<typeof writeBatch>) =
 }
 
 export async function borrarCuenta(
-  db: Firestore, dbEquipo: Firestore, p: PersonaAdmin, todas: PersonaAdmin[], opciones: OpcionesBorrar, perfil: PerfilUsuario, equipo: string
+  db: Firestore, p: PersonaAdmin, todas: PersonaAdmin[], opciones: OpcionesBorrar, perfil: PerfilUsuario, equipo: string, conexiones: Conexiones = conexionesBrillo()
 ): Promise<ResultadoBorrar> {
   if (perfil.rol !== 'admin') return { ok: false, mensaje: 'Solo Administración puede borrar cuentas.' };
   const destino = opciones.fusionarCon;
@@ -122,19 +121,17 @@ export async function borrarCuenta(
     (await getDocs(query(collection(db, 'users'), where('personaId', '==', p.id)))).docs.forEach(d => uids.add(d.id));
     for (const u of uids) await deleteDoc(doc(db, 'users', u));
 
-    // Árbol de mi-equipo: su lugar pasa a la cuenta nueva.
+    // Árbol: su lugar pasa a la cuenta nueva.
     if (destino) {
-      await runTransaction(dbEquipo, async tx => {
-        const ref = doc(dbEquipo, COL_ARBOL, DOC_ARBOL);
-        const s = await tx.get(ref);
-        if (!s.exists()) return;
-        const lista = leerMiembros(s.data().value);
+      await modificarArbol(lista => {
         const suyo = lista.find(m => m.portalPersonaId === p.id);
         const yaTiene = lista.some(m => m.portalPersonaId === destino.id);
-        if (!suyo || yaTiene) return;
+        if (!suyo || yaTiene) return SIN_CAMBIOS;
         suyo.portalPersonaId = destino.id;
-        tx.set(ref, { value: JSON.stringify(lista), updatedAt: serverTimestamp() });
-      }).catch(() => pasos.push('(el árbol no se pudo actualizar: vincúlala en Plan MW)'));
+        return null;
+      }, { soloSiExiste: true }, conexiones)
+        .then(r => { if (r.aviso) pasos.push(`(${r.aviso})`); })
+        .catch(() => pasos.push('(el árbol no se pudo actualizar: vincúlala en Plan MW)'));
     }
     const texto = destino
       ? `Cuenta de ${nombre} borrada; sus datos pasaron a ${nombreCompletoPersona(destino)} (${pasos.join(', ')}).`

@@ -1931,3 +1931,11 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 @media (max-width: 640px) {
   .periodo-comisiones, .resumen-comisiones { grid-template-columns: 1fr; }
 }
+
+/* ---------- Plan MW → Mudar árbol ---------- */
+.mudar-arbol { max-width: 720px; }
+.mudar-arbol .check { white-space: normal; margin: 8px 0; }
+.resumen-mudanza { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.resumen-mudanza div { border: 1px solid var(--mw-border); border-radius: 8px; padding: 8px 12px; }
+.resumen-mudanza dt { font-size: .8rem; color: var(--mw-text-muted); }
+.resumen-mudanza dd { margin: 2px 0 0; font-size: 1.05rem; }
