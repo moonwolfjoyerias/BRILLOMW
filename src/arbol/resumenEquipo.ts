@@ -8,7 +8,7 @@
 //  - programarResumenes: después de guardar el árbol en MW, en segundo plano
 //    y juntando los guardados seguidos (5 s). Si falla, solo console.warn.
 // Nunca lleva viewPassword, correo ni otros datos de la cuenta.
-import { collection, doc, getDoc, getDocs, setDoc, writeBatch, type Firestore } from '../datos/firestore';
+import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, type Firestore } from '../datos/firestore';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -215,7 +215,10 @@ export function hashResumen(r: ResumenEquipo): string {
 
 // ------------------------------------------------------------ escribir
 
-/** Hash que marca un resumen ya vaciado. */
+/**
+ * Marca vieja de "resumen ya vaciado" en el mapa de hashes. Ya no se escribe
+ * (al vaciar, la llave se quita del mapa); si quedó alguna, se limpia.
+ */
 export const HASH_VACIO = 'vacio';
 
 /** Resumen sin datos para quien ya no debe tener uno (sin cuenta o fuera del árbol). */
@@ -230,6 +233,9 @@ export interface ResultadoResumenes { total: number; escritos: number; vaciados:
  * no está, se le deja vacío (sin equipo ni puntos). Cada lote (máx. 400)
  * lleva sus propios hashes, así un lote que falla no deja hashes de más ni
  * de menos: lo que no se guardó se vuelve a intentar la siguiente vez.
+ * El mapa de hashes (resumenEquipoMeta/hashes, un solo documento) queda
+ * SOLO con los resúmenes vigentes: al vaciar uno se quita su llave en el
+ * mismo lote, así no crece sin límite aunque entren y salgan personas.
  */
 export async function escribirResumenes(
   db: Firestore,
@@ -241,7 +247,8 @@ export async function escribirResumenes(
   const s = await getDoc(metaRef);
   const antes = (s.exists() ? (s.data() as Record<string, unknown>) : {}) as Record<string, unknown>;
   const recortados: string[] = [];
-  const cambios: { id: string; r: ResumenEquipo; hash: string }[] = [];
+  /** hash null = se vacía y su llave se quita del mapa. */
+  const cambios: { id: string; r: ResumenEquipo; hash: string | null }[] = [];
   const vigentes = new Set<string>();
   for (const original of resumenes) {
     const { resumen, recortado } = recortarSiEsGrande(original);
@@ -250,32 +257,79 @@ export async function escribirResumenes(
     const hash = hashResumen(resumen);
     if (opciones.forzar || antes[resumen.personaId] !== hash) cambios.push({ id: resumen.personaId, r: resumen, hash });
   }
-  // Obsoletos: tenían resumen y ya no. Con `forzar` también los que no estén en los hashes.
+  // Obsoletos: tenían resumen y ya no. Con `forzar` también los que existan
+  // sin estar en los hashes (y que no estén ya vacíos).
   const obsoletos = new Set(Object.keys(antes).filter(id => !vigentes.has(id) && antes[id] !== HASH_VACIO));
-  if (opciones.forzar) (await getDocs(collection(db, COL_RESUMEN))).docs.forEach(d => { if (!vigentes.has(d.id)) obsoletos.add(d.id); });
-  for (const id of obsoletos) cambios.push({ id, r: resumenVacio(id, ahora), hash: HASH_VACIO });
+  if (opciones.forzar) (await getDocs(collection(db, COL_RESUMEN))).docs.forEach(d => { if (!vigentes.has(d.id) && (d.data() as { sinDatos?: boolean })?.sinDatos !== true) obsoletos.add(d.id); });
+  for (const id of obsoletos) cambios.push({ id, r: resumenVacio(id, ahora), hash: null });
+  // Llaves viejas ya vaciadas (marca HASH_VACIO): solo se quitan del mapa.
+  const viejas = Object.keys(antes).filter(id => !vigentes.has(id) && antes[id] === HASH_VACIO);
 
-  for (let i = 0; i < cambios.length; i += LOTE) {
+  const quitar = deleteField();
+  for (let i = 0; i < cambios.length || (i === 0 && viejas.length); i += LOTE) {
     const parte = cambios.slice(i, i + LOTE);
     const b = writeBatch(db);
     for (const { id, r } of parte) b.set(doc(db, COL_RESUMEN, id), r);
-    b.set(metaRef, Object.fromEntries(parte.map(x => [x.id, x.hash])), { merge: true });
+    b.set(metaRef, {
+      ...(i === 0 ? Object.fromEntries(viejas.map(id => [id, quitar])) : {}),
+      ...Object.fromEntries(parte.map(x => [x.id, x.hash ?? quitar]))
+    }, { merge: true });
     await b.commit();
   }
   return { total: resumenes.length, escritos: cambios.length - obsoletos.size, vaciados: obsoletos.size, recortados };
 }
 
+/** Lo único que el resumen toma de una cuenta de personas/: nombre y teléfono. */
+export function cuentaResumenDe(id: string, x: Record<string, unknown>): CuentaResumen {
+  const nombre = [x.nombre, x.apellidos].map(v => String(v ?? '').trim()).filter(Boolean).join(' ') || String(x.usuario ?? '').trim();
+  const telefono = String(x.telefono ?? '').trim();
+  return { id, nombre, ...(telefono ? { telefono } : {}) };
+}
+
 /** Las cuentas de personas/ con solo nombre y teléfono. */
 export async function leerCuentasResumen(db: Firestore): Promise<Map<string, CuentaResumen>> {
   const s = await getDocs(collection(db, 'personas'));
-  const mapa = new Map<string, CuentaResumen>();
-  for (const d of s.docs) {
-    const x = d.data() as Record<string, unknown>;
-    const nombre = [x.nombre, x.apellidos].map(v => String(v ?? '').trim()).filter(Boolean).join(' ') || String(x.usuario ?? '').trim();
-    const telefono = String(x.telefono ?? '').trim();
-    mapa.set(d.id, { id: d.id, nombre, ...(telefono ? { telefono } : {}) });
+  return new Map(s.docs.map(d => [d.id, cuentaResumenDe(d.id, d.data() as Record<string, unknown>)]));
+}
+
+/**
+ * Huella de lo que los resúmenes usan de personas/: qué cuentas existen y su
+ * nombre y teléfono. Cambios en otros campos (saldo, foto, etc.) no la mueven.
+ */
+export function huellaCuentas(docs: { id: string; data: () => unknown }[]): string {
+  const filas = docs.map(d => cuentaResumenDe(d.id, (d.data() ?? {}) as Record<string, unknown>))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(c => [c.id, c.nombre, c.telefono ?? '']);
+  return JSON.stringify(filas);
+}
+
+/**
+ * Escucha personas/ (desde BRILLO o desde el portal): al abrir, y cada vez
+ * que se crea o borra una cuenta o cambia su nombre o teléfono, llama a
+ * `alCambiar` para refrescar los resúmenes (que solo reescriben lo que cambia
+ * de hash). Nunca lanza; regresa la función para dejar de escuchar.
+ */
+export function escucharCuentasParaResumenes(db: Firestore, alCambiar: () => void): () => void {
+  let anterior: string | null = null;
+  try {
+    return onSnapshot(
+      collection(db, 'personas'),
+      s => {
+        try {
+          const huella = huellaCuentas(s.docs);
+          if (huella === anterior) return;
+          anterior = huella;
+          alCambiar();
+        } catch (e) {
+          console.warn('Resúmenes de equipo: no se pudieron revisar las cuentas', e);
+        }
+      },
+      e => console.warn('Resúmenes de equipo: no se pudieron escuchar las cuentas', e)
+    );
+  } catch (e) {
+    console.warn('Resúmenes de equipo: no se pudieron escuchar las cuentas', e);
+    return () => undefined;
   }
-  return mapa;
 }
 
 export const TEXTO_RECORTADOS = (nombres: string[]) =>

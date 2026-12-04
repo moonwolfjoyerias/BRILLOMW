@@ -203,7 +203,17 @@ export async function modificarArbol(
  * los que cambian). Solo con la base real; nunca lanza.
  */
 export async function refrescarResumenesPorConfig(tipo: string, c: Conexiones = conexionesBrillo(), programar: typeof programarResumenes = programarResumenes): Promise<void> {
-  if (!TIPOS_CONFIG_RESUMEN.includes(tipo) || c.mw !== db) return;
+  if (!TIPOS_CONFIG_RESUMEN.includes(tipo)) return;
+  await refrescarResumenes(c, programar);
+}
+
+/**
+ * Vuelve a programar los resúmenes con el árbol guardado (p. ej. porque
+ * cambiaron las cuentas de personas/ o las reglas del plan). Solo con la
+ * base real; nunca lanza.
+ */
+export async function refrescarResumenes(c: Conexiones = conexionesBrillo(), programar: typeof programarResumenes = programarResumenes): Promise<void> {
+  if (c.mw !== db) return;
   try {
     const s = await getDoc(refArbol(c));
     const texto = s.exists() ? s.data().value : null;

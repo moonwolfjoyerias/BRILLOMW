@@ -34,7 +34,8 @@ import { Nomina } from './Nomina';
 import { Emprendedoras } from './Emprendedoras';
 import { Solicitudes } from './Solicitudes';
 import { PlanMW } from './Arbol';
-import { fijarRegistroResumenes, registroConPerfil } from '../arbol/resumenEquipo';
+import { escucharCuentasParaResumenes, fijarRegistroResumenes, registroConPerfil } from '../arbol/resumenEquipo';
+import { refrescarResumenes } from '../arbol/fuente';
 import { ConfirmarCompras } from './ConfirmarCompras';
 import { Estadisticas } from './Estadisticas';
 import { useTema } from '../tema';
@@ -175,6 +176,13 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
     fijarRegistroResumenes(registroConPerfil(db, perfil));
     return () => fijarRegistroResumenes(undefined);
   }, [perfil]);
+  // Si cambia una cuenta de personas/ (nueva, borrada, nombre o teléfono; desde
+  // BRILLO o desde el portal), los resúmenes se refrescan solos. Solo Admin y
+  // Encargado escuchan, para no leer personas/ en cada caja.
+  useEffect(() => {
+    if (perfil.rol !== 'admin' && perfil.rol !== 'encargado') return;
+    return escucharCuentasParaResumenes(db, () => void refrescarResumenes());
+  }, [perfil.rol]);
   // En pantallas angostas el menú se abre y cierra con el botón ☰.
   const [menuAbierto, setMenuAbierto] = useState(false);
   // En computadora el menú se puede ocultar con ☰ (se recuerda en este equipo).

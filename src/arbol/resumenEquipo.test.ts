@@ -7,11 +7,22 @@ import { join } from 'node:path';
 const falsa = vi.hoisted(() => {
   const docs = new Map<string, Record<string, unknown>>();
   const lotes: number[] = [];
-  return { docs, lotes, fallaLote: false, fallaLoteNumero: -1 };
+  /** Lo que regresa deleteField(): con merge, quita la llave (como Firestore). */
+  const BORRAR = { borrar: true };
+  const juntar = (antes: Record<string, unknown> | undefined, d: Record<string, unknown>) => {
+    const r = { ...(antes ?? {}) };
+    for (const [k, v] of Object.entries(d)) { if (v === BORRAR) delete r[k]; else r[k] = v; }
+    return r;
+  };
+  /** El último oyente de onSnapshot (para simular cambios en personas/). */
+  const oyente: { col?: string; f?: (s: { docs: { id: string; data: () => unknown }[] }) => void; cortado: boolean } = { cortado: false };
+  return { docs, lotes, fallaLote: false, fallaLoteNumero: -1, BORRAR, juntar, oyente };
 });
 vi.mock('../datos/firestore', () => ({
   doc: (_bd: unknown, col: string, id: string) => ({ path: `${col}/${id}` }),
   collection: (_bd: unknown, col: string) => ({ col }),
+  deleteField: () => falsa.BORRAR,
+  onSnapshot: (q: { col: string }, f: never) => { falsa.oyente.col = q.col; falsa.oyente.f = f; falsa.oyente.cortado = false; return () => { falsa.oyente.cortado = true; }; },
   getDoc: async (ref: { path: string }) => {
     const d = falsa.docs.get(ref.path);
     return { exists: () => d !== undefined, data: () => d };
@@ -20,7 +31,7 @@ vi.mock('../datos/firestore', () => ({
     docs: [...falsa.docs.entries()].filter(([k]) => k.startsWith(`${q.col}/`)).map(([k, v]) => ({ id: k.slice(q.col.length + 1), data: () => v }))
   }),
   setDoc: async (ref: { path: string }, d: Record<string, unknown>, op?: { merge?: boolean }) => {
-    falsa.docs.set(ref.path, op?.merge ? { ...(falsa.docs.get(ref.path) ?? {}), ...d } : d);
+    falsa.docs.set(ref.path, op?.merge ? falsa.juntar(falsa.docs.get(ref.path), d) : d);
   },
   writeBatch: () => {
     const ops: [string, Record<string, unknown>, boolean][] = [];
@@ -30,7 +41,7 @@ vi.mock('../datos/firestore', () => ({
         if (falsa.fallaLote || falsa.lotes.length === falsa.fallaLoteNumero) throw new Error('unavailable');
         // Cuenta solo los resúmenes del lote (no el documento de hashes).
         falsa.lotes.push(ops.filter(([p]) => p.startsWith('resumenEquipo/')).length);
-        ops.forEach(([p, d, merge]) => falsa.docs.set(p, merge ? { ...(falsa.docs.get(p) ?? {}), ...d } : d));
+        ops.forEach(([p, d, merge]) => falsa.docs.set(p, merge ? falsa.juntar(falsa.docs.get(p), d) : d));
       }
     };
   }
@@ -40,6 +51,8 @@ import {
   actualizarResumenes,
   armarResumenes,
   cancelarResumenesProgramados,
+  escucharCuentasParaResumenes,
+  huellaCuentas,
   fijarRegistroResumenes,
   registroParaCorrer,
   COL_RESUMEN,
@@ -268,7 +281,7 @@ describe('escribir solo lo que cambió', () => {
     expect(r.vaciados).toBe(2);
     for (const id of ['c-lia', 'c-emma']) {
       expect(falsa.docs.get(`resumenEquipo/${id}`)).toEqual({ personaId: id, nombre: '', version: 1, actualizado: 'AHORA', miLider: null, meses: [], sinDatos: true });
-      expect(falsa.docs.get('resumenEquipoMeta/hashes')![id]).toBe(HASH_VACIO);
+      expect(falsa.docs.get('resumenEquipoMeta/hashes')).not.toHaveProperty(id);   // su llave sale del mapa (Codex P2)
     }
     // La siguiente vez ya no se vuelven a escribir.
     expect((await escribirResumenes(db, armarResumenes(sinEmma, cuentas(), HOY))).vaciados).toBe(0);
@@ -278,12 +291,35 @@ describe('escribir solo lo que cambió', () => {
     expect((falsa.docs.get('resumenEquipo/c-lia') as unknown as ResumenEquipo).nombre).toBe('Lía Cuenta');
   });
 
+  it('el mapa de hashes no crece sin límite: entran y salen personas y solo quedan las vigentes (Codex P2)', async () => {
+    const base = armarResumenes(arbol(), cuentas(), HOY);
+    const visita = (n: number): ResumenEquipo => ({ ...base[0], personaId: `visita-${n}`, nombre: `Visita ${n}` });
+    for (let ronda = 0; ronda < 30; ronda++) await escribirResumenes(db, [...base, visita(ronda)]);
+    const mapa = falsa.docs.get('resumenEquipoMeta/hashes')!;
+    expect(Object.keys(mapa).sort()).toEqual([...base.map(r => r.personaId), 'visita-29'].sort());
+    // Las que se fueron sí quedaron vacías (una sola vez).
+    expect(falsa.docs.get('resumenEquipo/visita-3')).toMatchObject({ sinDatos: true, meses: [] });
+  });
+
+  it('marcas viejas HASH_VACIO en el mapa: se quitan sin volver a escribir el resumen', async () => {
+    await escribirResumenes(db, armarResumenes(arbol(), cuentas(), HOY));
+    falsa.docs.set('resumenEquipoMeta/hashes', { ...falsa.docs.get('resumenEquipoMeta/hashes')!, 'c-ida': HASH_VACIO });
+    falsa.lotes.length = 0;
+    const r = await escribirResumenes(db, armarResumenes(arbol(), cuentas(), HOY));
+    expect(r).toMatchObject({ escritos: 0, vaciados: 0 });
+    expect(falsa.lotes).toEqual([0]);                          // un lote solo con el mapa
+    expect(falsa.docs.get('resumenEquipoMeta/hashes')).not.toHaveProperty('c-ida');
+    expect(falsa.docs.has('resumenEquipo/c-ida')).toBe(false);
+  });
+
   it('"Recalcular resúmenes" también vacía los que existan sin estar en los hashes', async () => {
     falsa.docs.set('resumenEquipo/c-vieja', { personaId: 'c-vieja', nombre: 'Vieja', equipo: [{ nombre: 'X' }] });
     const r = await escribirResumenes(db, armarResumenes(arbol(), cuentas(), HOY), { forzar: true });
     expect(r).toMatchObject({ escritos: 13, vaciados: 1 });
     expect(falsa.docs.get('resumenEquipo/c-vieja')).toMatchObject({ sinDatos: true, meses: [] });
     expect(falsa.docs.get('resumenEquipo/c-vieja')!.equipo).toBeUndefined();
+    // La siguiente vez no lo vuelve a vaciar (ya está vacío).
+    expect((await escribirResumenes(db, armarResumenes(arbol(), cuentas(), HOY), { forzar: true })).vaciados).toBe(0);
   });
 
   it('el hash no depende de "actualizado"', () => {
@@ -464,5 +500,58 @@ describe('reglas de Firestore para los resúmenes (Codex P1)', () => {
     expect(b).toMatch(/allow read, create, update: if esInterno\(\);/);
     expect(b).toMatch(/allow delete: if false;/);
     expect(b).not.toMatch(/personaId|estaAutenticado/);
+  });
+});
+
+describe('cuando cambian las cuentas de personas/ (Codex P1)', () => {
+  const snap = (cuentas: Record<string, Record<string, unknown>>) => ({ docs: Object.entries(cuentas).map(([id, d]) => ({ id, data: () => d })) });
+  const BASE = { 'c-ana': { nombre: 'Ana', apellidos: 'López', telefono: '551', saldo: 10 }, 'c-bety': { nombre: 'Bety', telefono: '552' } };
+
+  it('la huella solo cambia con lo que usa el resumen: cuentas, nombre y teléfono', () => {
+    const h = huellaCuentas(snap(BASE).docs);
+    expect(huellaCuentas(snap({ 'c-bety': BASE['c-bety'], 'c-ana': BASE['c-ana'] }).docs)).toBe(h);                // mismo orden lógico
+    expect(huellaCuentas(snap({ ...BASE, 'c-ana': { ...BASE['c-ana'], saldo: 99, foto: 'x' } }).docs)).toBe(h);    // otros campos: igual
+    expect(huellaCuentas(snap({ ...BASE, 'c-ana': { ...BASE['c-ana'], telefono: '559' } }).docs)).not.toBe(h);     // teléfono
+    expect(huellaCuentas(snap({ ...BASE, 'c-ana': { ...BASE['c-ana'], apellidos: 'Ruiz' } }).docs)).not.toBe(h);   // nombre
+    expect(huellaCuentas(snap({ ...BASE, 'c-nueva': { nombre: 'Nueva' } }).docs)).not.toBe(h);                     // cuenta nueva
+    expect(huellaCuentas(snap({ 'c-ana': BASE['c-ana'] }).docs)).not.toBe(h);                                      // cuenta borrada
+  });
+
+  it('al abrir refresca una vez; después solo si cambia una cuenta (nueva, borrada, nombre o teléfono)', () => {
+    const alCambiar = vi.fn();
+    const dejar = escucharCuentasParaResumenes(db, alCambiar);
+    expect(falsa.oyente.col).toBe('personas');
+    falsa.oyente.f!(snap(BASE));
+    expect(alCambiar).toHaveBeenCalledTimes(1);                                       // al abrir
+    falsa.oyente.f!(snap({ ...BASE, 'c-ana': { ...BASE['c-ana'], saldo: 50 } }));
+    expect(alCambiar).toHaveBeenCalledTimes(1);                                       // saldo: nada
+    falsa.oyente.f!(snap({ ...BASE, 'c-nueva': { nombre: 'Cuenta', apellidos: 'Nueva' } }));
+    expect(alCambiar).toHaveBeenCalledTimes(2);                                       // cuenta nueva vinculada
+    falsa.oyente.f!(snap({ 'c-nueva': { nombre: 'Cuenta', apellidos: 'Nueva' }, 'c-bety': BASE['c-bety'] }));
+    expect(alCambiar).toHaveBeenCalledTimes(3);                                       // se borró c-ana
+    dejar();
+    expect(falsa.oyente.cortado).toBe(true);
+  });
+
+  it('si alCambiar falla, solo console.warn (no rompe el oyente)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    escucharCuentasParaResumenes(db, () => { throw new Error('x'); });
+    expect(() => falsa.oyente.f!(snap(BASE))).not.toThrow();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('con la cuenta nueva, el resumen de esa persona aparece al refrescar (y solo se escribe lo que cambió)', async () => {
+    const l = arbol();
+    const c = cuentas();
+    c.delete('c-emma');
+    await escribirResumenes(db, armarResumenes(l, c, HOY));
+    expect(falsa.docs.has('resumenEquipo/c-emma')).toBe(false);
+    c.set('c-emma', { id: 'c-emma', nombre: 'Emma Nueva' });
+    falsa.lotes.length = 0;
+    const r = await escribirResumenes(db, armarResumenes(l, c, HOY));
+    expect(falsa.docs.get('resumenEquipo/c-emma')).toMatchObject({ nombre: 'Emma Nueva' });
+    // Emma, y Lía y Rosa (en su equipo sale el nombre de la cuenta de Emma); nadie más.
+    expect(r.escritos).toBe(3);
   });
 });

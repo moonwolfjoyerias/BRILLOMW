@@ -54,7 +54,7 @@ vi.mock('../datos/firestore', () => ({
 
 import { conexionesBrillo, errorLecturaArbol, leerArbol, mensajeErrorArbol, modificarArbol, sinContrasenas, SIN_ARBOL_MW, SIN_CAMBIOS, SIN_PERMISO_ARBOL_MW, type Conexiones } from './fuente';
 import { cambiarArbol, SIN_PERMISO_GUARDAR_ARBOL } from './acciones';
-import { refrescarResumenesPorConfig } from './fuente';
+import { refrescarResumenes, refrescarResumenesPorConfig } from './fuente';
 import { db as dbPortal } from '../firebase';
 import { borradoSinCuenta } from './soloCuentas';
 import { guardadoCambioLider, resumenCambioLider, MENSAJE_VINCULO_CAMBIO } from './personasArbol';
@@ -415,5 +415,19 @@ describe('resúmenes de equipo después de guardar', () => {
     enMW(otra.c, arbolEjemplo());
     await refrescarResumenesPorConfig('rango', otra.con);
     expect(resumenes.llamadas).toHaveLength(3);
+  });
+
+  it('refrescarResumenes (cuentas de personas/ cambiaron): programa con el árbol guardado; sin árbol u otra base, nada', async () => {
+    const { c, con } = conexionesApp();
+    resumenes.llamadas.length = 0;
+    await refrescarResumenes(con);
+    expect(resumenes.llamadas).toHaveLength(0);
+    enMW(c, arbolEjemplo());
+    await refrescarResumenes(con);
+    expect(resumenes.llamadas).toEqual([[dbPortal, c.mw.docs.get('brilloArbol/arbol')!.value]]);
+    const otra = conexiones();
+    enMW(otra.c, arbolEjemplo());
+    await refrescarResumenes(otra.con);
+    expect(resumenes.llamadas).toHaveLength(1);
   });
 });
