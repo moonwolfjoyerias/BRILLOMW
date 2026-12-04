@@ -1941,3 +1941,14 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .resumen-mudanza dd { margin: 2px 0 0; font-size: 1.05rem; }
 .mudar-arbol .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; max-height: 240px; overflow: auto; }
 .mudar-arbol .aviso-pendiente p { margin: 6px 0; }
+
+/* Plan MW → Personas del árbol */
+.contadores-personas { max-width: 720px; }
+.contadores-personas .texto-peligro { color: var(--danger); }
+.contadores-personas .texto-alerta { color: var(--alerta); }
+.lista-cuentas { list-style: none; margin: 10px 0 0; padding: 0; max-height: 360px; overflow: auto; display: grid; gap: 6px; }
+.lista-cuentas .opcion-cuenta { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; white-space: normal; }
+.lista-cuentas .opcion-cuenta .chip { margin-left: 4px; }
+.cambio-cuenta { font-size: 1.05rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 14px; }
+.personas-arbol .aviso-pendiente ul, .modal .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; }
+.modal .aviso-pendiente p { margin: 6px 0 0; }

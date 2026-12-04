@@ -4,7 +4,7 @@
 // antes de mudarlo, mi-equipo; mientras el portal lea mi-equipo, cada
 // guardado se copia allá también):
 //   Árbol completo · Comisiones (del árbol + pago y comprobante) ·
-//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular · Mudar árbol
+//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular · Personas del árbol · Mudar árbol
 import { documentoVentasMiEquipo } from '../arbol/ventasMiEquipo';
 import { descargarXlsx } from '../exportar/xlsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol } from '../arbol/acciones';
 import { NOMBRE_ORIGEN, useArbol } from '../arbol/fuente';
 import { MudarArbol } from './ArbolMudar';
+import { PersonasArbol } from './ArbolPersonas';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
 import { sincronizarPuntos } from '../compras/sincronizar';
 import { excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones } from '../arbol/excel';
@@ -50,15 +51,15 @@ import type { PersonaAdmin } from '../personas/modelo';
 import { personasPorMiembro } from '../arbol/planmw';
 import { Rifa } from './Rifa';
 
-type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular' | 'mudar';
+type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular' | 'personas' | 'mudar';
 type Ventana = { tipo: 'auditoria' | 'lineas' | 'comisiones' | 'pago'; id: string } | null;
 
 const GRUPOS: { titulo: string; pestanas: [Pestana, string][] }[] = [
   { titulo: 'Pagos y premios', pestanas: [['comisiones', 'Comisiones'], ['rangos', 'Rangos y logros'], ['constancia', 'Constancia'], ['rifa', 'Rifa del mes']] },
-  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página'], ['mudar', 'Mudar árbol']] }
+  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página'], ['personas', 'Personas del árbol'], ['mudar', 'Mudar árbol']] }
 ];
 /** Pestañas que no usan el mes del árbol (tienen el suyo). */
-const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular', 'mudar']);
+const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular', 'personas', 'mudar']);
 
 const fechaHora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Sin registros todavía');
 
@@ -153,6 +154,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} guardarMiEquipo={guardarMiEquipo} />}
       {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
+      {pestana === 'personas' && <PersonasArbol miembros={miembros} guardar={guardar} />}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'comisiones' && <ComisionesLider miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
