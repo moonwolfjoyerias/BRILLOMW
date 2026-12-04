@@ -16,7 +16,14 @@ import {
   resumenCambio,
   vinculadaCon,
   cambiarCuenta,
+  excluidasComoLider,
+  guardadoCambioLider,
+  resumenCambioLider,
+  textosCambioLider,
+  LIDER_ACTUAL_NINGUNO,
   MENSAJE_CUENTA_OCUPADA,
+  TEXTO_OJO_LIDER,
+  type ResumenLider,
   type CuentaPagina,
   type FiltroPersonas,
   type ResumenCambio
@@ -24,7 +31,7 @@ import {
 import { COL_COMPRAS } from '../compras/modelo';
 import { INICIO_PUNTOS_BRILLO, type CompraParaPuntos } from '../compras/puntos';
 import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
-import type { Guardar } from './ArbolEditar';
+import { ElegirPersona, type Guardar } from './ArbolEditar';
 import { MarcoModal, useEnvio } from './Modal';
 
 const n = (x: number) => x.toLocaleString('es-MX');
@@ -58,6 +65,8 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
   const [elegir, setElegir] = useState<Miembro | null>(null);
   const [pendiente, setPendiente] = useState<Pendiente | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [moverLider, setMoverLider] = useState<Miembro | null>(null);
+  const [pendienteLider, setPendienteLider] = useState<ResumenLider | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
 
   const cuentas = useMemo(() => {
@@ -112,6 +121,35 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
     });
   };
 
+  /** Cambiar líder, paso 1: revisa (sin escribir) y abre la confirmación. */
+  const prepararLider = (persona: Miembro, nuevoLider: string | null) => {
+    const r = resumenCambioLider(miembros, persona.id, nuevoLider);
+    if (typeof r === 'string') return setError(r);
+    setError(null);
+    setMoverLider(null);
+    setPendienteLider(r);
+  };
+
+  /** Cambiar líder, paso 2 (tras "Sí, cambiar"): reasignarLider sobre el árbol más reciente. */
+  const confirmarLider = () => {
+    if (!pendienteLider) return;
+    const r = pendienteLider;
+    const g = guardadoCambioLider(r);
+    void enviar(async () => {
+      // Se revisa otra vez con el árbol que se ve ahora; al guardar, reasignarLider
+      // vuelve a revisar dentro de la transacción con el árbol más reciente.
+      const otraVez = resumenCambioLider(miembros, r.persona.id, r.nueva?.id ?? null);
+      if (typeof otraVez === 'string') return otraVez;
+      const err = await guardar(g.cambiar, 'arbol', g.accion, g.descripcion);
+      if (err) return err;
+      setPendienteLider(null);
+      setAviso(`Listo: ${textosCambioLider(r).pasa.replace('pasará de', 'pasó de')}`);
+      return null;
+    });
+  };
+
+  const ocupado = !!(elegir || pendiente || moverLider || pendienteLider);
+
   return (
     <div className="personas-arbol">
       <p className="muted small">
@@ -133,7 +171,7 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
         </label>
         <div className="muted small arbol-meta"><span>{n(vistas.length)} en la lista</span></div>
       </div>
-      {error && !elegir && !pendiente && <p className="error" role="alert">{error}</p>}
+      {error && !ocupado && <p className="error" role="alert">{error}</p>}
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       <div className="tabla-desplazable">
         <table className="tabla">
@@ -159,6 +197,7 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
                 <td>
                   <div className="acciones izquierda sin-margen">
                     <button className="btn mini" disabled={enviando} onClick={() => { setError(null); setElegir(f.miembro); }}>Cambiar cuenta</button>
+                    <button className="btn mini" disabled={enviando} onClick={() => { setError(null); setMoverLider(f.miembro); }}>Cambiar líder</button>
                     {f.miembro.portalPersonaId && <button className="btn mini peligro" disabled={enviando} onClick={() => void preparar(f.miembro, '')}>Quitar vínculo</button>}
                   </div>
                 </td>
@@ -178,6 +217,18 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
           onCerrar={() => { setElegir(null); setError(null); }}
           onElegir={id => void preparar(elegir, id)}
         />
+      )}
+      {moverLider && (
+        <CambiarLider
+          persona={moverLider}
+          miembros={miembros}
+          error={error}
+          onCerrar={() => { setMoverLider(null); setError(null); }}
+          onSeguir={nuevo => prepararLider(moverLider, nuevo)}
+        />
+      )}
+      {pendienteLider && (
+        <ConfirmarLider resumen={pendienteLider} enviando={enviando} error={error} onCancelar={() => { setPendienteLider(null); setError(null); }} onConfirmar={confirmarLider} />
       )}
       {pendiente && <ConfirmarCambio pendiente={pendiente} enviando={enviando} error={error} onCancelar={() => { setPendiente(null); setError(null); }} onConfirmar={confirmar} />}
     </div>
@@ -254,6 +305,60 @@ export function ConfirmarCambio({ pendiente, enviando, error, onCancelar, onConf
       <div className="acciones">
         <button type="button" className="btn" disabled={enviando} onClick={onCancelar}>Cancelar</button>
         <button type="button" className="btn primario" disabled={enviando} onClick={onConfirmar}>{enviando ? 'Guardando y recalculando…' : 'Sí, cambiar'}</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+/** Ventana "Cambiar líder": elegir a la nueva líder (nunca ella misma ni alguien de su equipo). */
+export function CambiarLider({ persona, miembros, error, onCerrar, onSeguir }: {
+  persona: Miembro;
+  miembros: Miembro[];
+  error: string | null;
+  onCerrar: () => void;
+  onSeguir: (nuevoLider: string | null) => void;
+}) {
+  const [nuevo, setNuevo] = useState('');
+  const [sinLider, setSinLider] = useState(false);
+  const [falta, setFalta] = useState<string | null>(null);
+  const excluir = useMemo(() => excluidasComoLider(miembros, persona.id), [miembros, persona.id]);
+  const actual = persona.leaderId ? miembros.find(m => m.id === persona.leaderId) : undefined;
+  return (
+    <MarcoModal titulo={`Cambiar líder de ${persona.fullName}`} onCerrar={onCerrar} sinConfirmar>
+      <p>Líder actual: <strong>{actual ? actual.fullName : LIDER_ACTUAL_NINGUNO}</strong></p>
+      {!sinLider && <ElegirPersona miembros={miembros} valor={nuevo} onElegir={x => { setNuevo(x); setFalta(null); }} etiqueta="Nueva líder" excluir={excluir} />}
+      <label className="check"><input type="checkbox" checked={sinLider} onChange={e => { setSinLider(e.target.checked); setFalta(null); }} /> Dejar sin líder (raíz del árbol)</label>
+      {excluir.size > 1 && <p className="muted small">No aparecen ella ni las {(excluir.size - 1).toLocaleString('es-MX')} personas de su equipo.</p>}
+      {(falta || error) && <p className="error" role="alert">{falta || error}</p>}
+      <div className="acciones">
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="button" className="btn primario" onClick={() => {
+          if (!sinLider && !nuevo) return setFalta('Elige a la nueva líder, o marca "Dejar sin líder".');
+          onSeguir(sinLider ? null : nuevo);
+        }}>Continuar</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+export function ConfirmarLider({ resumen, enviando, error, onCancelar, onConfirmar }: {
+  resumen: ResumenLider;
+  enviando: boolean;
+  error: string | null;
+  onCancelar: () => void;
+  onConfirmar: () => void;
+}) {
+  const t = textosCambioLider(resumen);
+  return (
+    <MarcoModal titulo="¿Cambiar la líder?" onCerrar={onCancelar} enviando={enviando} sinConfirmar>
+      <p className="cambio-cuenta">{t.pasa}</p>
+      {t.equipo && <p>{t.equipo}</p>}
+      <div className="aviso-pendiente"><p>{TEXTO_OJO_LIDER}</p></div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {/* Fila propia (sin AccionesModal, que quita "Cancelar"), como en cambiar cuenta. */}
+      <div className="acciones">
+        <button type="button" className="btn" disabled={enviando} onClick={onCancelar}>Cancelar</button>
+        <button type="button" className="btn primario" disabled={enviando} onClick={onConfirmar}>{enviando ? 'Guardando…' : 'Sí, cambiar'}</button>
       </div>
     </MarcoModal>
   );
