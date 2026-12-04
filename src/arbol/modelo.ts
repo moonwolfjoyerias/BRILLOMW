@@ -18,7 +18,6 @@ export interface Miembro {
   manualRank?: Record<string, RangoKey>;
   commissionPaid?: Record<string, boolean>;
   commissionTracking?: Record<string, string>;
-  viewPassword?: string | null;
   /** Persona del portal (personas/{id}) vinculada a mano por Administración. */
   portalPersonaId?: string | null;
   // Formato viejo (antes de pointsHistory).
@@ -194,7 +193,7 @@ export function migrarPuntos(m: Miembro): Miembro {
   return m;
 }
 
-/** Interpreta el texto JSON del documento team-tree-v2. */
+/** Interpreta el texto JSON del árbol (brilloArbol/arbol). */
 export function leerMiembros(valor: unknown): Miembro[] {
   if (typeof valor !== 'string' || !valor) return [];
   try {
@@ -642,13 +641,6 @@ export function reasignarLider(miembros: Miembro[], id: string, nuevoLider: stri
     if (subarbol(miembros, id).has(nuevoLider)) return 'No puedes elegir a alguien de su propio equipo como su nuevo líder (crearía un ciclo).';
   }
   p.leaderId = nuevoLider;
-  return null;
-}
-
-export function fijarContrasena(miembros: Miembro[], id: string, clave: string): string | null {
-  const p = miembros.find(m => m.id === id);
-  if (!p) return 'Esa persona ya no existe en el árbol.';
-  p.viewPassword = clave.trim() || null;
   return null;
 }
 

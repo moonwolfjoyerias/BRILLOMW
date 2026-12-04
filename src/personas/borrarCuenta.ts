@@ -129,9 +129,8 @@ export async function borrarCuenta(
         if (!suyo || yaTiene) return SIN_CAMBIOS;
         suyo.portalPersonaId = destino.id;
         return null;
-      }, { soloSiExiste: true }, conexiones)
-        .then(r => { if (r.aviso) pasos.push(`(${r.aviso})`); })
-        .catch(() => pasos.push('(el árbol no se pudo actualizar: vincúlala en Plan MW)'));
+      }, {}, conexiones)
+        .catch(() => pasos.push('(el árbol no se pudo actualizar: vincúlala en Plan MW → Personas del árbol)'));
     }
     const texto = destino
       ? `Cuenta de ${nombre} borrada; sus datos pasaron a ${nombreCompletoPersona(destino)} (${pasos.join(', ')}).`

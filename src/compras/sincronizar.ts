@@ -1,4 +1,4 @@
-// Pasa las compras de BRILLO al árbol de mi-equipo (puntos de cada quincena)
+// Pasa las compras de BRILLO al árbol de equipo (puntos de cada quincena)
 // y al Plan de constancia (compra del mes). Ver compras/puntos.ts.
 //
 // - Después de cada compra de una e/l (caja, pedido en línea, apartado
@@ -6,13 +6,13 @@
 // - Al abrir BRILLO (Admin/Encargado) y desde Plan MW → "Recalcular puntos"
 //   se recalcula el mes completo: así se corrige cualquier compra que se
 //   haya confirmado desde la página o sin conexión.
-// Los puntos se escriben en el árbol por arbol/fuente.ts (Firebase de MW o,
-// antes de mudarlo, mi-equipo), así que mi-equipo, la página y BRILLO ven lo mismo.
+// Los puntos se escriben en el árbol por arbol/fuente.ts (Firebase de MW),
+// así que la página y BRILLO ven lo mismo.
 import { collection, doc, getDoc, getDocs, query, updateDoc, where, type Firestore } from '../datos/firestore';
 import { COL_COMPRAS } from './modelo';
 import { cuentaConBrillo, puntosDelMesPorPersona, quincenaDe, quincenaEmpezo, rangoConsultaMes, type CompraParaPuntos, type PuntosPersona } from './puntos';
 import { buscarPersonaEnArbol, pisoPuntos, type Miembro } from '../arbol/modelo';
-import { conexionesBrillo, modificarArbol, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
+import { conexionesBrillo, modificarArbol, SIN_ARBOL_MW, SIN_CAMBIOS, type Conexiones } from '../arbol/fuente';
 import { COL_PLAN } from '../constancia/acciones';
 import { normalizarPlan } from '../constancia/plan';
 
@@ -22,8 +22,6 @@ export interface ResultadoSincronizar {
   /** Personas con compras que no se encontraron en el árbol (no suman puntos). */
   sinArbol: string[];
   personas: number;
-  /** Se guardó, pero no se pudo copiar a mi-equipo (aviso amarillo). */
-  aviso?: string | null;
 }
 
 const nombreDe = (d: Record<string, unknown> | undefined) => [d?.nombre, d?.apellidos].filter(Boolean).join(' ').trim();
@@ -36,7 +34,7 @@ export const mesTiendaHoy = (ahora = new Date()) => quincenaDe(ahora.toISOString
  * esa persona (lee solo sus compras); sin él, de todas.
  */
 export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { personaId?: string; ahora?: Date; conexiones?: Conexiones } = {}): Promise<ResultadoSincronizar> {
-  const sin: ResultadoSincronizar = { ok: true, mensaje: 'Ese mes todavía usa los puntos de mi-equipo (Excel).', sinArbol: [], personas: 0 };
+  const sin: ResultadoSincronizar = { ok: true, mensaje: 'Ese mes usa los puntos que se cargaron antes de BRILLO (Excel).', sinArbol: [], personas: 0 };
   if (!cuentaConBrillo(mk)) return sin;
   const ahoraIso = (opciones.ahora ?? new Date()).toISOString();
   try {
@@ -62,7 +60,7 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
 
     // 3) Árbol (una transacción sobre lo más reciente, en la fuente que toque).
     const sinArbol: string[] = [];
-    const guardado = await modificarArbol(lista => {
+    await modificarArbol(lista => {
       if (!lista.length) return SIN_CAMBIOS;
       sinArbol.length = 0;
       let cambio = false;
@@ -88,7 +86,7 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
         }
       }
       return cambio ? null : SIN_CAMBIOS;
-    }, { soloSiExiste: true, meta: m => { m.lastPointsUpdate = ahoraIso; } }, opciones.conexiones ?? conexionesBrillo());
+    }, { meta: m => { m.lastPointsUpdate = ahoraIso; } }, opciones.conexiones ?? conexionesBrillo());
 
     // 4) Plan de constancia: la compra del mes de quien tenga plan.
     const planes = opciones.personaId
@@ -108,10 +106,10 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
       });
     }
     const n = opciones.personaId ? 1 : mapa.size;
-    return { ok: true, sinArbol, personas: n, mensaje: `Puntos de ${mk} al día (${n} persona${n === 1 ? '' : 's'} con compras).${sinArbol.length ? ` Sin encontrar en el árbol: ${sinArbol.join(', ')}.` : ''}${guardado.aviso ? ` ${guardado.aviso}` : ''}`, aviso: guardado.aviso };
+    return { ok: true, sinArbol, personas: n, mensaje: `Puntos de ${mk} al día (${n} persona${n === 1 ? '' : 's'} con compras).${sinArbol.length ? ` Sin encontrar en el árbol: ${sinArbol.join(', ')}.` : ''}` };
   } catch (e) {
     const m = (e as Error)?.message ?? '';
-    return { ok: false, sinArbol: [], personas: 0, mensaje: /permission/i.test(m) ? 'Tu cuenta no tiene permiso para actualizar los puntos.' : 'No se pudieron actualizar los puntos. Revisa la conexión.' };
+    return { ok: false, sinArbol: [], personas: 0, mensaje: m === SIN_ARBOL_MW ? `${SIN_ARBOL_MW}. No se guardaron los puntos.` : /permission/i.test(m) ? 'Tu cuenta no tiene permiso para actualizar los puntos.' : 'No se pudieron actualizar los puntos. Revisa la conexión.' };
   }
 }
 

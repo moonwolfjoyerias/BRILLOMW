@@ -154,7 +154,7 @@ function ResumenAdmin({ onIr }: { onIr: Ir }) {
     []
   );
   const ps = personas.estado === 'listo' ? personas.personas : [];
-  // Comisiones del mes en curso aún sin marcar como pagadas (árbol de mi-equipo).
+  // Comisiones del mes en curso aún sin marcar como pagadas (árbol de equipo).
   const arbol = useArbol();
   const mk = mesKey(new Date());
   const porPagar = arbol.estado === 'listo'

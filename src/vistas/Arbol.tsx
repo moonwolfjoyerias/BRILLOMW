@@ -1,19 +1,14 @@
 // Plan MW (solo Administración): todo lo de Emprendedoras y Líderes que va de
 // la mano, en una sola sección con pestañas. Rangos, comisiones y boletos
-// salen SIEMPRE del árbol de equipo (arbol/fuente.ts: la Firebase de MW o,
-// antes de mudarlo, mi-equipo; mientras el portal lea mi-equipo, cada
-// guardado se copia allá también):
+// salen SIEMPRE del árbol de equipo (arbol/fuente.ts: solo la Firebase de MW):
 //   Árbol completo · Comisiones (del árbol + pago y comprobante) ·
-//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular · Personas del árbol · Mudar árbol
-import { documentoVentasMiEquipo } from '../arbol/ventasMiEquipo';
-import { descargarXlsx } from '../exportar/xlsx';
+//   Rangos y logros · Constancia · Rifa del mes · Historiales · Editar · Personas del árbol
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol } from '../arbol/acciones';
-import { NOMBRE_ORIGEN, useArbol } from '../arbol/fuente';
-import { MudarArbol } from './ArbolMudar';
+import { useArbol } from '../arbol/fuente';
 import { PersonasArbol, useCuentasPagina } from './ArbolPersonas';
 import { arbolVisible, coincideVista, textosBusquedaVista, TEXTO_OCULTAS, type ArbolVisible } from '../arbol/soloCuentas';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
@@ -41,7 +36,6 @@ import {
 type Comision = NonNullable<ReturnType<typeof comisionesDelMes>>;
 import { AuditoriaRango, ComisionesLider, mxn, pts, ResumenLineas } from './ArbolDetalle';
 import { EditarArbol, ElegirPersona, type Guardar } from './ArbolEditar';
-import { VincularPagina } from './ArbolVincular';
 import { PagoComprobante, RangosYLogros } from './PlanMWArbol';
 import { PlanConstanciaVista } from './PlanConstancia';
 import { useComisiones } from '../comisiones/acciones';
@@ -52,15 +46,15 @@ import type { PersonaAdmin } from '../personas/modelo';
 import { personasPorMiembro } from '../arbol/planmw';
 import { Rifa } from './Rifa';
 
-type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular' | 'personas' | 'mudar';
+type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'personas';
 type Ventana = { tipo: 'auditoria' | 'lineas' | 'comisiones' | 'pago'; id: string } | null;
 
 const GRUPOS: { titulo: string; pestanas: [Pestana, string][] }[] = [
   { titulo: 'Pagos y premios', pestanas: [['comisiones', 'Comisiones'], ['rangos', 'Rangos y logros'], ['constancia', 'Constancia'], ['rifa', 'Rifa del mes']] },
-  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página'], ['personas', 'Personas del árbol'], ['mudar', 'Mudar árbol']] }
+  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['personas', 'Personas del árbol']] }
 ];
 /** Pestañas que no usan el mes del árbol (tienen el suyo). */
-const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular', 'personas', 'mudar']);
+const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'personas']);
 
 const fechaHora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Sin registros todavía');
 
@@ -70,8 +64,6 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   // "Revisar y borrar" (Árbol completo) abre Personas del árbol directo en la lista para borrar.
   const [abrirBorrar, setAbrirBorrar] = useState(false);
   const setPestana = (p: Pestana) => { setAbrirBorrar(false); setPestanaBase(p); };
-  /** Aviso amarillo: se guardó, pero no se pudo copiar a mi-equipo. */
-  const [avisoEspejo, setAvisoEspejo] = useState<string | null>(null);
   // Abre en el último periodo que ya cerró (el que toca pagar).
   const porPagar = useMemo(() => periodoPorPagar(), []);
   const [mk, setMk] = useState<string>('');
@@ -100,12 +92,9 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   const encabezado = (
     <div className="encabezado-seccion">
       <h1>Plan MW</h1>
-      <p className="muted">Rangos, comisiones y boletos salen del árbol de equipo{arbol.estado === 'listo' ? ` (guardado en ${NOMBRE_ORIGEN[arbol.origen]})` : ''}.</p>
+      <p className="muted">Rangos, comisiones y boletos salen del árbol de equipo (guardado en la Firebase de MW).</p>
     </div>
   );
-
-  // Mudar el árbol a la Firebase de MW (una sola vez): no depende del árbol cargado.
-  if (pestana === 'mudar') return <section className="arbol plan-mw">{encabezado}{navegacion}<MudarArbol perfil={perfil} irAVincular={() => setPestana('vincular')} /></section>;
 
   // Constancia y Rifa no dependen del árbol para mostrarse.
   if (pestana === 'constancia' || pestana === 'rifa') {
@@ -120,15 +109,10 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   if (arbol.estado === 'error') return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="error" role="alert">{arbol.mensaje}</p></section>;
   if (arbol.estado !== 'listo' || !miembros || !mk) return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="muted">Cargando el árbol…</p></section>;
 
-  const guardarEn = (soloMiEquipo: boolean): Guardar => async (cambiar, tipo, accion, descripcion) => {
-    const r = await cambiarArbol(db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion }, { soloMiEquipo });
-    if (!r.ok) return r.error;
-    setAvisoEspejo(r.aviso);
-    return null;
+  const guardar: Guardar = async (cambiar, tipo, accion, descripcion) => {
+    const r = await cambiarArbol(db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion });
+    return r.ok ? null : r.error;
   };
-  const guardar = guardarEn(false);
-  // Contraseñas de vista: solo en mi-equipo (en la Firebase de MW no hay contraseñas).
-  const guardarMiEquipo = guardarEn(true);
 
   // Auditoría de rango: pantalla completa (con "Regresar"), no ventana.
   if (ventana?.tipo === 'auditoria') {
@@ -151,13 +135,11 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
           </details>
         </div>
       )}
-      {avisoEspejo && <p className="aviso-pendiente" role="status">{avisoEspejo}</p>}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} irABorrar={() => { setAbrirBorrar(true); setPestana('personas'); }} />}
       {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} />}
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
-      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} guardarMiEquipo={guardarMiEquipo} />}
-      {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
+      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
       {pestana === 'personas' && <PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} />}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
@@ -391,7 +373,7 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
           <thead>
             <tr>
               <th>Líder</th><th>Rango que se paga</th>
-              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado (mi-equipo)</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
+              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
               <th></th>
             </tr>
           </thead>
@@ -495,7 +477,7 @@ function Reportes({ miembros }: { miembros: Miembro[] }) {
 function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  if (!cuentaConBrillo(mk)) return <div className="puntos-brillo"><p className="muted small">Puntos de este mes: cargados en mi-equipo (Excel). Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p>{rol === 'admin' && <DocumentoMiEquipo mk={mk} />}</div>;
+  if (!cuentaConBrillo(mk)) return <div className="puntos-brillo"><p className="muted small">Puntos de este mes: cargados con Excel antes de BRILLO. Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p></div>;
   return (
     <div className="puntos-brillo">
       <p className="small"><strong>Puntos de este mes: automáticos desde las compras de BRILLO</strong> (caja, pedidos en línea y apartados liquidados; lo pagado sin souvenirs). Ya no se cargan con Excel.</p>
@@ -508,35 +490,6 @@ function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
         }}>{enviando ? 'Recalculando…' : 'Recalcular puntos'}</button>
       )}
       {aviso && <p className="muted small">{aviso}</p>}
-      {rol === 'admin' && <DocumentoMiEquipo mk={mk} />}
     </div>
-  );
-}
-
-/** Documento "Ventas" de una quincena para subir a mi-equipo (mismo formato que Aronium). */
-function DocumentoMiEquipo({ mk }: { mk: string }) {
-  const hoyDia = new Date().getDate();
-  const [periodo, setPeriodo] = useState<1 | 2>(hoyDia <= 15 ? 1 : 2);
-  const [enviando, setEnviando] = useState(false);
-  const [aviso, setAviso] = useState<string | null>(null);
-  return (
-    <span className="documento-mi-equipo">
-      <select value={periodo} onChange={e => setPeriodo(Number(e.target.value) as 1 | 2)} aria-label="Quincena del documento">
-        <option value={1}>P1 (1–15)</option>
-        <option value={2}>P2 (16–fin)</option>
-      </select>
-      <button className="btn mini" disabled={enviando} onClick={async () => {
-        setEnviando(true);
-        try {
-          const r = await documentoVentasMiEquipo(db, mk, periodo);
-          descargarXlsx(r.hoja, r.nombreArchivo);
-          setAviso(`Listo: ${r.nombreArchivo}.xlsx (${r.filas} filas). Súbelo a mi-equipo.`);
-        } catch {
-          setAviso('No se pudo armar el documento. Revisa la conexión.');
-        }
-        setEnviando(false);
-      }}>{enviando ? 'Armando…' : 'Documento para mi-equipo'}</button>
-      {aviso && <span className="muted small">{aviso}</span>}
-    </span>
   );
 }

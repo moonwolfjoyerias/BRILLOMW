@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-vi.mock('../firebase', () => ({ db: {}, dbEquipo: {} }));
+vi.mock('../firebase', () => ({ db: {} }));
 import {
   arbolVisible,
   borrarConRespaldo,

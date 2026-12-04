@@ -1082,7 +1082,7 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .boleto-folio { position: absolute; right: 14px; bottom: 8px; font-size: 19px; font-weight: 700; color: #5E1A8A; }
 @media print { .hoja-boletos { break-after: page; } .hoja-boletos:last-child { break-after: auto; } }
 
-/* ---------- Árbol (mi-equipo) ---------- */
+/* ---------- Árbol de equipo ---------- */
 .arbol-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; align-self: center; }
 .arbol .pestanas { margin-bottom: 14px; }
 .arbol-lienzo { background: var(--surface); border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; overflow: auto; max-height: 70vh; }
@@ -1471,7 +1471,6 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .pt-activa { color: var(--estado-activa); font-weight: 600; }
 .leyenda-estados { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; }
 .leyenda-estados .chip-estado { margin-left: 0; }
-.documento-mi-equipo { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
 /* ================= Rediseño: pestañas y caja ================= */
 
@@ -1933,15 +1932,11 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
   .periodo-comisiones, .resumen-comisiones { grid-template-columns: 1fr; }
 }
 
-/* ---------- Plan MW → Mudar árbol ---------- */
-.mudar-arbol { max-width: 720px; }
-.mudar-arbol .check { white-space: normal; margin: 8px 0; }
+/* ---------- Contadores (Plan MW → Personas del árbol) ---------- */
 .resumen-mudanza { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
 .resumen-mudanza div { border: 1px solid var(--mw-border); border-radius: 8px; padding: 8px 12px; }
 .resumen-mudanza dt { font-size: .8rem; color: var(--mw-text-muted); }
 .resumen-mudanza dd { margin: 2px 0 0; font-size: 1.05rem; }
-.mudar-arbol .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; max-height: 240px; overflow: auto; }
-.mudar-arbol .aviso-pendiente p { margin: 6px 0; }
 
 /* Plan MW → Personas del árbol */
 .contadores-personas { max-width: 720px; }

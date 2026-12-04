@@ -35,7 +35,7 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
   async function leer(f: File | undefined) {
     setError(null); setPlan(null); setResultado(null); setAvance(null);
     if (!f) return;
-    if (!miembros) { setError('Espera a que cargue el árbol de mi-equipo y vuelve a elegir el archivo.'); return; }
+    if (!miembros) { setError('Espera a que cargue el árbol de equipo y vuelve a elegir el archivo.'); return; }
     const r = leerClientes(await f.text());
     if ('error' in r) { setError(r.error); return; }
     setPlan(planearClientes(r.filas, personas));
@@ -47,7 +47,7 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
     setError(null); setAvance('Guardando…');
     const r = await aplicarClientes(db, conDefecto, listo, perfil, equipoActual(), (h, t) => setAvance(`Guardando… ${n(h)} de ${n(t)}`));
     if (!r.ok) { setError(r.error); return; }
-    setResultado(`Listo: ${n(r.nuevas)} nuevas y ${n(r.actualizadas)} actualizadas.${r.arbol ? ` El árbol NO se actualizó: ${r.arbol}` : r.avisoArbol ? ` El árbol quedó al día. ${r.avisoArbol}` : ' El árbol quedó al día.'} Ahora crea las cuentas de las que no tienen con "Crear cuentas".`);
+    setResultado(`Listo: ${n(r.nuevas)} nuevas y ${n(r.actualizadas)} actualizadas.${r.arbol ? ` El árbol NO se actualizó: ${r.arbol}` : ' El árbol quedó al día.'} Ahora crea las cuentas de las que no tienen con "Crear cuentas".`);
   }
 
   const c = plan?.clientes ?? [];
@@ -68,7 +68,7 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
           </label>
         </>
       )}
-      {!miembros && <p className="muted">Cargando árbol de mi-equipo…</p>}
+      {!miembros && <p className="muted">Cargando árbol de equipo…</p>}
       {plan && listo && !resultado && (
         <>
           <ul className="resumen-importacion">
@@ -78,7 +78,7 @@ function ModalImportar({ perfil, personas, miembros, onCerrar }: { perfil: Perfi
             <li><strong>{n(c.length - conInvito)}</strong> van con Celia</li>
           </ul>
           <p className="muted small">
-            Árbol de mi-equipo: {n(listo.arbol.nuevos)} se agregan, {n(listo.arbol.vinculados)} se ligan con su persona, {n(listo.arbol.cambianLider)} quedan debajo de quien la invitó
+            Árbol de equipo: {n(listo.arbol.nuevos)} se agregan, {n(listo.arbol.vinculados)} se ligan con su persona, {n(listo.arbol.cambianLider)} quedan debajo de quien la invitó
             {listo.arbol.ciclos ? ` · ${n(listo.arbol.ciclos)} se dejan donde están porque quedarían debajo de alguien de su propio equipo` : ''}.
             {listo.cambianLider ? ` En el portal, a ${n(listo.cambianLider)} que ya estaban les cambia su líder (la primera líder hacia arriba de quien la invitó).` : ''}
             {plan.invitoSinEncontrar ? ` ${n(plan.invitoSinEncontrar)} traen un "invitó" que no está en el archivo ni en BRILLO: van con Celia.` : ''}
