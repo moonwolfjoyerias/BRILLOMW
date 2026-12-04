@@ -292,17 +292,32 @@ export async function actualizarResumenes(
   const cuentas = await leerCuentasResumen(db);
   const hoy = opciones.hoy ?? new Date();
   const r = await escribirResumenes(db, armarResumenes(miembros, cuentas, hoy), { forzar: opciones.forzar, ahora: hoy.toISOString() });
-  if (r.recortados.length && opciones.registrar) {
-    await opciones.registrar('resumen_equipo_recortado', TEXTO_RECORTADOS(r.recortados)).catch(e => console.warn('No se pudo anotar en Actividad', e));
+  if (r.recortados.length) {
+    const texto = TEXTO_RECORTADOS(r.recortados);
+    // Sin quién registre (nadie con sesión): no se pierde en silencio.
+    if (!opciones.registrar) console.warn(`No se pudo anotar en Actividad (sin sesión): ${texto}`);
+    else await opciones.registrar('resumen_equipo_recortado', texto).catch(e => console.warn(`No se pudo anotar en Actividad: ${texto}`, e));
   }
   return r;
 }
 
 // ------------------------------------------------------------ segundo plano
 
-type Trabajo = (db: Firestore, miembros: Miembro[]) => Promise<unknown>;
-/** Lo pendiente, por base: los guardados de una base nunca pisan los de otra. */
-const pendientes = new Map<Firestore, { texto: string; reloj: ReturnType<typeof setTimeout> }>();
+type Trabajo = (db: Firestore, miembros: Miembro[], registrar?: RegistrarActividad) => Promise<unknown>;
+/**
+ * Lo pendiente, por base: los guardados de una base nunca pisan los de otra.
+ * `registrar` es quien registraba en Actividad al programarlo: si la sesión
+ * cambia o se cierra antes de que corra, lo pendiente no se queda sin quién
+ * anote (ver registroParaCorrer).
+ */
+const pendientes = new Map<Firestore, { texto: string; reloj: ReturnType<typeof setTimeout>; registrar?: RegistrarActividad }>();
+
+/**
+ * Quién anota en Actividad cuando el trabajo por fin corre: quien tenga la
+ * sesión EN ESE MOMENTO (las reglas de auditoría piden que el registro sea
+ * de la cuenta que escribe); si ya no hay sesión, quien la tenía al programarlo.
+ */
+export const registroParaCorrer = (alProgramar?: RegistrarActividad): RegistrarActividad | undefined => registroPorDefecto ?? alProgramar;
 
 /**
  * Después de cada guardado del árbol en MW: espera 5 s (los guardados
@@ -319,10 +334,11 @@ export function programarResumenes(db: Firestore, textoArbol: string, trabajo: T
       pendientes.delete(db);
       if (!p) return;
       Promise.resolve()
-        .then(() => trabajo(db, leerMiembros(p.texto)))
+        .then(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar)))
         .catch(e => console.warn('No se pudieron actualizar los resúmenes de equipo', e));
     }, espera);
-    pendientes.set(db, { texto: textoArbol, reloj });
+    // Quien registra ahora (o, si en este momento no hay nadie, quien ya estaba guardado).
+    pendientes.set(db, { texto: textoArbol, reloj, registrar: registroPorDefecto ?? antes?.registrar });
   } catch (e) {
     console.warn('No se pudieron programar los resúmenes de equipo', e);
   }
@@ -350,4 +366,4 @@ export const registroConPerfil = (db: Firestore, perfil: PerfilUsuario): Registr
   await setDoc(doc(db, 'auditoria', reg.id), reg);
 };
 
-const trabajoPorDefecto: Trabajo = (db, miembros) => actualizarResumenes(db, miembros, { registrar: registroPorDefecto });
+const trabajoPorDefecto: Trabajo = (db, miembros, registrar) => actualizarResumenes(db, miembros, { registrar });

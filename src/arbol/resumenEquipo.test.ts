@@ -40,6 +40,8 @@ import {
   actualizarResumenes,
   armarResumenes,
   cancelarResumenesProgramados,
+  fijarRegistroResumenes,
+  registroParaCorrer,
   COL_RESUMEN,
   COL_RESUMEN_META,
   escribirResumenes,
@@ -99,6 +101,7 @@ afterEach(() => {
   falsa.fallaLote = false;
   falsa.fallaLoteNumero = -1;
   cancelarResumenesProgramados();
+  fijarRegistroResumenes(undefined);
   vi.useRealTimers();
 });
 
@@ -369,10 +372,56 @@ describe('en segundo plano', () => {
     programarResumenes(baseB, JSON.stringify([{ id: 'b', fullName: 'Árbol B', leaderId: null }]), trabajo);
     await vi.advanceTimersByTimeAsync(3000);           // A cumple sus 5 s
     expect(trabajo).toHaveBeenCalledTimes(1);
-    expect(trabajo.mock.calls[0] as unknown[]).toEqual([baseA, [expect.objectContaining({ fullName: 'Árbol A' })]]);
+    expect(trabajo.mock.calls[0] as unknown[]).toEqual([baseA, [expect.objectContaining({ fullName: 'Árbol A' })], undefined]);
     await vi.advanceTimersByTimeAsync(2000);           // B cumple los suyos
     expect(trabajo).toHaveBeenCalledTimes(2);
-    expect(trabajo.mock.calls[1] as unknown[]).toEqual([baseB, [expect.objectContaining({ fullName: 'Árbol B' })]]);
+    expect(trabajo.mock.calls[1] as unknown[]).toEqual([baseB, [expect.objectContaining({ fullName: 'Árbol B' })], undefined]);
+  });
+
+  it('la sesión cambia antes de que corra: anota quien tiene la sesión al correr (Codex P1)', async () => {
+    vi.useFakeTimers();
+    const ana = vi.fn(async () => undefined);
+    const bety = vi.fn(async () => undefined);
+    const trabajo = vi.fn(async () => undefined);
+    fijarRegistroResumenes(ana);
+    programarResumenes(db, '[]', trabajo);
+    fijarRegistroResumenes(undefined);                   // React limpia el efecto…
+    fijarRegistroResumenes(bety);                        // …y entra la cuenta nueva
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((trabajo.mock.calls[0] as unknown[])[2]).toBe(bety);
+  });
+
+  it('se cierra la sesión antes de que corra: no se queda sin quién anote (usa quien lo programó) (Codex P1)', async () => {
+    vi.useFakeTimers();
+    const ana = vi.fn(async () => undefined);
+    const trabajo = vi.fn(async () => undefined);
+    fijarRegistroResumenes(ana);
+    programarResumenes(db, '[]', trabajo);
+    fijarRegistroResumenes(undefined);                   // cerró sesión
+    programarResumenes(db, '[]', trabajo);               // otro guardado sin sesión: no borra a quien ya estaba
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(trabajo).toHaveBeenCalledTimes(1);
+    expect((trabajo.mock.calls[0] as unknown[])[2]).toBe(ana);
+    expect(registroParaCorrer(undefined)).toBeUndefined();
+  });
+
+  it('el trabajo real anota el recorte con ese registro; sin ninguno, avisa con el texto (no se pierde en silencio)', async () => {
+    falsa.docs.set('personas/c-grande', { nombre: 'Líder', apellidos: 'Grande' });
+    const l: Miembro[] = [{ id: 'G', fullName: 'G', leaderId: null, portalPersonaId: 'c-grande', pointsHistory: { [NOV]: { p1: 1, p2: 1 } } }];
+    for (let i = 0; i < 4000; i++) l.push({ id: `g${i}`, fullName: `g${i}`, leaderId: 'G', pointsHistory: Object.fromEntries(['2026-07', '2026-08', '2026-09', '2026-10', NOV, DIC].map(mk => [mk, { p1: 1, p2: 1 }])) });
+    vi.useFakeTimers({ now: HOY });
+    const ana = vi.fn(async () => undefined);
+    fijarRegistroResumenes(ana);
+    programarResumenes(db, JSON.stringify(l));
+    fijarRegistroResumenes(undefined);
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(ana).toHaveBeenCalledWith('resumen_equipo_recortado', expect.stringContaining('Líder Grande')));
+    vi.useRealTimers();
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await actualizarResumenes(db, l, { hoy: HOY, forzar: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/No se pudo anotar en Actividad \(sin sesión\):.*Líder Grande/));
+    warn.mockRestore();
   });
 
   it('si el trabajo falla: solo console.warn (no lanza)', async () => {
