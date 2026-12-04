@@ -36,6 +36,18 @@ import { INICIO_PUNTOS_BRILLO, type CompraParaPuntos } from '../compras/puntos';
 import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
 import type { Guardar } from './ArbolEditar';
 import { MarcoModal, useEnvio } from './Modal';
+import { pts } from './ArbolDetalle';
+import { etiquetaMes } from '../arbol/modelo';
+import {
+  borrarConRespaldo,
+  filasSinCuenta,
+  idsSeguras,
+  MESES_SIN_CUENTA,
+  TEXTO_CONFIRMAR_BORRAR,
+  TEXTO_POSIBLE_REPETIDA,
+  TEXTO_TIENE_PUNTOS,
+  type FilaSinCuenta
+} from '../arbol/soloCuentas';
 
 const n = (x: number) => x.toLocaleString('es-MX');
 const FILTROS: [FiltroPersonas, string][] = [['todas', 'Todas'], ['sin-cuenta', 'Sin cuenta'], ['nombre-distinto', 'Nombre distinto'], ['vinculadas', 'Vinculadas']];
@@ -61,8 +73,21 @@ function mesesBrillo(hoy = new Date()): string[] {
 
 type Pendiente = { miembro: Miembro; cuentaNueva: string; resumen: ResumenCambio };
 
-export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guardar: Guardar }) {
+/** Las cuentas de la página (personas/), en vivo: las mismas para "Personas del árbol" y "Árbol completo". */
+export function useCuentasPagina(): { estado: 'cargando' | 'error' } | { estado: 'listo'; cuentas: Map<string, CuentaPagina> } {
   const personas = usePersonasAdmin(db, false);
+  const cuentas = useMemo(() => {
+    if (personas.estado !== 'listo') return null;
+    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja' }]));
+  }, [personas]);
+  if (personas.estado === 'error') return { estado: 'error' };
+  if (!cuentas) return { estado: 'cargando' };
+  return { estado: 'listo', cuentas };
+}
+
+export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miembros: Miembro[]; guardar: Guardar; abrirBorrar?: boolean }) {
+  const personas = useCuentasPagina();
+  const [borrar, setBorrar] = useState(abrirBorrar);
   const [filtro, setFiltro] = useState<FiltroPersonas>('todas');
   const [busca, setBusca] = useState('');
   const [elegir, setElegir] = useState<Miembro | null>(null);
@@ -72,10 +97,7 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
   const [pendienteLider, setPendienteLider] = useState<ResumenLider | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
 
-  const cuentas = useMemo(() => {
-    if (personas.estado !== 'listo') return new Map<string, CuentaPagina>();
-    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja' }]));
-  }, [personas]);
+  const cuentas = useMemo(() => (personas.estado === 'listo' ? personas.cuentas : new Map<string, CuentaPagina>()), [personas]);
   const filas = useMemo(() => filasPersonasArbol(miembros, cuentas), [miembros, cuentas]);
 
   if (personas.estado === 'cargando') return <p className="muted">Cargando las cuentas de la página…</p>;
@@ -156,11 +178,13 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
 
   const ocupado = !!(elegir || pendiente || moverLider || pendienteLider);
 
+  if (borrar) return <BorrarSinCuenta miembros={miembros} cuentas={cuentas} guardar={guardar} onRegresar={() => setBorrar(false)} />;
+
   return (
     <div className="personas-arbol">
       <p className="muted small">
         Todas las personas del árbol y la cuenta de la página con la que están vinculadas. Sus compras en BRILLO le suman puntos a la persona del árbol
-        con la que está su cuenta. Aquí no se borra ni se junta a nadie.
+        con la que está su cuenta. Aquí no se junta a nadie, y solo se borra con "Borrar personas sin cuenta" (nunca las cuentas de la página).
       </p>
       <dl className="resumen-mudanza contadores-personas">
         <div><dt>Total</dt><dd>{n(c.total)}</dd></div>
@@ -168,6 +192,11 @@ export function PersonasArbol({ miembros, guardar }: { miembros: Miembro[]; guar
         <div><dt>Sin cuenta</dt><dd className="texto-peligro">{n(c.sinCuenta)}</dd></div>
         <div><dt>Nombre distinto</dt><dd className="texto-alerta">{n(c.nombreDistinto)}</dd></div>
       </dl>
+      {c.sinCuenta > 0 && (
+        <div className="acciones izquierda">
+          <button className="btn peligro" onClick={() => { setError(null); setAviso(null); setBorrar(true); }}>Borrar personas sin cuenta</button>
+        </div>
+      )}
       <div className="filtros-estadisticas no-fija">
         <label className="campo"><span>Buscar</span><input type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nombre, código o usuario" /></label>
         <label className="campo"><span>Mostrar</span>
@@ -412,5 +441,135 @@ export function ConfirmarLider({ resumen, enviando, error, onCancelar, onConfirm
         <button type="button" className="btn primario" disabled={enviando} onClick={onConfirmar}>{enviando ? 'Guardando…' : 'Sí, cambiar'}</button>
       </div>
     </MarcoModal>
+  );
+}
+
+// ------------------------------------------------------------ Borrar personas sin cuenta (solo Administración)
+
+/** Lista de las personas sin cuenta, con casillas (todas desmarcadas al inicio). */
+export function BorrarSinCuenta({ miembros, cuentas, guardar, onRegresar, marcadasAlInicio }: {
+  miembros: Miembro[];
+  cuentas: Map<string, CuentaPagina>;
+  guardar: Guardar;
+  onRegresar: () => void;
+  /** Solo para vistas previas: casillas ya marcadas. */
+  marcadasAlInicio?: string[];
+}) {
+  const filas = useMemo(() => filasSinCuenta(miembros, cuentas), [miembros, cuentas]);
+  const [marcadas, setMarcadas] = useState<Set<string>>(() => new Set(marcadasAlInicio ?? []));
+  const [confirmar, setConfirmar] = useState(false);
+  const [resultado, setResultado] = useState<string | null>(null);
+  const { enviando, error, setError, enviar } = useEnvio();
+  // Solo cuentan las marcadas que siguen en la lista (sin cuenta).
+  const elegidas = filas.filter(f => marcadas.has(f.miembro.id));
+  const seguras = idsSeguras(filas);
+  const conPuntos = filas.filter(f => f.tienePuntos).length;
+  const repetidas = filas.filter(f => f.posibleRepetida).length;
+  const alternar = (id: string) => setMarcadas(m => { const x = new Set(m); if (x.has(id)) x.delete(id); else x.add(id); return x; });
+
+  const borrar = () =>
+    void enviar(async () => {
+      const r = await borrarConRespaldo({
+        miembros,
+        ids: elegidas.map(f => f.miembro.id),
+        cuentas,
+        guardar: (cambiar, tipo, accion, descripcion) => guardar(cambiar, tipo, accion, descripcion)
+      });
+      if (!r.ok) return r.error;
+      setConfirmar(false);
+      setMarcadas(new Set());
+      setResultado(r.mensaje);
+      return null;
+    });
+
+  return (
+    <div className="personas-arbol borrar-sin-cuenta">
+      <div className="acciones izquierda"><button className="btn" onClick={onRegresar} disabled={enviando}>‹ Regresar a Personas del árbol</button></div>
+      <h3>Borrar personas sin cuenta</h3>
+      <p className="muted small">
+        Personas del árbol que no tienen cuenta de la página. Revisa cada una: si tiene puntos o se parece a alguien con cuenta, mejor vincúlala con
+        "Cambiar cuenta". Las cuentas de la página nunca se borran.
+      </p>
+      <dl className="resumen-mudanza contadores-personas">
+        <div><dt>Sin cuenta</dt><dd>{n(filas.length)}</dd></div>
+        <div><dt>Con puntos</dt><dd className="texto-alerta">{n(conPuntos)}</dd></div>
+        <div><dt>Posibles repetidas</dt><dd className="texto-peligro">{n(repetidas)}</dd></div>
+        <div><dt>Marcadas</dt><dd>{n(elegidas.length)}</dd></div>
+      </dl>
+      {resultado && <p className="aviso-ok" role="status">{resultado}</p>}
+      {error && !confirmar && <p className="error" role="alert">{error}</p>}
+      <div className="acciones izquierda">
+        <button className="btn" disabled={enviando || !seguras.size} onClick={() => setMarcadas(new Set(seguras))}>Marcar las que no tienen puntos ni posible repetida</button>
+        <button className="btn" disabled={enviando || !marcadas.size} onClick={() => setMarcadas(new Set())}>Desmarcar todas</button>
+        <button className="btn peligro" disabled={enviando || !elegidas.length} onClick={() => { setError(null); setResultado(null); setConfirmar(true); }}>
+          Borrar {n(elegidas.length)} {elegidas.length === 1 ? 'persona' : 'personas'}
+        </button>
+      </div>
+      {!filas.length ? (
+        <p className="muted">Todas las personas del árbol tienen cuenta.</p>
+      ) : (
+        <div className="tabla-desplazable">
+          <table className="tabla">
+            <thead>
+              <tr>
+                <th></th><th>Persona en el árbol</th><th>Código</th><th>Líder</th><th>Directas</th>
+                {MESES_SIN_CUENTA.map(mk => <th key={mk} className="num">{etiquetaMes(mk)}</th>)}
+                <th className="num">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filas.map(f => <FilaBorrar key={f.miembro.id} f={f} marcada={marcadas.has(f.miembro.id)} alternar={alternar} deshabilitada={enviando} />)}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {confirmar && (
+        <ConfirmarBorrar elegidas={elegidas.map(f => f.miembro)} enviando={enviando} error={error} onCancelar={() => { setConfirmar(false); setError(null); }} onConfirmar={borrar} />
+      )}
+    </div>
+  );
+}
+
+export function ConfirmarBorrar({ elegidas, enviando, error, onCancelar, onConfirmar }: {
+  elegidas: Miembro[];
+  enviando: boolean;
+  error: string | null;
+  onCancelar: () => void;
+  onConfirmar: () => void;
+}) {
+  return (
+    <MarcoModal titulo="¿Borrar del árbol?" onCerrar={onCancelar} enviando={enviando} sinConfirmar>
+      <p>Se borrarán <strong>{n(elegidas.length)}</strong> {elegidas.length === 1 ? 'persona' : 'personas'}:</p>
+      <ul className="lista-borrar">
+        {elegidas.map(m => <li key={m.id}>{m.fullName || '(sin nombre)'}{m.clientCode ? <span className="mono muted small"> {m.clientCode}</span> : null}</li>)}
+      </ul>
+      <div className="aviso-pendiente"><p>{TEXTO_CONFIRMAR_BORRAR}</p></div>
+      <p className="muted small">Antes de borrar se bajará a esta computadora un respaldo del árbol completo (.json). Si no se puede bajar, no se borra nada.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {/* Fila propia (sin AccionesModal, que quita "Cancelar"). */}
+      <div className="acciones">
+        <button type="button" className="btn" disabled={enviando} onClick={onCancelar}>Cancelar</button>
+        <button type="button" className="btn peligro" disabled={enviando} onClick={onConfirmar}>{enviando ? 'Respaldando y borrando…' : 'Sí, borrar'}</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+function FilaBorrar({ f, marcada, alternar, deshabilitada }: { f: FilaSinCuenta; marcada: boolean; alternar: (id: string) => void; deshabilitada: boolean }) {
+  const r = f.posibleRepetida;
+  return (
+    <tr className={f.tienePuntos ? 'fila-con-puntos' : ''}>
+      <td><input type="checkbox" aria-label={`Marcar a ${f.miembro.fullName}`} checked={marcada} disabled={deshabilitada} onChange={() => alternar(f.miembro.id)} /></td>
+      <td>
+        <strong>{f.miembro.fullName || '(sin nombre)'}</strong>
+        {f.tienePuntos && <span className="chip pendiente linea-aviso">{TEXTO_TIENE_PUNTOS}</span>}
+        {r && <span className="texto-peligro small linea-aviso">{TEXTO_POSIBLE_REPETIDA(r.cuenta.nombre, r.miembro.clientCode || r.cuenta.usuario)}</span>}
+      </td>
+      <td className="mono">{f.miembro.clientCode || '—'}</td>
+      <td>{f.lider?.fullName ?? <span className="muted">—</span>}</td>
+      <td className="num">{f.directas}</td>
+      {f.porMes.map(x => <td key={x.mk} className="num">{x.puntos ? pts(x.puntos) : <span className="muted">0</span>}</td>)}
+      <td className="num"><strong>{pts(f.total)}</strong></td>
+    </tr>
   );
 }

@@ -57,6 +57,7 @@ import {
   type Conexiones
 } from './fuente';
 import { cambiarArbol } from './acciones';
+import { borradoSinCuenta } from './soloCuentas';
 import { guardadoCambioLider, resumenCambioLider, MENSAJE_VINCULO_CAMBIO } from './personasArbol';
 import { comisionesDelMes, fijarPagado, fijarRangoManual, leerMiembros, lideres, rangoDelMes, type Miembro } from './modelo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -298,6 +299,44 @@ describe('espejo a mi-equipo', () => {
     const act = [...c.mw.docs.entries()].find(([k]) => k.startsWith('auditoria/'))?.[1];
     expect(act).toMatchObject({ accion: 'cambiar_lider' });
     expect(String(act?.descripcion)).toContain('Árbol: Lidia ahora depende de Zoe Herrera (en el árbol: ZOE H)');
+  });
+
+  it('borrar sin cuenta: un solo guardado; Actividad con los nombres y códigos borrados', async () => {
+    const { c, con } = conexiones();
+    const arbol: Miembro[] = [
+      { id: 'R', fullName: 'Rosa', leaderId: null, clientCode: 'MW1', portalPersonaId: 'pR' },
+      { id: 'S', fullName: 'Sara', leaderId: 'R', clientCode: '010' },
+      { id: 'A', fullName: 'Ana', leaderId: 'S', clientCode: 'MW3', portalPersonaId: 'pA' }
+    ];
+    enEquipo(c, arbol);
+    c.mw.docs.set('brilloArbol/arbol', { value: JSON.stringify(arbol) });
+    const cuentas = new Map(['pR', 'pA'].map(id => [id, { id, nombre: id, usuario: id, activa: true }]));
+    const b = borradoSinCuenta(['S'], new Map(), cuentas);
+    expect(await cambiarArbol(c.mw as never, b.cambiar, 'arbol', PERFIL, 'Caja 1', { accion: 'borrar_sin_cuenta', descripcion: b.descripcion }, { conexiones: con })).toMatchObject({ ok: true });
+    const l = lista(c.mw, 'brilloArbol/arbol');
+    expect(l.map(m => m.id)).toEqual(['R', 'A']);
+    expect(l.find(m => m.id === 'A')!.leaderId).toBe('R');
+    const act = [...c.mw.docs.entries()].filter(([k]) => k.startsWith('auditoria/')).map(([, v]) => v);
+    expect(act).toHaveLength(1);
+    expect(act[0]).toMatchObject({ accion: 'borrar_sin_cuenta' });
+    expect(String(act[0].descripcion)).toContain('Árbol: se borraron 1 persona(s) sin cuenta: Sara (010)');
+  });
+
+  it('borrar sin cuenta: si hay error no se guarda nada (ni Actividad)', async () => {
+    const { c, con } = conexiones();
+    const arbol: Miembro[] = [
+      { id: 'R', fullName: 'Rosa', leaderId: null, portalPersonaId: 'pR' },
+      { id: 'S', fullName: 'Sara', leaderId: 'R', portalPersonaId: 'pS' }
+    ];
+    enEquipo(c, arbol);
+    c.mw.docs.set('brilloArbol/arbol', { value: JSON.stringify(arbol) });
+    const antes = JSON.stringify([...c.mw.docs, ...c.equipo.docs]);
+    // Sara ya tiene cuenta en el árbol más reciente: nadie se puede borrar → error.
+    const cuentas = new Map(['pR', 'pS'].map(id => [id, { id, nombre: id, usuario: id, activa: true }]));
+    const b = borradoSinCuenta(['S'], new Map(), cuentas);
+    const r = await cambiarArbol(c.mw as never, b.cambiar, 'arbol', PERFIL, 'Caja 1', { accion: 'borrar_sin_cuenta', descripcion: b.descripcion }, { conexiones: con });
+    expect(r).toEqual({ ok: false, error: 'No se borró a nadie: Sara (ya tiene cuenta).' });
+    expect(JSON.stringify([...c.mw.docs, ...c.equipo.docs])).toBe(antes);
   });
 
   it('la contraseña (soloMiEquipo) se guarda solo en mi-equipo', async () => {
