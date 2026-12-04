@@ -54,7 +54,7 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
   const [editarPremio, setEditarPremio] = useState(false);
 
   const arbol = useArbol();
-  // Boletos ganados el mes pasado: del árbol de mi-equipo (la verdad) para
+  // Boletos ganados el mes pasado: del árbol de equipo (la verdad) para
   // quien esté en él; si no, los que congeló el cierre mensual de la página.
   const ganados = useMemo(() => {
     if (personas.estado !== 'listo' || arbol.estado === 'cargando') return null;
@@ -212,7 +212,7 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
         ))}
 
       <h2>Boletos de {nombreMes(mesPasado)}</h2>
-      <p className="muted small">Sorteo oficial: {fechaSorteo(mesPasado)}. Son los boletos que se ganaron ese mes con los puntos del árbol de mi-equipo (1 al llegar a 3,000 y 1 más por cada 1,000).</p>
+      <p className="muted small">Sorteo oficial: {fechaSorteo(mesPasado)}. Son los boletos que se ganaron ese mes con los puntos del árbol de equipo (1 al llegar a 3,000 y 1 más por cada 1,000).</p>
       {!resumen.length ? (
         <p className="muted small">{ganados && ganados.length ? 'Asignando folios…' : 'Nadie ganó boletos el mes pasado.'}</p>
       ) : (

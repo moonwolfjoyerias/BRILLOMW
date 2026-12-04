@@ -1,4 +1,4 @@
-// Plan MW con los datos del árbol de mi-equipo (la verdad para rangos,
+// Plan MW con los datos del árbol de equipo (la verdad para rangos,
 // comisiones y boletos): quién está cerca de subir de rango, quién subió en
 // el mes, el bono por rango de la primera vez que se logra y el vínculo de
 // cada persona del árbol con su cuenta de la página.

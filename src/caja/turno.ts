@@ -54,6 +54,8 @@ export interface AjusteVentaCorte {
   folio: string;
   por: string;
   en: string;
+  /** 'anulacion' = el ticket completo se anuló (se le devolvió todo). Sin él: edición. */
+  tipo?: 'anulacion';
   diferencia: {
     piezas: number;
     total: number;

@@ -440,6 +440,7 @@ textarea {
 .t-fila > span:last-child { white-space: nowrap; }
 .t-fuerte { font-weight: 800; font-size: 16px; }
 .t-sangria { padding-left: 12px; }
+.t-chico { font-size: 0.85em; }
 .t-art { margin-bottom: 4px; }
 .t-barras { width: 60mm; height: 12mm; display: block; margin: 0 auto 2px; }
 .t-aviso { margin: 0 0 6px; text-align: center; font-size: 12px; }
@@ -1081,7 +1082,7 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .boleto-folio { position: absolute; right: 14px; bottom: 8px; font-size: 19px; font-weight: 700; color: #5E1A8A; }
 @media print { .hoja-boletos { break-after: page; } .hoja-boletos:last-child { break-after: auto; } }
 
-/* ---------- Árbol (mi-equipo) ---------- */
+/* ---------- Árbol de equipo ---------- */
 .arbol-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; align-self: center; }
 .arbol .pestanas { margin-bottom: 14px; }
 .arbol-lienzo { background: var(--surface); border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; overflow: auto; max-height: 70vh; }
@@ -1470,7 +1471,6 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .pt-activa { color: var(--estado-activa); font-weight: 600; }
 .leyenda-estados { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; }
 .leyenda-estados .chip-estado { margin-left: 0; }
-.documento-mi-equipo { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
 /* ================= Rediseño: pestañas y caja ================= */
 
@@ -1932,10 +1932,29 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
   .periodo-comisiones, .resumen-comisiones { grid-template-columns: 1fr; }
 }
 
-/* ---------- Plan MW → Mudar árbol ---------- */
-.mudar-arbol { max-width: 720px; }
-.mudar-arbol .check { white-space: normal; margin: 8px 0; }
+/* ---------- Contadores (Plan MW → Personas del árbol) ---------- */
 .resumen-mudanza { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
 .resumen-mudanza div { border: 1px solid var(--mw-border); border-radius: 8px; padding: 8px 12px; }
 .resumen-mudanza dt { font-size: .8rem; color: var(--mw-text-muted); }
 .resumen-mudanza dd { margin: 2px 0 0; font-size: 1.05rem; }
+
+/* Plan MW → Personas del árbol */
+.contadores-personas { max-width: 720px; }
+.contadores-personas .texto-peligro { color: var(--danger); }
+.contadores-personas .texto-alerta { color: var(--alerta); }
+.lista-cuentas { list-style: none; margin: 10px 0 0; padding: 0; max-height: 360px; overflow: auto; display: grid; gap: 6px; }
+.lista-cuentas .opcion-cuenta { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; white-space: normal; }
+.lista-cuentas .opcion-cuenta .chip { margin-left: 4px; }
+.cambio-cuenta { font-size: 1.05rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 14px; }
+.personas-arbol .aviso-pendiente ul, .modal .aviso-pendiente ul { margin: 6px 0; padding-left: 18px; }
+.modal .aviso-pendiente p { margin: 6px 0 0; }
+.lista-cuentas .opcion-cuenta .linea { display: block; margin-top: 2px; font-weight: normal; }
+.lista-cuentas .opcion-cuenta.elegida { border-color: var(--mw-purple); background: var(--mw-lilac-soft); }
+.lista-cuentas .opcion-cuenta.fuera-del-arbol:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* Plan MW → Borrar personas sin cuenta / Árbol completo solo con cuentas */
+.borrar-sin-cuenta .fila-con-puntos td { background: var(--mw-gold-soft); }
+.borrar-sin-cuenta .linea-aviso { display: block; width: fit-content; margin-top: 4px; }
+.borrar-sin-cuenta .texto-peligro { color: var(--danger); font-weight: 600; }
+.modal .lista-borrar { max-height: 220px; overflow: auto; margin: 6px 0 12px; padding-left: 20px; }
+.vista-arbol .aviso-ocultas { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

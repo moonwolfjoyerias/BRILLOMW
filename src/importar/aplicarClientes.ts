@@ -1,5 +1,5 @@
 // Escribe la importación de clientes de Aronium: personas (y su parte
-// financiera las nuevas) en lotes, el árbol de mi-equipo en una transacción
+// financiera las nuevas) en lotes, el árbol de equipo en una transacción
 // y un registro en Actividad. Las cuentas (usuario y contraseña) se crean
 // después, una por una, con crearCuentasFaltantes().
 import { doc, runTransaction, setDoc, writeBatch, type Firestore } from '../datos/firestore';
@@ -71,7 +71,7 @@ export async function aplicarClientes(
   perfil: PerfilUsuario,
   equipo: string,
   alAvanzar: (hechos: number, total: number) => void = () => {}
-): Promise<{ ok: true; nuevas: number; actualizadas: number; arbol: string | null; avisoArbol: string | null } | { ok: false; error: string }> {
+): Promise<{ ok: true; nuevas: number; actualizadas: number; arbol: string | null } | { ok: false; error: string }> {
   const ahora = new Date();
   type Escritura = { id: string; nuevo: Doc | null; financiero: Doc | null; cambio: Doc | null };
   const escrituras: Escritura[] = [];
@@ -136,10 +136,9 @@ export async function aplicarClientes(
     { accion: 'importar_clientes_aronium', descripcion: `Árbol actualizado con los clientes de Aronium (quién invitó a quién)` }
   );
   const arbol = r.ok ? null : r.error;
-  const avisoArbol = r.ok ? r.aviso : null;
   const reg = nuevoRegistroActividad(perfil, 'personas', 'importar_clientes_aronium', conOrigen(`Importación de clientes de Aronium: ${nuevas} nuevas, ${actualizadas} actualizadas`, equipo), equipo, ahora);
   await setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
-  return { ok: true, nuevas, actualizadas, arbol, avisoArbol };
+  return { ok: true, nuevas, actualizadas, arbol };
 }
 
 export interface CuentaCreada { personaId: string; nombre: string; usuario: string; password: string }

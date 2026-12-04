@@ -9,7 +9,7 @@
 // - TaxNumber ("MW25…") es solo una etiqueta para buscarla (ya no es su usuario).
 // - PlotIdentification = fecha de nacimiento.
 // - AdditionalStreetName = quién la invitó (nombre o número de cliente). En
-//   el árbol de mi-equipo queda debajo de quien la invitó; su líder del
+//   el árbol de equipo queda debajo de quien la invitó; su líder del
 //   portal es la primera líder hacia arriba. Sin nadie → Celia Escamilla.
 import { leerCsv } from './aronium';
 import { normalizarNombre, nuevoId, type Miembro } from '../arbol/modelo';
@@ -193,7 +193,7 @@ export function lideresPortal(
 export interface CambiosArbol { nuevos: number; vinculados: number; cambianLider: number; ciclos: number }
 
 /**
- * Pone a cada clienta en el árbol de mi-equipo, debajo de quien la invitó.
+ * Pone a cada clienta en el árbol de equipo, debajo de quien la invitó.
  * Cambia la lista que recibe. `personas`: id de persona, nombre, etiqueta MW,
  * número de Aronium e id de persona de quien la invitó.
  */

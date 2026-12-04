@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularCorte, metodosDelCorte, diferenciaCierre, sumarCortes, textoDiferencia, validarMovimiento } from './corte';
+import { calcularCorte, metodosDelCorte, diferenciaCierre, sumarCortes, textoDiferencia, totalEdicionesEfectivo, validarMovimiento } from './corte';
 import type { AjusteVentaCorte, MovimientoEfectivo } from './turno';
 
 const tot = (total: number, extra: Partial<Record<string, number>> = {}) => ({
@@ -13,12 +13,12 @@ const ventas = [
   { folio: '26-200-000003', totales: tot(200), pagos: [{ metodo: 'efectivo' as const, monto: 100, referencia: null }, { metodo: 'transferencia' as const, monto: 100, referencia: 'T9' }], cambio: 0, cliente: publico, estado: 'completada' as const }
 ];
 const mov = (tipo: 'retiro' | 'ingreso', monto: number): MovimientoEfectivo => ({ id: tipo + monto, tipo, monto, motivo: 'x', por: { uid: 'u', nombre: 'n', rol: 'encargado' }, fecha: '' });
-const ajuste = (fechaVenta: string, total: number, efectivo: number): AjusteVentaCorte => ({
+const ajuste = (fechaVenta: string, total: number, efectivo: number, porMetodo: Record<string, number> = { efectivo }, folio = '26-200-000001'): AjusteVentaCorte => ({
   id: 'ajuste-1',
   fechaDia: '2026-12-02',
   fechaVenta,
   caja: 'caja1',
-  folio: '26-200-000001',
+  folio,
   por: 'Admin',
   en: '2026-12-02T12:00:00.000Z',
   diferencia: {
@@ -34,7 +34,7 @@ const ajuste = (fechaVenta: string, total: number, efectivo: number): AjusteVent
     totalPublico: total,
     cambioEntregado: 0,
     excedenteASaldo: 0,
-    porMetodo: { efectivo }
+    porMetodo
   }
 });
 
@@ -67,17 +67,99 @@ describe('corte de caja', () => {
     expect(c).toMatchObject({ ventas: 0, total: 0, efectivoEsperado: 500, primerFolio: null });
   });
 
-  it('lleva la corrección retroactiva al corte de edición sin volver a afectar el efectivo', () => {
-    const r = calcularCorte({ fondoInicial: 100, movimientos: [mov('retiro', 20)] }, [], [ajuste('2026-12-01', -20, -20)]);
+  it('lleva la corrección retroactiva al corte del día de edición, también en el efectivo', () => {
+    // Regla nueva: el reembolso en efectivo baja el esperado de hoy sin registrar Salida.
+    const r = calcularCorte({ fondoInicial: 100, movimientos: [] }, [], [ajuste('2026-12-01', -20, -20)]);
     expect(r).toMatchObject({ total: -20, piezas: -1, ajustesEdicion: 1, efectivoEsperado: 80 });
     expect(r.porMetodo.efectivo).toMatchObject({ monto: -20, pagos: 0 });
   });
 
-  it('no descuenta dos veces un reembolso ya registrado al editar una venta del mismo día', () => {
+  it('edición del mismo día: no descuenta dos veces (la venta ya trae sus pagos nuevos) y no hace falta Salida', () => {
+    // La venta se cobró en 100 y se editó a 80: ya trae 80 en efectivo; el ajuste −20 solo se lista.
     const venta = { ...ventas[0], folio: '26-200-000004', totales: tot(80), pagos: [{ metodo: 'efectivo' as const, monto: 80, referencia: null }] };
-    const r = calcularCorte({ fondoInicial: 0, movimientos: [mov('retiro', 20)] }, [venta], [ajuste('2026-12-02', -20, -20)]);
+    const r = calcularCorte({ fondoInicial: 0, movimientos: [] }, [venta], [ajuste('2026-12-02', -20, -20, undefined, '26-200-000004')]);
     expect(r).toMatchObject({ total: 80, efectivoEsperado: 80, ajustesEdicion: 1 });
+    expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000004', monto: -20 }]);
     expect(sumarCortes([r]).efectivoEsperado).toBe(80);
+  });
+
+  describe('ediciones: la diferencia de cada forma de pago va al corte del día de edición (también el efectivo)', () => {
+    const efectivo = (monto: number, folio = '26-200-000010') => ({ ...ventas[0], folio, totales: tot(monto), pagos: [{ metodo: 'efectivo' as const, monto, referencia: null }] });
+    const base = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)]);
+
+    it('a) mismo día, baja el efectivo 191.60 → el esperado baja 191.60', () => {
+      // Antes de editar: 500 en efectivo. Después: la venta trae 308.40.
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(308.4)], [ajuste('2026-12-02', -191.6, -191.6, undefined, '26-200-000010')]);
+      expect(base.efectivoEsperado - r.efectivoEsperado).toBeCloseTo(191.6, 2);
+      expect(r.efectivoEsperado).toBe(1308.4);
+      expect(totalEdicionesEfectivo(r)).toBe(-191.6);
+    });
+
+    it('b) ticket de otro día que baja el efectivo → baja el esperado de hoy', () => {
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)], [ajuste('2026-11-28', -191.6, -191.6, undefined, '26-200-000001')]);
+      expect(r.efectivoEsperado).toBe(1308.4);
+      expect(r.porMetodo.efectivo.monto).toBe(308.4);
+      expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000001', monto: -191.6 }]);
+    });
+
+    it('c) pasa de efectivo a tarjeta → baja el esperado y sube tarjeta', () => {
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)], [ajuste('2026-11-28', 0, -200, { efectivo: -200, tarjeta: 200 })]);
+      expect(r.efectivoEsperado).toBe(1300);
+      expect(r.porMetodo.tarjeta.monto).toBe(200);
+      expect(r.total).toBe(500);
+    });
+
+    it('d) sube el efectivo → sube el esperado', () => {
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)], [ajuste('2026-11-28', 150, 150)]);
+      expect(r.efectivoEsperado).toBe(1650);
+    });
+
+    it('e) caso real del 4-dic: fondo 2650, efectivo 1502.40, salida 144, edición del mismo día −191.60 → 4008.40', () => {
+      // 1502.40 es el efectivo de las ventas ya con el ticket editado (antes eran 1694.00).
+      const v = [efectivo(1000, '26-200-000020'), efectivo(502.4, '26-200-000021')];
+      const r = calcularCorte({ fondoInicial: 2650, movimientos: [mov('retiro', 144)] }, v, [ajuste('2026-12-02', -191.6, -191.6, undefined, '26-200-000021')]);
+      expect(r.porMetodo.efectivo.monto).toBe(1502.4);
+      expect(r.efectivoEsperado).toBe(4008.4);
+      // Los renglones del ticket cuadran: fondo + ventas antes de editar + entradas − salidas + editados = esperado.
+      expect(r.fondoInicial + (r.porMetodo.efectivo.monto - totalEdicionesEfectivo(r)) + r.ingresos - r.retiros + totalEdicionesEfectivo(r)).toBeCloseTo(4008.4, 2);
+      expect(r.porMetodo.efectivo.monto - totalEdicionesEfectivo(r)).toBeCloseTo(1694, 2);
+    });
+
+    it('anular un ticket de otro día pagado en efectivo: baja el esperado de hoy UNA sola vez y se marca "anulado"', () => {
+      // La app pide "Devuelve $X en efectivo de la caja": ese dinero sale hoy. La venta original contó en su día.
+      const anul = { ...ajuste('2026-11-28', -500, -500, undefined, '26-200-000001'), tipo: 'anulacion' as const };
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500)], [anul]);
+      expect(r.efectivoEsperado).toBe(1000);          // 1000 + 500 − 500 (no 1000 − 500 − 500)
+      expect(r.porMetodo.efectivo.monto).toBe(0);
+      expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000001', monto: -500, anulado: true }]);
+    });
+
+    it('anular el mismo día: cuadra con el dinero real (se cobró 300 y se devolvió 300 → no cambia la caja)', () => {
+      // Caja real: fondo 1000 + A 500 + B 300 (cobro) − B 300 (devolución) = 1500.
+      const b = { ...efectivo(300, '26-200-000011'), estado: 'cancelada' as const };
+      const anul = { ...ajuste('2026-12-02', -300, -300, undefined, '26-200-000011'), tipo: 'anulacion' as const };
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500), b], [anul]);
+      expect(r.efectivoEsperado).toBe(1000 + 500 + 300 - 300);
+      // Restar también la devolución (1200) la contaría dos veces: el cobro de B ya no está sumado.
+      expect(r.efectivoEsperado).not.toBe(1200);
+    });
+
+    it('anular un ticket del mismo día (caja ya cerrada o anulación): la venta sale y el ajuste solo se lista; baja una vez', () => {
+      const cancelada = { ...efectivo(300, '26-200-000011'), estado: 'cancelada' as const };
+      // Ajuste guardado antes de que llevara "tipo": se reconoce por la venta cancelada.
+      const r = calcularCorte({ fondoInicial: 1000, movimientos: [] }, [efectivo(500), cancelada], [ajuste('2026-12-02', -300, -300, undefined, '26-200-000011')]);
+      expect(r.efectivoEsperado).toBe(1500);          // la cancelada nunca entra; no se resta otra vez
+      expect(r.edicionesEfectivo).toEqual([{ folio: '26-200-000011', monto: -300, anulado: true }]);
+      // Los renglones del ticket cuadran: ventas como se cobraron (800) − anulado (300) = 500 en efectivo.
+      expect(r.porMetodo.efectivo.monto - totalEdicionesEfectivo(r)).toBe(800);
+    });
+
+    it('el corte general junta los tickets editados de las cajas', () => {
+      const c1 = calcularCorte({ fondoInicial: 0, movimientos: [] }, [], [ajuste('2026-11-28', -10, -10, undefined, 'A')]);
+      const c2 = calcularCorte({ fondoInicial: 0, movimientos: [] }, [], [ajuste('2026-11-28', -5, -5, undefined, 'B')]);
+      expect(sumarCortes([c1, c2]).edicionesEfectivo).toEqual([{ folio: 'A', monto: -10 }, { folio: 'B', monto: -5 }]);
+      expect(totalEdicionesEfectivo({})).toBe(0); // cortes guardados antes: sin la lista
+    });
   });
 
   it('el corte general suma las dos cajas', () => {

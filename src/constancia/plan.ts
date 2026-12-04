@@ -11,7 +11,7 @@
 // - Un mes "libre" (lo marca Admin, sin límite) no se exige ni cuenta.
 // - Al terminar (12 compras) sigue acumulando.
 // - Cuentan las compras normales (sin souvenirs ni cambios físicos): las
-//   mismas que el árbol de mi-equipo. Admin las carga al corte del día 14 y
+//   mismas que el árbol de equipo. Admin las carga al corte del día 14 y
 //   al cierre de cada mes ("lo que va del mes").
 //
 // Se guarda en planConstancia/{personaId}. La página tiene la misma cuenta

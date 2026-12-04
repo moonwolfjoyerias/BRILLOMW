@@ -1,19 +1,17 @@
 // Plan MW (solo Administración): todo lo de Emprendedoras y Líderes que va de
 // la mano, en una sola sección con pestañas. Rangos, comisiones y boletos
-// salen SIEMPRE del árbol de equipo (arbol/fuente.ts: la Firebase de MW o,
-// antes de mudarlo, mi-equipo; mientras el portal lea mi-equipo, cada
-// guardado se copia allá también):
+// salen SIEMPRE del árbol de equipo (arbol/fuente.ts: solo la Firebase de MW):
 //   Árbol completo · Comisiones (del árbol + pago y comprobante) ·
-//   Rangos y logros · Constancia · Rifa del mes · Reportes · Editar · Vincular · Mudar árbol
-import { documentoVentasMiEquipo } from '../arbol/ventasMiEquipo';
-import { descargarXlsx } from '../exportar/xlsx';
+//   Rangos y logros · Constancia · Rifa del mes · Historiales · Editar · Personas del árbol
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { cambiarArbol } from '../arbol/acciones';
-import { NOMBRE_ORIGEN, useArbol } from '../arbol/fuente';
-import { MudarArbol } from './ArbolMudar';
+import { useArbol } from '../arbol/fuente';
+import { PersonasArbol, useCuentasPagina } from './ArbolPersonas';
+import { RecalcularResumenes } from './ArbolResumenes';
+import { arbolVisible, coincideVista, textosBusquedaVista, TEXTO_OCULTAS, type ArbolVisible } from '../arbol/soloCuentas';
 import { cuentaConBrillo, INICIO_PUNTOS_BRILLO } from '../compras/puntos';
 import { sincronizarPuntos } from '../compras/sincronizar';
 import { excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones } from '../arbol/excel';
@@ -39,7 +37,6 @@ import {
 type Comision = NonNullable<ReturnType<typeof comisionesDelMes>>;
 import { AuditoriaRango, ComisionesLider, mxn, pts, ResumenLineas } from './ArbolDetalle';
 import { EditarArbol, ElegirPersona, type Guardar } from './ArbolEditar';
-import { VincularPagina } from './ArbolVincular';
 import { PagoComprobante, RangosYLogros } from './PlanMWArbol';
 import { PlanConstanciaVista } from './PlanConstancia';
 import { useComisiones } from '../comisiones/acciones';
@@ -50,23 +47,24 @@ import type { PersonaAdmin } from '../personas/modelo';
 import { personasPorMiembro } from '../arbol/planmw';
 import { Rifa } from './Rifa';
 
-type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'vincular' | 'mudar';
+type Pestana = 'arbol' | 'comisiones' | 'rangos' | 'constancia' | 'rifa' | 'reportes' | 'editar' | 'personas';
 type Ventana = { tipo: 'auditoria' | 'lineas' | 'comisiones' | 'pago'; id: string } | null;
 
 const GRUPOS: { titulo: string; pestanas: [Pestana, string][] }[] = [
   { titulo: 'Pagos y premios', pestanas: [['comisiones', 'Comisiones'], ['rangos', 'Rangos y logros'], ['constancia', 'Constancia'], ['rifa', 'Rifa del mes']] },
-  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['vincular', 'Vincular con la página'], ['mudar', 'Mudar árbol']] }
+  { titulo: 'Árbol', pestanas: [['arbol', 'Árbol completo'], ['reportes', 'Historiales'], ['editar', 'Editar árbol'], ['personas', 'Personas del árbol']] }
 ];
 /** Pestañas que no usan el mes del árbol (tienen el suyo). */
-const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'vincular', 'mudar']);
+const SIN_MES = new Set<Pestana>(['constancia', 'rifa', 'personas']);
 
 const fechaHora = (iso: string | null) => (iso ? new Date(iso).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Sin registros todavía');
 
 export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   const arbol = useArbol();
-  const [pestana, setPestana] = useState<Pestana>('comisiones');
-  /** Aviso amarillo: se guardó, pero no se pudo copiar a mi-equipo. */
-  const [avisoEspejo, setAvisoEspejo] = useState<string | null>(null);
+  const [pestana, setPestanaBase] = useState<Pestana>('comisiones');
+  // "Revisar y borrar" (Árbol completo) abre Personas del árbol directo en la lista para borrar.
+  const [abrirBorrar, setAbrirBorrar] = useState(false);
+  const setPestana = (p: Pestana) => { setAbrirBorrar(false); setPestanaBase(p); };
   // Abre en el último periodo que ya cerró (el que toca pagar).
   const porPagar = useMemo(() => periodoPorPagar(), []);
   const [mk, setMk] = useState<string>('');
@@ -95,12 +93,9 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   const encabezado = (
     <div className="encabezado-seccion">
       <h1>Plan MW</h1>
-      <p className="muted">Rangos, comisiones y boletos salen del árbol de equipo{arbol.estado === 'listo' ? ` (guardado en ${NOMBRE_ORIGEN[arbol.origen]})` : ''}.</p>
+      <p className="muted">Rangos, comisiones y boletos salen del árbol de equipo (guardado en la Firebase de MW).</p>
     </div>
   );
-
-  // Mudar el árbol a la Firebase de MW (una sola vez): no depende del árbol cargado.
-  if (pestana === 'mudar') return <section className="arbol plan-mw">{encabezado}{navegacion}<MudarArbol perfil={perfil} /></section>;
 
   // Constancia y Rifa no dependen del árbol para mostrarse.
   if (pestana === 'constancia' || pestana === 'rifa') {
@@ -115,15 +110,10 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
   if (arbol.estado === 'error') return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="error" role="alert">{arbol.mensaje}</p></section>;
   if (arbol.estado !== 'listo' || !miembros || !mk) return <section className="arbol plan-mw">{encabezado}{navegacion}<p className="muted">Cargando el árbol…</p></section>;
 
-  const guardarEn = (soloMiEquipo: boolean): Guardar => async (cambiar, tipo, accion, descripcion) => {
-    const r = await cambiarArbol(db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion }, { soloMiEquipo });
-    if (!r.ok) return r.error;
-    setAvisoEspejo(r.aviso);
-    return null;
+  const guardar: Guardar = async (cambiar, tipo, accion, descripcion) => {
+    const r = await cambiarArbol(db, cambiar, tipo, perfil, equipoActual(), { accion, descripcion });
+    return r.ok ? null : r.error;
   };
-  const guardar = guardarEn(false);
-  // Contraseñas de vista: solo en mi-equipo (en la Firebase de MW no hay contraseñas).
-  const guardarMiEquipo = guardarEn(true);
 
   // Auditoría de rango: pantalla completa (con "Regresar"), no ventana.
   if (ventana?.tipo === 'auditoria') {
@@ -146,13 +136,12 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
           </details>
         </div>
       )}
-      {avisoEspejo && <p className="aviso-pendiente" role="status">{avisoEspejo}</p>}
-      {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} />}
+      {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} irABorrar={() => { setAbrirBorrar(true); setPestana('personas'); }} />}
       {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} />}
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
-      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} guardarMiEquipo={guardarMiEquipo} />}
-      {pestana === 'vincular' && <VincularPagina miembros={miembros} guardar={guardar} />}
+      {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
+      {pestana === 'personas' && <><PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} /><RecalcularResumenes perfil={perfil} miembros={miembros} /></>}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'comisiones' && <ComisionesLider miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
@@ -163,7 +152,23 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
 
 // ------------------------------------------------------------ Árbol completo
 
-function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; abrir: (v: Ventana) => void }) {
+/**
+ * Árbol completo: solo personas con cuenta de la página, con el nombre y el
+ * usuario de la CUENTA. Las que no tienen cuenta no se muestran y su equipo
+ * cuelga de su líder con cuenta más cercana (solo en la vista; no cambia datos).
+ */
+function VistaArbol({ miembros, mk, abrir, irABorrar }: { miembros: Miembro[]; mk: string; abrir: (v: Ventana) => void; irABorrar: () => void }) {
+  const c = useCuentasPagina();
+  const cuentas = c.estado === 'listo' ? c.cuentas : null;
+  const vista = useMemo(() => (cuentas ? arbolVisible(miembros, cuentas) : null), [miembros, cuentas]);
+  if (c.estado === 'error') return <p className="error">No se pudieron leer las cuentas de la página.</p>;
+  if (!vista) return <p className="muted">Cargando las cuentas de la página…</p>;
+  return <VistaArbolCuentas miembros={miembros} vista={vista} mk={mk} abrir={abrir} irABorrar={irABorrar} />;
+}
+
+export function VistaArbolCuentas({ miembros: todos, vista, mk, abrir, irABorrar }: { miembros: Miembro[]; vista: ArbolVisible; mk: string; abrir: (v: Ventana) => void; irABorrar: () => void }) {
+  // "miembros" aquí son las copias de la vista (nombre de la cuenta, líder visible); los datos reales son "todos".
+  const miembros = vista.miembrosVista;
   const hijos = useMemo(() => mapaHijos(miembros), [miembros]);
   const porId = useMemo(() => new Map(miembros.map(m => [m.id, m])), [miembros]);
   const [desde, setDesde] = useState('');
@@ -184,7 +189,7 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
     return s;
   }, [miembros, raices]);
   const q = normalizarNombre(busca);
-  const coincidencias = useMemo(() => (q ? miembros.filter(m => visibles.has(m.id) && (normalizarNombre(m.fullName).includes(q) || String(m.clientCode ?? '').toLowerCase().includes(q))) : []), [miembros, visibles, q]);
+  const coincidencias = useMemo(() => (busca.trim() ? miembros.filter(m => visibles.has(m.id) && coincideVista(vista.porId.get(m.id), busca)) : []), [miembros, visibles, busca, vista]);
 
   // Abre el camino hasta la persona y la muestra.
   function irA(id: string) {
@@ -211,7 +216,7 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
           {hs.length ? <button className="btn mini abrir-nodo" aria-label={abierto ? 'Cerrar equipo' : 'Abrir equipo'} onClick={() => alternar(m.id)}>{abierto ? '−' : '+'}</button> : <span className="abrir-nodo" />}
           <button className="nombre-nodo" onClick={() => setElegido(m.id)}>
             <strong>{m.fullName}</strong>
-            <span className="muted small">{m.clientCode || 'sin membresía'} · P1 {pts(p.p1)} · P2 {pts(p.p2)}{hs.length ? ` · ${hs.length} directa(s)` : ''}</span>
+            <span className="muted small">{m.clientCode || 'sin usuario'} · P1 {pts(p.p1)} · P2 {pts(p.p2)}{hs.length ? ` · ${hs.length} directa(s)` : ''}</span>
           </button>
         </div>
         {abierto && hs.length > 0 && <ul>{hs.map(h => nodo(h, nivel + 1))}</ul>}
@@ -219,10 +224,17 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
     );
   };
 
+  const reales = new Map(todos.map(m => [m.id, m]));
   return (
     <div className="vista-arbol">
+      {vista.ocultas.length > 0 && (
+        <div className="aviso-pendiente aviso-ocultas" role="status">
+          <span>{TEXTO_OCULTAS(vista.ocultas.length)}</span>
+          <button className="btn mini" onClick={irABorrar}>Revisar y borrar</button>
+        </div>
+      )}
       <div className="filtros-estadisticas no-fija">
-        <label className="campo"><span>Buscar persona</span><input type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nombre o membresía" /></label>
+        <label className="campo"><span>Buscar persona</span><input type="search" value={busca} onChange={e => setBusca(e.target.value)} placeholder="Nombre de la cuenta, usuario o membresía" /></label>
         {q && (
           <div className="campo"><span>{coincidencias.length ? `${iCoincidencia + 1} de ${coincidencias.length}` : 'Sin coincidencias'}</span>
             <div className="en-linea">
@@ -231,7 +243,7 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
             </div>
           </div>
         )}
-        <ElegirPersona miembros={miembros} valor={desde} onElegir={setDesde} etiqueta="Ver desde" placeholder="Todo el árbol" />
+        <ElegirPersona miembros={miembros} valor={desde} onElegir={setDesde} etiqueta="Ver desde" placeholder="Todo el árbol" buscarEn={m => textosBusquedaVista(vista.porId.get(m.id))} />
         <div className="campo"><span>Zoom</span>
           <div className="en-linea">
             <button className="btn mini" onClick={() => setZoom(z => Math.max(0.6, z - 0.1))} aria-label="Alejar">−</button>
@@ -246,9 +258,9 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
           </div>
         </div>
       </div>
-      {elegidoM && <FichaPersona miembros={miembros} m={elegidoM} mk={mk} abrir={abrir} verDesde={() => { setDesde(elegidoM.id); setAbiertos(a => new Set([...a, elegidoM.id])); }} />}
+      {elegidoM && reales.get(elegidoM.id) && <FichaPersona miembros={todos} m={reales.get(elegidoM.id)!} nombre={elegidoM.fullName} usuario={elegidoM.clientCode ?? undefined} liderVista={elegidoM.leaderId ? porId.get(elegidoM.leaderId)?.fullName : undefined} mk={mk} abrir={abrir} verDesde={() => { setDesde(elegidoM.id); setAbiertos(a => new Set([...a, elegidoM.id])); }} />}
       {!miembros.length ? (
-        <p className="muted">El árbol está vacío. Registra personas o importa el Excel en "Editar árbol".</p>
+        <p className="muted">{todos.length ? 'Nadie del árbol tiene cuenta de la página todavía.' : 'El árbol está vacío. Registra personas o importa el Excel en "Editar árbol".'}</p>
       ) : (
         <div className="arbol-lienzo" ref={contenedor} style={{ fontSize: `${zoom}rem` }}>
           <ul className="arbol-raiz">{raices.map(r => nodo(r, 0))}</ul>
@@ -258,17 +270,28 @@ function VistaArbol({ miembros, mk, abrir }: { miembros: Miembro[]; mk: string; 
   );
 }
 
-function FichaPersona({ miembros, m, mk, abrir, verDesde }: { miembros: Miembro[]; m: Miembro; mk: string; abrir: (v: Ventana) => void; verDesde: () => void }) {
-  const lider = m.leaderId ? miembros.find(x => x.id === m.leaderId) : undefined;
+function FichaPersona({ miembros, m, nombre, usuario, liderVista, mk, abrir, verDesde }: {
+  miembros: Miembro[];
+  m: Miembro;
+  /** Nombre y usuario de la cuenta (lo que se ve en el árbol). */
+  nombre: string;
+  usuario?: string;
+  /** Su líder con cuenta más cercana (la de la vista). */
+  liderVista?: string;
+  mk: string;
+  abrir: (v: Ventana) => void;
+  verDesde: () => void;
+}) {
   const p = puntosPeriodo(m, mk);
   const equipo = subarbol(miembros, m.id).size - 1;
   const c = comisionesDelMes(miembros, m.id, mk);
   return (
     <div className="ficha-arbol">
       <div>
-        <strong>{m.fullName}</strong>
+        <strong>{nombre}</strong>
+        {normalizarNombre(nombre) !== normalizarNombre(m.fullName) && <span className="muted small"> (en el árbol: {m.fullName})</span>}
         <div className="muted small">
-          {m.clientCode || 'Sin membresía'} · Ticket {m.ticketNumber || '—'} · Líder: {lider?.fullName ?? 'ninguno'}
+          {usuario || 'Sin usuario'}{m.clientCode && m.clientCode !== usuario ? ` · Membresía ${m.clientCode}` : ''} · Ticket {m.ticketNumber || '—'} · Líder: {liderVista ?? 'ninguno'}
           {m.joinedAt && ` · Se integró ${m.joinedAt}`}
         </div>
         <div className="small">P1 <b>{pts(p.p1)}</b> · P2 <b>{pts(p.p2)}</b> · Total <b>{pts(p.p1 + p.p2)}</b> · Equipo: <b>{equipo}</b>{c && equipo > 0 ? <> · Rango vigente: <b>{c.rangoInfo.rango.label}</b> · Comisión: <b>{mxn(c.total)}</b></> : null}</div>
@@ -351,7 +374,7 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
           <thead>
             <tr>
               <th>Líder</th><th>Rango que se paga</th>
-              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado (mi-equipo)</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
+              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
               <th></th>
             </tr>
           </thead>
@@ -455,7 +478,7 @@ function Reportes({ miembros }: { miembros: Miembro[] }) {
 function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  if (!cuentaConBrillo(mk)) return <div className="puntos-brillo"><p className="muted small">Puntos de este mes: cargados en mi-equipo (Excel). Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p>{rol === 'admin' && <DocumentoMiEquipo mk={mk} />}</div>;
+  if (!cuentaConBrillo(mk)) return <div className="puntos-brillo"><p className="muted small">Puntos de este mes: cargados con Excel antes de BRILLO. Desde {INICIO_PUNTOS_BRILLO === '2026-12' ? 'el 1 de diciembre de 2026' : INICIO_PUNTOS_BRILLO} salen solos de las compras de BRILLO.</p></div>;
   return (
     <div className="puntos-brillo">
       <p className="small"><strong>Puntos de este mes: automáticos desde las compras de BRILLO</strong> (caja, pedidos en línea y apartados liquidados; lo pagado sin souvenirs). Ya no se cargan con Excel.</p>
@@ -468,35 +491,6 @@ function PuntosDesdeBrillo({ mk, rol }: { mk: string; rol: string }) {
         }}>{enviando ? 'Recalculando…' : 'Recalcular puntos'}</button>
       )}
       {aviso && <p className="muted small">{aviso}</p>}
-      {rol === 'admin' && <DocumentoMiEquipo mk={mk} />}
     </div>
-  );
-}
-
-/** Documento "Ventas" de una quincena para subir a mi-equipo (mismo formato que Aronium). */
-function DocumentoMiEquipo({ mk }: { mk: string }) {
-  const hoyDia = new Date().getDate();
-  const [periodo, setPeriodo] = useState<1 | 2>(hoyDia <= 15 ? 1 : 2);
-  const [enviando, setEnviando] = useState(false);
-  const [aviso, setAviso] = useState<string | null>(null);
-  return (
-    <span className="documento-mi-equipo">
-      <select value={periodo} onChange={e => setPeriodo(Number(e.target.value) as 1 | 2)} aria-label="Quincena del documento">
-        <option value={1}>P1 (1–15)</option>
-        <option value={2}>P2 (16–fin)</option>
-      </select>
-      <button className="btn mini" disabled={enviando} onClick={async () => {
-        setEnviando(true);
-        try {
-          const r = await documentoVentasMiEquipo(db, mk, periodo);
-          descargarXlsx(r.hoja, r.nombreArchivo);
-          setAviso(`Listo: ${r.nombreArchivo}.xlsx (${r.filas} filas). Súbelo a mi-equipo.`);
-        } catch {
-          setAviso('No se pudo armar el documento. Revisa la conexión.');
-        }
-        setEnviando(false);
-      }}>{enviando ? 'Armando…' : 'Documento para mi-equipo'}</button>
-      {aviso && <span className="muted small">{aviso}</span>}
-    </span>
   );
 }
