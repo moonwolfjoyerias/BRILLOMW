@@ -27,24 +27,26 @@ import {
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { useContrasenasMiEquipo } from '../arbol/fuente';
 
-export type Guardar = (cambiar: (l: Miembro[]) => string | null | void, tipo: 'arbol' | 'puntos' | 'pagos', accion: string, descripcion: string) => Promise<string | null>;
+export type Guardar = (cambiar: (l: Miembro[]) => string | null | void, tipo: 'arbol' | 'puntos' | 'pagos', accion: string, descripcion: string | (() => string)) => Promise<string | null>;
 
 /** Buscador de persona con sugerencias (como los de mi-equipo). */
-export function ElegirPersona({ miembros, valor, onElegir, etiqueta, placeholder, excluir }: {
+export function ElegirPersona({ miembros, valor, onElegir, etiqueta, placeholder, excluir, buscarEn }: {
   miembros: Miembro[];
   valor: string;
   onElegir: (id: string) => void;
   etiqueta: string;
   placeholder?: string;
   excluir?: Set<string>;
+  /** Textos extra en los que buscar a cada persona (además del nombre y la membresía). */
+  buscarEn?: (m: Miembro) => string[];
 }) {
   const elegido = miembros.find(m => m.id === valor);
   const [texto, setTexto] = useState('');
   const [abierto, setAbierto] = useState(false);
   const q = normalizarNombre(texto);
   const sugerencias = useMemo(
-    () => (q ? miembros.filter(m => !excluir?.has(m.id) && (normalizarNombre(m.fullName).includes(q) || String(m.clientCode ?? '').toLowerCase().includes(q))).slice(0, 8) : []),
-    [miembros, q, excluir]
+    () => (q ? miembros.filter(m => !excluir?.has(m.id) && (normalizarNombre(m.fullName).includes(q) || String(m.clientCode ?? '').toLowerCase().includes(q) || (buscarEn?.(m) ?? []).some(t => normalizarNombre(t).includes(q) || t.toLowerCase().includes(q)))).slice(0, 8) : []),
+    [miembros, q, excluir, buscarEn]
   );
   return (
     <div className="campo elegir-persona">

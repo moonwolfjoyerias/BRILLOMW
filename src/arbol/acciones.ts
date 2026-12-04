@@ -23,7 +23,8 @@ export async function cambiarArbol(
   tipo: 'arbol' | 'puntos' | 'pagos',
   perfil: PerfilUsuario,
   equipo: string,
-  actividad: { accion: string; descripcion: string },
+  /** descripcion puede ser una función: se arma DESPUÉS de guardar (con lo que de verdad cambió). */
+  actividad: { accion: string; descripcion: string | (() => string) },
   opciones: { soloMiEquipo?: boolean; conexiones?: Conexiones } = {}
 ): Promise<ResultadoArbol> {
   let aviso: string | null = null;
@@ -43,7 +44,7 @@ export async function cambiarArbol(
     return { ok: false, error: m && !/permission|network|unavailable|offline/i.test(m) ? m : 'No se pudo guardar el árbol. Revisa la conexión e inténtalo de nuevo.' };
   }
   try {
-    const reg = nuevoRegistroActividad(perfil, 'arbol_equipo', actividad.accion, conOrigen(actividad.descripcion, equipo), equipo);
+    const reg = nuevoRegistroActividad(perfil, 'arbol_equipo', actividad.accion, conOrigen(typeof actividad.descripcion === 'function' ? actividad.descripcion() : actividad.descripcion, equipo), equipo);
     await setDoc(doc(dbPortal, 'auditoria', reg.id), reg);
   } catch {
     // El árbol ya quedó guardado; el registro no es indispensable.
