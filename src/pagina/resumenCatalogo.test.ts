@@ -1,11 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { escribirEnResumen, parteResumen, productoLigero } from './resumenCatalogo';
+import { escribirEnResumen, parteResumen, productoLigero, quitarFantasmasDelResumen } from './resumenCatalogo';
 
 vi.mock('../datos/firestore', () => ({
   doc: (_db: unknown, col: string, id: string) => ({ path: `${col}/${id}` }),
   deleteField: () => 'BORRAR',
-  getDoc: vi.fn()
+  getDoc: vi.fn(),
+  // Transacción falsa: existe solo 'vivo'; el resumen tiene 10 partes.
+  runTransaction: async (_db: unknown, f: (tx: unknown) => unknown) => f({
+    get: async (r: { path: string }) => (r.path === 'catalogoMeta/resumen'
+      ? { exists: () => true, data: () => ({ partes: 10 }) }
+      : { exists: () => r.path === 'productos/vivo' }),
+    set: (...a: unknown[]) => escritos.push(a)
+  })
 }));
+const escritos: unknown[][] = [];
 
 describe('resumen del catálogo', () => {
   it('usa la misma parte que la página (parteResumenCatalogo)', () => {
@@ -41,5 +49,12 @@ describe('resumen del catálogo', () => {
     escribirEnResumen({ set } as never, {} as never, null, 'prod-1', { nombre: 'x' });
     escribirEnResumen({ set } as never, {} as never, 10, 'raro.con.puntos', { nombre: 'x' });
     expect(set).not.toHaveBeenCalled();
+  });
+
+  it('quita del resumen solo los productos que ya no existen (fantasmas)', async () => {
+    escritos.length = 0;
+    expect(await quitarFantasmasDelResumen({} as never, ['vivo', 'borrado', 'borrado'])).toBe(1);
+    expect(escritos).toHaveLength(1);
+    expect(escritos[0][1]).toEqual({ productos: { borrado: 'BORRAR' } });
   });
 });

@@ -6,7 +6,7 @@ import { codigoBonito, COL_TARJETAS, METODO_TARJETA, normalizarTarjeta, problema
 import { anotarMovTarjeta } from '../tarjetas/acciones';
 import { nuevoAviso } from '../pagina/avisos';
 import { avisarCompra } from '../compras/avisoCompra';
-import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
+import { escribirEnResumen, partesResumenTx, quitarFantasmasDelResumen } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
 import { doc, runTransaction, serverTimestamp, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -434,6 +434,11 @@ export async function registrarVenta(
     if (personaId) avisarCompra(personaId, venta.fechaLocal);
     return { ok: true, venta };
   } catch (e) {
+    if (e instanceof ErrorVenta && /ya no existe en el catálogo/.test(e.message)) {
+      // Se eliminó, pero seguía en la lista de productos: se quita de ahí.
+      await quitarFantasmasDelResumen(db, lineas.map(l => l.productoId ?? '').filter(Boolean));
+      return { ok: false, error: `${e.message} Lo eliminaron del catálogo. Quítalo de esta venta y vuelve a escanear la pieza (si la volvieron a dar de alta, saldrá la nueva).` };
+    }
     if (e instanceof ErrorVenta) return { ok: false, error: e.message };
     if (e instanceof FirebaseError && e.code === 'permission-denied') {
       return { ok: false, error: 'Firebase rechazó la venta. Revisa que tu cuenta tenga permiso para cobrar.' };
