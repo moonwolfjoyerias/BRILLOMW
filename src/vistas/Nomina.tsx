@@ -5,29 +5,28 @@
 //   fecha y método de pago, historial y comprobante; Encargado la envía a
 //   validación y Administración valida, pide corrección o registra el pago.
 // - Datos: empleados y catálogo de conceptos.
-// - Solicitudes: altas y bajas que Encargado pide y Administración resuelve.
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+// Quién sale en Nómina lo deciden las cuentas (ver nomina/cuentas.ts): aquí no
+// se da de alta ni de baja a nadie. Al abrirla, Administración la sincroniza
+// sola con Cuentas y permisos.
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
-import { diferenciasConCuentas, type CambioNomina } from '../nomina/cuentas';
+import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, semanasSinPagarSinCuenta, sinLigarACuenta, sinSueldoNoSeEnvia, textoNominaNoAlDia, textoSemanasSinPagar } from '../nomina/cuentas';
 import {
   aplicarCambiosNomina,
   useCuentasEquipo,
   aplicarDesfase,
   asegurarConceptosFijos,
   cambiarConcepto,
-  crearSolicitud,
   guardarConcepto,
   guardarEmpleado,
   guardarSemana,
   moverSemana,
   periodoDe,
-  quienDe,
-  rechazarSolicitud,
   useNomina,
   type AccionFlujo,
   type DatosNomina
@@ -48,9 +47,6 @@ import {
   etiquetaConcepto,
   filaDesfaseHoras,
   METODOS_PAGO,
-  nombreDeSolicitud,
-  nuevaSolicitudAlta,
-  nuevaSolicitudBaja,
   opcionDesfaseInicio,
   PRIMA_DOMINICAL,
   periodoKeyDe,
@@ -95,7 +91,7 @@ const CHIP_ESTADO: Record<string, string> = {
 };
 const ChipEstado = ({ estado }: { estado: string }) => <span className={CHIP_ESTADO[estado] ?? 'chip neutro'}>{textoEstado(estado)}</span>;
 
-type Vista = 'semana' | 'datos' | 'solicitudes';
+type Vista = 'semana' | 'datos';
 
 export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
   const nomina = useNomina(db);
@@ -112,8 +108,8 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
 
   if (nomina.estado === 'cargando') return <p className="muted">Cargando Nómina…</p>;
   if (nomina.estado === 'error') return <p className="error">No se pudo cargar Nómina. Revisa la conexión.</p>;
-  const pendientes = nomina.solicitudes.filter(s => s.estado === 'pendiente').length;
   const empleado = empleadoId ? nomina.empleados.find(e => e.id === empleadoId) : undefined;
+  const verSemanas = (id: string, primera: string) => { setVista('semana'); setSemana(primera); setEmpleadoId(id); };
 
   return (
     <section className="nomina">
@@ -122,15 +118,14 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
         <p className="muted">Semanal, de lunes a domingo. Lo mismo que Nómina de la página: lo que se cambie aquí o allá se ve en los dos.</p>
       </div>
       {admin && <AlDiaConCuentas d={nomina} perfil={perfil} />}
+      {admin && <SemanasSinPagar d={nomina} onVer={verSemanas} />}
+      {!admin && sinLigarACuenta(nomina.empleados).length > 0 && <p className="aviso-pendiente">{textoNominaNoAlDia(sinLigarACuenta(nomina.empleados).length)}</p>}
       {!edita && (
         <p className="aviso-pendiente">Tu cuenta no tiene permiso de Nómina: puedes consultar, pero no guardar. Administración lo asigna en la página (Configuración → Cuentas).</p>
       )}
       <nav className="pestanas" aria-label="Vistas de Nómina">
         <button className={vista === 'semana' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setVista('semana')}>Nómina de la semana</button>
         <button className={vista === 'datos' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setVista('datos')}>Datos</button>
-        <button className={vista === 'solicitudes' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setVista('solicitudes')}>
-          {admin ? 'Solicitudes' : 'Mis solicitudes de empleados'}{pendientes ? ` (${pendientes})` : ''}
-        </button>
       </nav>
       {vista === 'semana' &&
         (empleado ? (
@@ -139,7 +134,6 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
           <ListaSemana d={nomina} semana={semana} setSemana={setSemana} onAbrir={setEmpleadoId} />
         ))}
       {vista === 'datos' && <Datos d={nomina} perfil={perfil} edita={edita} />}
-      {vista === 'solicitudes' && <Solicitudes d={nomina} perfil={perfil} edita={edita} />}
     </section>
   );
 }
@@ -180,8 +174,9 @@ function ListaSemana({ d, semana, setSemana, onAbrir }: { d: DatosNomina; semana
   const [texto, setTexto] = useState('');
   const [estado, setEstado] = useState('todos');
   const [cargo, setCargo] = useState('todos');
-  const filas = d.empleados
-    .filter(e => e.estado === 'activo' || d.periodos.some(p => p.empleadoId === e.id && p.periodoKey === semana))
+  // Solo quien tiene cuenta activa (los inactivos con semanas sin pagar salen en el aviso de arriba).
+  const enLista = d.empleados.filter(enNomina);
+  const filas = enLista
     .filter(e => cargo === 'todos' || e.cargo === cargo)
     .filter(e => {
       const t = texto.trim().toLowerCase();
@@ -211,8 +206,8 @@ function ListaSemana({ d, semana, setSemana, onAbrir }: { d: DatosNomina; semana
         <div className="dato"><span>Total de la semana</span><strong>{$(total)}</strong><span className="small">{filas.length} empleado{filas.length === 1 ? '' : 's'}</span></div>
         <div className="dato"><span>Esperando validación</span><strong>{porValidar}</strong></div>
       </div>
-      {!d.empleados.length ? (
-        <p className="muted">Todavía no hay empleados de nómina. Cada cuenta del equipo que Administración crea en Cuentas y permisos aparece aquí.</p>
+      {!enLista.length ? (
+        <p className="muted">Todavía no hay empleados de nómina. Cada cuenta activa de Staff, Encargado o Admin (Cuentas y permisos) aparece aquí.</p>
       ) : !filas.length ? (
         <p className="muted">No se encontraron empleados con ese filtro.</p>
       ) : (
@@ -220,8 +215,8 @@ function ListaSemana({ d, semana, setSemana, onAbrir }: { d: DatosNomina; semana
           {filas.map(({ e, p }) => (
             <button key={e.id} className="fila-nomina" onClick={() => onAbrir(e.id)}>
               <span className="fila-principal">
-                <strong>{e.nombre}</strong>
-                <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo}{e.estado === 'inactivo' ? ' · Inactivo' : ''}{p.guardado ? '' : ' · Sin capturar'}</span>
+                <span className="nombre-fila"><strong>{e.nombre}</strong>{faltaSueldo(e) && <span className="chip agotado">{FALTA_CAPTURAR_SUELDO}</span>}</span>
+                <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo}{p.guardado ? '' : ' · Sin capturar'}</span>
               </span>
               <ChipEstado estado={p.estadoNomina} />
               <strong className="monto">{$(p.totalAPagar)}</strong>
@@ -292,6 +287,9 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
   };
   const mover = (accion: AccionFlujo) => enviar(() => moverSemana(db, e.id, semana, accion, perfil, equipoActual()));
   const puedeEnviar = !admin && (p.estadoNomina === 'pendiente' || p.estadoNomina === 'correccion_solicitada');
+  // Sin poner al día con las cuentas la lista puede estar incompleta: no se envía nada.
+  const noAlDia = sinLigarACuenta(d.empleados).length;
+  const bloqueoEnvio = faltaSueldo(e) ? FALTA_CAPTURAR_SUELDO : noAlDia ? 'Nómina no está al día con las cuentas' : null;
   const puedeValidar = admin && p.estadoNomina === 'necesita_validacion_admin';
   const vistaPeriodo: Periodo = { ...p, conceptos: filas, ...totales, fechaPagoProgramada: fecha, metodoPago: metodo };
 
@@ -318,8 +316,10 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
         )}
         {edita && (
           <div className="acciones izq">
+            {puedeEnviar && faltaSueldo(e) && <p className="aviso-pendiente">{sinSueldoNoSeEnvia(e.nombre)}</p>}
+            {puedeEnviar && !faltaSueldo(e) && noAlDia > 0 && <p className="aviso-pendiente">{textoNominaNoAlDia(noAlDia)}</p>}
             {puedeEnviar && (
-              <button className="btn primario" disabled={enviando || sucio} title={sucio ? 'Primero guarda los cambios' : undefined} onClick={() => {
+              <button className="btn primario" disabled={enviando || sucio || !!bloqueoEnvio} title={bloqueoEnvio ?? (sucio ? 'Primero guarda los cambios' : undefined)} onClick={() => {
                 if (window.confirm(`¿Enviar la nómina de ${e.nombre} a validación de Administración?`)) void mover({ tipo: 'enviar' });
               }}>Validar nómina (enviar a Administración)</button>
             )}
@@ -818,11 +818,11 @@ function Datos({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario; ed
 
 function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario; edita: boolean }) {
   const [editando, setEditando] = useState<Empleado | null>(null);
-  const lista = [...d.empleados].sort((a, b) => (a.estado === b.estado ? a.nombre.localeCompare(b.nombre) : a.estado === 'activo' ? -1 : 1));
+  const lista = d.empleados.filter(enNomina).sort((a, b) => a.nombre.localeCompare(b.nombre));
   return (
     <>
       <p className="muted small">
-        Los empleados son las cuentas del equipo. Las altas y bajas las hace Administración en Cuentas y permisos; aquí solo se completan y editan sus datos de nómina. Una cuenta sin acceso queda inactiva aquí, con todo su historial.
+        En Nómina salen solo las personas con cuenta activa de Staff, Encargado o Admin (Cuentas y permisos). Aquí no se da de alta ni de baja a nadie: solo se capturan sus datos de pago. El nombre y el cargo salen de su cuenta. Quien ya no tiene cuenta deja de aparecer y conserva todo su historial.
       </p>
       <div className="lista-nomina">
         {lista.map(e => (
@@ -831,11 +831,11 @@ function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario
               <strong>{e.nombre}</strong>
               <span className="muted small">{e.numeroEmpleado} · {CARGOS_NOMINA[e.cargo] ?? e.cargo} · desde {fechaCorta(e.fechaInicio)} · {esPorHora(e) ? `${$(e.tarifaHora)}/hora (semana estimada ${$(e.salarioBase)})` : `${$(e.salarioBase)}/semana`} · hora extra {$(e.pagoHoraExtra)}</span>
             </span>
-            {e.crudo.datosPendientes === true && <span className="chip agotado">Falta completar datos</span>}
-            <span className={e.estado === 'activo' ? 'chip ok' : 'chip pendiente'}>{ESTADOS_EMPLEADO[e.estado] ?? e.estado}</span>
+            {faltaSueldo(e) && <span className="chip agotado">{FALTA_CAPTURAR_SUELDO}</span>}
+            <span className="chip ok">{ESTADOS_EMPLEADO[e.estado] ?? e.estado}</span>
             {edita && (
               <span className="acciones-fila">
-                <button className={e.crudo.datosPendientes === true ? 'btn primario mini' : 'btn mini'} onClick={() => setEditando(e)}>{e.crudo.datosPendientes === true ? 'Completar datos' : 'Editar'}</button>
+                <button className={faltaSueldo(e) ? 'btn primario mini' : 'btn mini'} onClick={() => setEditando(e)}>{faltaSueldo(e) ? 'Capturar sueldo' : 'Editar'}</button>
               </span>
             )}
           </div>
@@ -846,42 +846,40 @@ function Empleados({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario
   );
 }
 
-function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; empleados: Empleado[]; perfil: PerfilUsuario; onCerrar: () => void }) {
+/** Editar los datos de pago. Nombre y cargo salen de su cuenta: aquí solo se muestran. */
+function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado; empleados: Empleado[]; perfil: PerfilUsuario; onCerrar: () => void }) {
   const [f, setF] = useState<DatosEmpleado>({
-    numeroEmpleado: e?.numeroEmpleado ?? '',
-    nombre: e?.nombre ?? '',
-    cargo: e?.cargo ?? 'staff',
-    fechaInicio: e?.fechaInicio ?? new Date().toISOString().slice(0, 10),
-    salarioBase: e?.salarioBase ?? 0,
-    tipoSueldo: e?.tipoSueldo ?? 'semana',
-    tarifaHora: e?.tarifaHora ?? 0,
+    numeroEmpleado: e.numeroEmpleado,
+    nombre: e.nombre,
+    cargo: e.cargo,
+    fechaInicio: e.fechaInicio || new Date().toISOString().slice(0, 10),
+    salarioBase: e.salarioBase,
+    tipoSueldo: e.tipoSueldo,
+    tarifaHora: e.tarifaHora,
     // Si su documento no trae días u horas, se dejan vacíos para que se capturen (no se suponen 6 y 8).
-    diasPorSemana: Number(e?.crudo.diasPorSemana) || 0,
-    horasPorDia: Number(e?.crudo.horasPorDia) || 0,
-    metodoPago: e?.metodoPago ?? 'Efectivo',
-    fotoUrl: e?.fotoUrl ?? ''
+    diasPorSemana: Number(e.crudo.diasPorSemana) || 0,
+    horasPorDia: Number(e.crudo.horasPorDia) || 0,
+    metodoPago: e.metodoPago,
+    fotoUrl: e.fotoUrl
   });
   const { enviando, error, setError, enviar } = useEnvio();
   const set = <K extends keyof DatosEmpleado>(k: K, v: DatosEmpleado[K]) => setF(x => ({ ...x, [k]: v }));
   const enviarForm = (ev: FormEvent) => {
     ev.preventDefault();
-    const err = validarEmpleado(f, empleados, e?.id ?? null);
+    const err = validarEmpleado(f, empleados, e.id);
     if (err) { setError(err); return; }
     void enviar(async () => {
-      const r = await guardarEmpleado(db, e?.id ?? null, f, perfil, equipoActual());
+      const r = await guardarEmpleado(db, e.id, f, perfil, equipoActual());
       if (!r) onCerrar();
       return r;
     });
   };
   return (
-    <MarcoModal titulo={e ? 'Editar empleado' : 'Agregar empleado'} onCerrar={onCerrar} onEnviar={enviarForm} enviando={enviando}>
+    <MarcoModal titulo={faltaSueldo(e) ? 'Capturar sueldo' : 'Editar empleado'} onCerrar={onCerrar} onEnviar={enviarForm} enviando={enviando}>
       <div className="rejilla-form">
-        <label className="campo"><span>Nombre</span><input value={f.nombre} onChange={ev => set('nombre', ev.target.value)} /></label>
+        <label className="campo"><span>Nombre (de su cuenta)</span><input value={f.nombre} readOnly disabled /></label>
         <label className="campo"><span>Número de empleado</span><input value={f.numeroEmpleado} onChange={ev => set('numeroEmpleado', ev.target.value)} /></label>
-        <label className="campo">
-          <span>Cargo</span>
-          <select value={f.cargo} onChange={ev => set('cargo', ev.target.value)}>{Object.entries(CARGOS_NOMINA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        </label>
+        <label className="campo"><span>Cargo (de su cuenta)</span><input value={CARGOS_NOMINA[f.cargo] ?? f.cargo} readOnly disabled /></label>
         <label className="campo"><span>Fecha de inicio</span><input type="date" value={f.fechaInicio} onChange={ev => set('fechaInicio', ev.target.value)} /></label>
         <label className="campo">
           <span>Método de pago</span>
@@ -889,7 +887,7 @@ function FormEmpleado({ e, empleados, perfil, onCerrar }: { e: Empleado | null; 
         </label>
         <CamposSueldo f={f} set={(k, v) => setF(x => ({ ...x, [k]: v }))} />
       </div>
-      {e && (e.tipoSueldo !== f.tipoSueldo ? <p className="aviso-pendiente">{AVISO_CAMBIO_SUELDO}</p> : <p className="muted small">Si cambias el tipo de sueldo: {AVISO_CAMBIO_SUELDO.toLowerCase()}</p>)}
+      {(e.tipoSueldo !== f.tipoSueldo ? <p className="aviso-pendiente">{AVISO_CAMBIO_SUELDO}</p> : <p className="muted small">Si cambias el tipo de sueldo: {AVISO_CAMBIO_SUELDO.toLowerCase()}</p>)}
       <label className="campo">
         <span>Foto (opcional)</span>
         <input type="file" accept="image/*" onChange={async ev => {
@@ -1006,188 +1004,40 @@ function FormConcepto({ c, conceptos, perfil, onCerrar }: { c: ConceptoCatalogo 
   );
 }
 
-// ------------------------------------------------------------ solicitudes
+// ------------------------------------------------------------ cuentas → Nómina
 
-function Solicitudes({ d, perfil, edita }: { d: DatosNomina; perfil: PerfilUsuario; edita: boolean }) {
-  const admin = perfil.rol === 'admin';
-  const [filtro, setFiltro] = useState<'pendientes' | 'todas'>('pendientes');
-  const [nueva, setNueva] = useState<'alta' | 'baja' | null>(null);
-  const [rechazar, setRechazar] = useState<string | null>(null);
-  const lista = d.solicitudes.filter(s => filtro === 'todas' || s.estado === 'pendiente').sort((a, b) => b.fechaSolicitud.localeCompare(a.fechaSolicitud));
-  const activos = d.empleados.filter(e => e.estado === 'activo');
-  return (
-    <>
-      <div className="acciones izq">
-        <select value={filtro} onChange={ev => setFiltro(ev.target.value as typeof filtro)} aria-label="Filtro">
-          <option value="pendientes">Pendientes</option>
-          <option value="todas">Todas</option>
-        </select>
-      </div>
-      {admin && <p className="muted small">Para aprobar usa Nómina de la página: al aprobar se crea (alta) o se desactiva (baja) la cuenta de acceso. Aquí puedes revisarlas y rechazarlas.</p>}
-      {!lista.length ? (
-        <p className="muted">{filtro === 'pendientes' ? 'No hay solicitudes pendientes.' : 'Todavía no hay solicitudes.'}</p>
-      ) : (
-        <ul className="historial">
-          {lista.map(s => {
-            const nombre = nombreDeSolicitud(s, d.empleados);
-            return (
-              <li key={s.id} className="solicitud-nomina">
-                <div className="fila-titulo">
-                  <strong>{s.tipo === 'alta' ? 'Alta' : 'Baja'} · {nombre}</strong>
-                  <span className={s.estado === 'pendiente' ? 'chip pendiente' : s.estado === 'aprobada' ? 'chip ok' : 'chip agotado'}>
-                    {s.estado === 'pendiente' ? 'Pendiente' : s.estado === 'aprobada' ? 'Aprobada' : 'Rechazada'}
-                  </span>
-                </div>
-                <span className="muted small bloque">
-                  {s.tipo === 'alta' && s.datosAlta
-                    ? `${s.datosAlta.numeroEmpleado} · ${CARGOS_NOMINA[s.datosAlta.cargo] ?? s.datosAlta.cargo} · inicia ${fechaCorta(s.datosAlta.fechaInicio)} · ${esPorHora(s.datosAlta) ? `${$(s.datosAlta.tarifaHora)}/hora (semana estimada ${$(s.datosAlta.salarioBase)})` : `${$(s.datosAlta.salarioBase)}/semana`}`
-                    : `Motivo: ${s.motivoBaja ?? '—'} · efectiva ${fechaCorta(s.fechaEfectivaBaja)}${s.observaciones ? ` · ${s.observaciones}` : ''}`}
-                </span>
-                <span className="muted small bloque">Pidió {s.solicitadoPor || 'Encargado'} el {fechaCorta(s.fechaSolicitud)}{s.revisadoPor ? ` · resolvió ${s.revisadoPor} el ${fechaCorta(s.fechaResolucion)}` : ''}</span>
-                {s.motivoRechazo && <span className="small bloque peligro-texto">Motivo del rechazo: {s.motivoRechazo}</span>}
-                {admin && edita && s.estado === 'pendiente' && (
-                  <div className="acciones izq"><button className="btn peligro mini" onClick={() => setRechazar(s.id)}>Rechazar</button></div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {nueva === 'alta' && <SolicitudAlta d={d} perfil={perfil} onCerrar={() => setNueva(null)} />}
-      {nueva === 'baja' && <SolicitudBaja e={null} activos={activos} perfil={perfil} onCerrar={() => setNueva(null)} />}
-      {rechazar && (
-        <Rechazar
-          onCerrar={() => setRechazar(null)}
-          onEnviar={async motivo => {
-            const s = d.solicitudes.find(x => x.id === rechazar)!;
-            const err = await rechazarSolicitud(db, rechazar, motivo, nombreDeSolicitud(s, d.empleados), perfil, equipoActual());
-            if (!err) setRechazar(null);
-            return err;
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-function SolicitudAlta({ d, perfil, onCerrar }: { d: DatosNomina; perfil: PerfilUsuario; onCerrar: () => void }) {
-  const [f, setF] = useState({
-    nombre: '',
-    numeroEmpleado: '',
-    cargo: 'staff',
-    fechaInicio: new Date().toISOString().slice(0, 10),
-    salarioBase: 0,
-    tipoSueldo: 'semana' as TipoSueldo,
-    tarifaHora: 0,
-    diasPorSemana: 0,
-    horasPorDia: 0,
-    correo: '',
-    celular: ''
-  });
-  const { enviando, error, setError, enviar } = useEnvio();
-  const set = (k: keyof typeof f, v: string | number) => setF(x => ({ ...x, [k]: v }));
-  return (
-    <MarcoModal
-      titulo="Solicitar alta de empleado"
-      onCerrar={onCerrar}
-      enviando={enviando}
-      onEnviar={ev => {
-        ev.preventDefault();
-        const r = nuevaSolicitudAlta(f, d.empleados, quienDe(perfil), new Date());
-        if (!r.ok) { setError(r.error); return; }
-        void enviar(async () => { const err = await crearSolicitud(db, r.doc, f.nombre.trim(), perfil, equipoActual()); if (!err) onCerrar(); return err; });
-      }}
-    >
-      <div className="rejilla-form">
-        <label className="campo"><span>Nombre</span><input value={f.nombre} onChange={ev => set('nombre', ev.target.value)} /></label>
-        <label className="campo"><span>Número de empleado</span><input value={f.numeroEmpleado} onChange={ev => set('numeroEmpleado', ev.target.value)} /></label>
-        <label className="campo">
-          <span>Cargo</span>
-          <select value={f.cargo} onChange={ev => set('cargo', ev.target.value)}>{Object.entries(CARGOS_NOMINA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        </label>
-        <label className="campo"><span>Fecha de inicio</span><input type="date" value={f.fechaInicio} onChange={ev => set('fechaInicio', ev.target.value)} /></label>
-        <CamposSueldo f={f} set={(k, v) => setF(x => ({ ...x, [k]: v }))} />
-        <label className="campo"><span>Celular</span><input value={f.celular} onChange={ev => set('celular', ev.target.value)} /></label>
-        <label className="campo"><span>Correo</span><input type="email" value={f.correo} onChange={ev => set('correo', ev.target.value)} /></label>
-      </div>
-      <p className="muted small">Administración la revisa; al aprobarla se crea el empleado y su cuenta de acceso.</p>
-      {error && <p className="error">{error}</p>}
-      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></AccionesModal>
-    </MarcoModal>
-  );
-}
-
-function SolicitudBaja({ e, activos, perfil, onCerrar }: { e: Empleado | null; activos?: Empleado[]; perfil: PerfilUsuario; onCerrar: () => void }) {
-  const [id, setId] = useState(e?.id ?? activos?.[0]?.id ?? '');
-  const [motivo, setMotivo] = useState('');
-  const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
-  const [obs, setObs] = useState('');
-  const { enviando, error, setError, enviar } = useEnvio();
-  const elegido = e ?? activos?.find(x => x.id === id) ?? null;
-  return (
-    <MarcoModal
-      titulo="Solicitar baja de empleado"
-      onCerrar={onCerrar}
-      enviando={enviando}
-      onEnviar={ev => {
-        ev.preventDefault();
-        if (!elegido) { setError('Elige al empleado.'); return; }
-        const r = nuevaSolicitudBaja(elegido, { motivoBaja: motivo, fechaEfectivaBaja: fecha, observaciones: obs }, quienDe(perfil), new Date());
-        if (!r.ok) { setError(r.error); return; }
-        void enviar(async () => { const err = await crearSolicitud(db, r.doc, elegido.nombre, perfil, equipoActual()); if (!err) onCerrar(); return err; });
-      }}
-    >
-      {e ? (
-        <p><strong>{e.nombre}</strong> · {e.numeroEmpleado}</p>
-      ) : (
-        <label className="campo">
-          <span>Empleado</span>
-          <select value={id} onChange={ev => setId(ev.target.value)}>{activos?.map(x => <option key={x.id} value={x.id}>{x.nombre} ({x.numeroEmpleado})</option>)}</select>
-        </label>
-      )}
-      <label className="campo"><span>Motivo de baja</span><input value={motivo} onChange={ev => setMotivo(ev.target.value)} /></label>
-      <label className="campo"><span>Fecha efectiva</span><input type="date" value={fecha} onChange={ev => setFecha(ev.target.value)} /></label>
-      <label className="campo"><span>Observaciones</span><textarea rows={3} value={obs} onChange={ev => setObs(ev.target.value)} /></label>
-      {error && <p className="error">{error}</p>}
-      <AccionesModal><button className="btn primario" type="submit" disabled={enviando}>Enviar solicitud</button></AccionesModal>
-    </MarcoModal>
-  );
-}
-
-function Rechazar({ onCerrar, onEnviar }: { onCerrar: () => void; onEnviar: (motivo: string) => Promise<string | null> }) {
-  const [motivo, setMotivo] = useState('');
-  const { enviando, error, enviar } = useEnvio();
-  return (
-    <MarcoModal titulo="Rechazar solicitud" onCerrar={onCerrar} enviando={enviando} onEnviar={ev => { ev.preventDefault(); void enviar(() => onEnviar(motivo)); }}>
-      <label className="campo"><span>Motivo del rechazo</span><textarea rows={3} value={motivo} onChange={ev => setMotivo(ev.target.value)} /></label>
-      {error && <p className="error">{error}</p>}
-      <AccionesModal><button className="btn peligro" type="submit" disabled={enviando}>Rechazar</button></AccionesModal>
-    </MarcoModal>
-  );
-}
-
-const QUE_HACE: Record<CambioNomina['tipo'], string> = {
-  alta: 'se agrega (cuenta nueva)',
-  ligar: 'se liga a su cuenta',
-  baja: 'queda inactivo (su cuenta ya no existe o no tiene acceso)',
-  reactivar: 'vuelve a activo (su cuenta tiene acceso)'
-};
-
-/** Administración: si Nómina no coincide con Cuentas y permisos, la pone al día (con su visto bueno). */
+/**
+ * Administración: al abrir Nómina se pone al día sola con Cuentas y permisos
+ * (sin casillas ni visto bueno). Solo con la lista completa de cuentas; si no
+ * se pudo leer, no se toca nada. Cada grupo de cambios se intenta una vez.
+ */
 function AlDiaConCuentas({ d, perfil }: { d: DatosNomina; perfil: PerfilUsuario }) {
   const cuentas = useCuentasEquipo(db, true);
-  const cambios = useMemo(() => (cuentas ? diferenciasConCuentas(cuentas, d.empleados, new Date()) : []), [cuentas, d.empleados]);
-  const { enviando, error, enviar } = useEnvio();
-  if (!cambios.length) return null;
+  const cambios = useMemo(() => (cuentas?.length ? diferenciasConCuentas(cuentas, d.empleados, new Date()) : []), [cuentas, d.empleados]);
+  const intentado = useRef('');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cambios.length) return;
+    const huella = huellaCambios(cambios);
+    if (intentado.current === huella) return;
+    intentado.current = huella;
+    void aplicarCambiosNomina(db, cambios, perfil, equipoActual()).then(setError);
+  }, [cambios, perfil]);
+  return error ? <p className="error">No se pudo poner Nómina al día con Cuentas y permisos: {error}</p> : null;
+}
+
+/** Administración: quien ya no tiene cuenta pero tiene semanas guardadas sin pagar. */
+function SemanasSinPagar({ d, onVer }: { d: DatosNomina; onVer: (empleadoId: string, semana: string) => void }) {
+  const lista = semanasSinPagarSinCuenta(d.empleados, d.periodos);
+  if (!lista.length) return null;
   return (
     <div className="aviso-pendiente" role="status">
-      <strong>Nómina no coincide con Cuentas y permisos:</strong>
-      <ul>{cambios.map(c => <li key={`${c.tipo}-${String(c.doc.id)}`}>{c.nombre}: {QUE_HACE[c.tipo]}</li>)}</ul>
-      <p className="small">Nunca se borra nada: quien queda inactivo conserva sus semanas, pagos y comprobantes.</p>
-      {error && <p className="error">{error}</p>}
-      <button className="btn primario" disabled={enviando} onClick={() => void enviar(() => aplicarCambiosNomina(db, cambios, perfil, equipoActual()))}>
-        {enviando ? 'Actualizando…' : 'Actualizar Nómina'}
-      </button>
+      {lista.map(x => (
+        <p key={x.empleado.id} className="fila-aviso">
+          <span>{textoSemanasSinPagar(x)}</span>
+          <button className="btn mini" onClick={() => onVer(x.empleado.id, x.semanas[0])}>Ver semanas</button>
+        </p>
+      ))}
     </div>
   );
 }
