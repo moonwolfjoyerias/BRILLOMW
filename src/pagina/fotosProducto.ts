@@ -6,6 +6,7 @@
 // dentro, se usan esas; si no, se descargan una sola vez y quedan en memoria.
 import { useEffect, useState } from 'react';
 import { doc, getDoc } from '../datos/firestore';
+import { leerGaleriaServidor } from './galeriaAparte';
 import { db } from '../firebase';
 import type { FotoProducto, Producto } from './producto';
 
@@ -23,13 +24,7 @@ export function cargarGaleria(p: ConFotos): Promise<FotoProducto[]> {
   if (sinFotos(p)) return Promise.resolve([]);
   let pendiente = galerias.get(p.id);
   if (!pendiente) {
-    pendiente = getDoc(doc(db, 'productosFotos', p.id))
-      .then(s => {
-        const g = s.exists() ? s.data().galeria : null;
-        return Array.isArray(g)
-          ? g.filter(f => f && typeof f.src === 'string' && f.src).map((f, i) => ({ id: String(f.id ?? `foto-${i}`), src: String(f.src) }))
-          : [];
-      })
+    pendiente = leerGaleriaServidor(db, p.id)
       .catch(() => {
         galerias.delete(p.id); // se puede reintentar después
         return [];

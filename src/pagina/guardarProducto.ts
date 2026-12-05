@@ -2,6 +2,21 @@
 // registro en `auditoria`, que es la pestaña "Actividad" de la página,
 // en la MISMA operación: o se guardan los dos o ninguno.
 import { escribirEnResumen, partesResumen, partesResumenTx, productoLigero, quitarFantasmasDelResumen } from './resumenCatalogo';
+import { escribirFotosAparte, escribirIndiceGaleria, galeriaGrande, miniaturaDe, repartirGaleria } from './galeriaAparte';
+import type { FotoProducto } from './producto';
+
+/**
+ * Galería grande: sube antes cada foto a su documento y regresa lo que va en
+ * la misma escritura del producto (índice y miniatura). null = cabe dentro.
+ */
+async function prepararGaleria(db: Firestore, id: string, galeria: FotoProducto[]) {
+  if (!galeriaGrande(galeria)) return null;
+  const r = repartirGaleria(galeria);
+  await escribirFotosAparte(db, id, r.aparte);
+  return { indice: r.indice, miniatura: await miniaturaDe(galeria[0].src), ids: galeria.map(f => f.id) };
+}
+/** El producto sin fotos adentro (las fotos quedaron aparte). */
+const sinFotosAdentro = (d: Record<string, unknown>, ids: string[]) => ({ ...d, galeria: [], imagen: '', fotosIds: ids });
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDocs, runTransaction, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -68,10 +83,13 @@ export async function crearProducto(
   );
   try {
     const partes = await partesResumen(db);
-    const nuevo = { ...armarDocumento(id, datos, ultimaAccion), fechaAlta: ahora.toISOString() };
+    const fotos = await prepararGaleria(db, id, datos.galeria);
+    const base = { ...armarDocumento(id, datos, ultimaAccion), fechaAlta: ahora.toISOString() };
+    const nuevo = fotos ? sinFotosAdentro(base, fotos.ids) : base;
     const lote = writeBatch(db);
     lote.set(doc(db, 'productos', id), nuevo);
     escribirEnResumen(lote, db, partes, id, nuevo);
+    if (fotos) escribirIndiceGaleria(lote, db, id, fotos.indice, fotos.miniatura, [], fotos.ids);
     lote.set(doc(db, 'auditoria', registro.id), registro);
     await lote.commit();
     return { ok: true, id };
@@ -106,6 +124,7 @@ export async function editarProducto(
   );
   const ref = doc(db, 'productos', alAbrir.id);
   try {
+    const fotos = await prepararGaleria(db, alAbrir.id, datos.galeria);
     await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error('no-existe');
@@ -114,9 +133,11 @@ export async function editarProducto(
         throw new Error('cambio-externo');
       }
       const partes = await partesResumenTx(tx, db);
-      const nuevo = armarDocumento(alAbrir.id, datos, ultimaAccion, actual);
+      const base = armarDocumento(alAbrir.id, datos, ultimaAccion, actual);
+      const nuevo = fotos ? sinFotosAdentro(base, fotos.ids) : base;
       tx.set(ref, nuevo);
       escribirEnResumen(tx, db, partes, alAbrir.id, nuevo);
+      if (fotos) escribirIndiceGaleria(tx, db, alAbrir.id, fotos.indice, fotos.miniatura, alAbrir.fotosIds ?? [], fotos.ids);
       tx.set(doc(db, 'auditoria', registro.id), registro);
     });
     return null;

@@ -3,7 +3,6 @@
 // (js/staff-catalogo.js → leerFormularioProducto). Funciones puras: no
 // tocan Firebase, para poder probarlas.
 import type { FotoProducto, Material, Producto, VarianteProducto } from './producto';
-import { GALERIA_MAX_FOTOS, GALERIA_TAMANO_MAX } from './opciones';
 import { subcategoriaParaGuardar } from './subcategoria';
 
 /** Lo que se captura en el formulario. */
@@ -156,13 +155,7 @@ export function validarBorrador(
   if (!esNumeroNoNegativo(b.descuento) || Number(b.descuento) > 100) {
     return { ok: false, error: 'El descuento no es válido (0 a 100).' };
   }
-  if (b.galeria.length > GALERIA_MAX_FOTOS) {
-    return { ok: false, error: `Un producto admite máximo ${GALERIA_MAX_FOTOS} fotos.` };
-  }
-  const tamano = b.galeria.reduce((s, f) => s + (f.src?.length || 0), 0);
-  if (tamano > GALERIA_TAMANO_MAX) {
-    return { ok: false, error: 'Las fotos de este producto pesan demasiado juntas. Quita alguna o usa fotos más pequeñas.' };
-  }
+  // Sin límite de fotos: las galerías grandes se guardan una foto por documento (pagina/galeriaAparte.ts).
 
   const idsFotos = new Set(b.galeria.map(f => f.id));
   const variantes: VarianteProducto[] = b.variantes.map(v => ({
