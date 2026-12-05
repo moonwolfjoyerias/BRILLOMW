@@ -535,8 +535,15 @@ export function aplicarDesfaseInicio(
   const dias = diasDesfaseInicio(e.fechaInicio);
   const diario = salarioDiario(e);
   const inicio = periodoKeyDe(new Date(`${e.fechaInicio}T00:00:00`));
+  // La fila queda como sueldo semanal (cantidad 1): si la semana ya estaba
+  // guardada por hora (antes de cambiar el tipo de sueldo), no se queda con la
+  // marca porHora y un importe que ya no es la tarifa.
   const fijar = (p: Periodo, total: number): Periodo => {
-    const conceptos = p.conceptos.map(f => (f.conceptoId === 'sueldo_base' ? { ...f, importe: total, total } : f));
+    const conceptos = p.conceptos.map(f => {
+      if (f.conceptoId !== 'sueldo_base') return f;
+      const { porHora: _porHora, ...resto } = f;
+      return { ...resto, nombre: 'Sueldo base', cantidad: 1, importe: total, total };
+    });
     return { ...p, conceptos, ...calcularTotales(conceptos) };
   };
   if (modo === 'pagar_parcial') {

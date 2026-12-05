@@ -161,6 +161,14 @@ describe('Sueldo por hora o por semana', () => {
     expect(N.textoDesfaseInicio(porHora)).toBe('No disponible: se paga por hora');
     expect(N.aplicarDesfaseInicio(porHora, 'pagar_parcial', k => N.periodoNuevo(porHora, k, ahora)).ok).toBe(false);
   });
+
+  it('semana guardada por hora y luego cambia a sueldo semanal: el desfase deja la fila como sueldo semanal', () => {
+    const r = N.aplicarDesfaseInicio(emp, 'pagar_parcial', k => N.periodoNuevo(porHora, k, ahora));
+    const fila = r.ok ? r.periodos[0].conceptos.find(f => f.conceptoId === 'sueldo_base') : undefined;
+    expect(fila).toMatchObject({ nombre: 'Sueldo base', cantidad: 1, importe: 1200, total: 1200 });
+    expect(fila && 'porHora' in fila).toBe(false);
+    expect(fila && N.esFilaSueldoPorHora(fila)).toBe(false);
+  });
 });
 
 describe('Ventana "Desfase de horas"', () => {

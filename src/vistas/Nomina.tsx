@@ -15,7 +15,7 @@ import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
-import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, semanasSinPagarSinCuenta, sinSueldoNoSeEnvia, textoSemanasSinPagar } from '../nomina/cuentas';
+import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, semanasSinPagarSinCuenta, sinLigarACuenta, sinSueldoNoSeEnvia, textoNominaNoAlDia, textoSemanasSinPagar } from '../nomina/cuentas';
 import {
   aplicarCambiosNomina,
   useCuentasEquipo,
@@ -119,6 +119,7 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
       </div>
       {admin && <AlDiaConCuentas d={nomina} perfil={perfil} />}
       {admin && <SemanasSinPagar d={nomina} onVer={verSemanas} />}
+      {!admin && sinLigarACuenta(nomina.empleados).length > 0 && <p className="aviso-pendiente">{textoNominaNoAlDia(sinLigarACuenta(nomina.empleados).length)}</p>}
       {!edita && (
         <p className="aviso-pendiente">Tu cuenta no tiene permiso de Nómina: puedes consultar, pero no guardar. Administración lo asigna en la página (Configuración → Cuentas).</p>
       )}
@@ -286,6 +287,9 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
   };
   const mover = (accion: AccionFlujo) => enviar(() => moverSemana(db, e.id, semana, accion, perfil, equipoActual()));
   const puedeEnviar = !admin && (p.estadoNomina === 'pendiente' || p.estadoNomina === 'correccion_solicitada');
+  // Sin poner al día con las cuentas la lista puede estar incompleta: no se envía nada.
+  const noAlDia = sinLigarACuenta(d.empleados).length;
+  const bloqueoEnvio = faltaSueldo(e) ? FALTA_CAPTURAR_SUELDO : noAlDia ? 'Nómina no está al día con las cuentas' : null;
   const puedeValidar = admin && p.estadoNomina === 'necesita_validacion_admin';
   const vistaPeriodo: Periodo = { ...p, conceptos: filas, ...totales, fechaPagoProgramada: fecha, metodoPago: metodo };
 
@@ -313,8 +317,9 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
         {edita && (
           <div className="acciones izq">
             {puedeEnviar && faltaSueldo(e) && <p className="aviso-pendiente">{sinSueldoNoSeEnvia(e.nombre)}</p>}
+            {puedeEnviar && !faltaSueldo(e) && noAlDia > 0 && <p className="aviso-pendiente">{textoNominaNoAlDia(noAlDia)}</p>}
             {puedeEnviar && (
-              <button className="btn primario" disabled={enviando || sucio || faltaSueldo(e)} title={faltaSueldo(e) ? FALTA_CAPTURAR_SUELDO : sucio ? 'Primero guarda los cambios' : undefined} onClick={() => {
+              <button className="btn primario" disabled={enviando || sucio || !!bloqueoEnvio} title={bloqueoEnvio ?? (sucio ? 'Primero guarda los cambios' : undefined)} onClick={() => {
                 if (window.confirm(`¿Enviar la nómina de ${e.nombre} a validación de Administración?`)) void mover({ tipo: 'enviar' });
               }}>Validar nómina (enviar a Administración)</button>
             )}

@@ -7,7 +7,9 @@ import {
   idEmpleadoDeCuenta,
   semanasSinPagarSinCuenta,
   siguienteNumero,
+  sinLigarACuenta,
   sinSueldoNoSeEnvia,
+  textoNominaNoAlDia,
   textoSemanasSinPagar,
   type CambioNomina
 } from './cuentas';
@@ -120,6 +122,12 @@ describe('Nómina sale de Cuentas', () => {
     expect(lista.map(x => [x.empleado.nombre, x.semanas])).toEqual([['Lupe', ['2026-11-16', '2026-11-23']]]);
     expect(textoSemanasSinPagar(lista[0])).toBe('Lupe ya no tiene cuenta y tiene 2 semanas sin pagar.');
     expect(textoSemanasSinPagar({ ...lista[0], semanas: ['2026-11-23'] })).toBe('Lupe ya no tiene cuenta y tiene 1 semana sin pagar.');
+  });
+
+  it('activos sin ligar a su cuenta: Nómina no está al día (Encargado no envía)', () => {
+    const empleados = [emp('e1', { nombre: 'Ana', cuentaInternaId: 'int-1' }), emp('e2', { nombre: 'Viejo' }), emp('e3', { nombre: 'Baja', estado: 'inactivo' })];
+    expect(sinLigarACuenta(empleados).map(e => e.id)).toEqual(['e2']);
+    expect(textoNominaNoAlDia(1)).toBe('Nómina todavía no está al día con las cuentas (1 persona sin ligar a su cuenta). Pide a Administración que abra Nómina; mientras tanto no se puede enviar a validación.');
   });
 
   it('sin sueldo capturado no se envía a validación', () => {

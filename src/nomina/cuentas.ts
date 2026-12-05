@@ -48,6 +48,17 @@ export const FALTA_CAPTURAR_SUELDO = 'Falta capturar sueldo';
 /** ¿Este empleado sale en Nómina? Solo activo y ligado a una cuenta. */
 export const enNomina = (e: Pick<Empleado, 'estado' | 'cuentaInternaId'>) => e.estado === 'activo' && !!e.cuentaInternaId;
 
+/**
+ * Activos que todavía no están ligados a su cuenta: Nómina no se ha puesto al
+ * día (solo Administración puede, al abrirla). Mientras haya alguno, la lista
+ * puede estar incompleta y no se envía nada a validación.
+ */
+export const sinLigarACuenta = <T extends Pick<Empleado, 'estado' | 'cuentaInternaId'>>(empleados: T[]) =>
+  empleados.filter(e => e.estado === 'activo' && !e.cuentaInternaId);
+
+export const textoNominaNoAlDia = (n: number) =>
+  `Nómina todavía no está al día con las cuentas (${n} persona${n === 1 ? '' : 's'} sin ligar a su cuenta). Pide a Administración que abra Nómina; mientras tanto no se puede enviar a validación.`;
+
 /** ¿Le falta capturar el sueldo? (empleado creado desde su cuenta). */
 export const faltaSueldo = (e: Pick<Empleado, 'crudo'>) => e.crudo.datosPendientes === true;
 
