@@ -164,7 +164,9 @@ export function diferenciasConCuentas(cuentas: CuentaEquipo[], empleados: Emplea
     let tipo: CambioNomina['tipo'] | null = null;
     // El nombre y el cargo salen de la cuenta.
     if ((c.nombre && c.nombre !== e.nombre) || c.rol !== e.cargo) { if (c.nombre) campos.nombre = c.nombre; campos.cargo = c.rol; tipo = 'datos'; }
-    if (!e.cuentaInternaId || ![c.uid, c.cuentaId].includes(e.cuentaInternaId)) { campos.cuentaInternaId = idEnlace(c); tipo = 'ligar'; }
+    // Solo se liga a una cuenta activa: una sin acceso o eliminada no deja su
+    // id en un empleado que se encontró por nombre.
+    if (c.activa && (!e.cuentaInternaId || ![c.uid, c.cuentaId].includes(e.cuentaInternaId))) { campos.cuentaInternaId = idEnlace(c); tipo = 'ligar'; }
     if (c.activa && e.estado !== 'activo') { campos.estado = 'activo'; campos.fechaBaja = null; tipo = 'reactivar'; }
     if (!c.activa && e.estado === 'activo') { campos.estado = 'inactivo'; campos.fechaBaja = hoy; tipo = 'baja'; }
     if (tipo) cambios.push({ tipo, nombre: c.nombre || e.nombre, doc: { ...e.crudo, ...campos }, campos });

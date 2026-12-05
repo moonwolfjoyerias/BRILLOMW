@@ -87,6 +87,11 @@ describe('Nómina sale de Cuentas', () => {
     expect(c[1].campos).toMatchObject({ cuentaInternaId: 'int-2' });
   });
 
+  it('cuenta sin acceso o eliminada encontrada por nombre: queda inactivo sin ligarle esa cuenta', () => {
+    const c = diferenciasConCuentas([cuenta('u1', { nombre: 'Lupe', cuentaId: 'int-1', activa: false })], [emp('e1', { nombre: 'Lupe' })], ahora, { huerfanos: false });
+    expect(c).toEqual([expect.objectContaining({ tipo: 'baja', campos: { estado: 'inactivo', fechaBaja: '2026-12-02' } })]);
+  });
+
   it('nombre y cargo salen de la cuenta', () => {
     const c = diferenciasConCuentas([cuenta('u1', { nombre: 'Ana María López', cuentaId: 'int-1', rol: 'encargado' })], [emp('e1', { nombre: 'Ana López', cuentaInternaId: 'int-1' })], ahora);
     expect(c).toEqual([expect.objectContaining({ tipo: 'datos', campos: { nombre: 'Ana María López', cargo: 'encargado' } })]);
