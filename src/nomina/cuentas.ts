@@ -1,13 +1,23 @@
-// Nómina sale de Cuentas y permisos: cada cuenta del equipo (Staff,
-// Encargado, Admin) es un empleado de Nómina. Las altas y bajas se hacen
-// SOLO en Cuentas (Administración); Nómina nada más completa sus datos
-// (número de empleado, sueldo, fecha de inicio…).
+// En Nómina SOLO aparecen las personas con cuenta activa de Staff, Encargado
+// o Admin (Cuentas y permisos). En Nómina no se da de alta ni de baja a
+// nadie: para salir basta tener cuenta; si ya no tiene cuenta, no aparece.
+// Nómina solo captura sus datos de pago (número de empleado, sueldo, fecha de
+// inicio…); el nombre y el cargo salen de su cuenta.
 //
-// - Cuenta nueva sin empleado → se crea su empleado "Falta completar datos".
-// - Cuenta sin acceso o eliminada → su empleado queda inactivo (con todo su
-//   historial: semanas, pagos, comprobantes).
+// Al abrir Nómina (Administración, que es quien puede leer las cuentas) se
+// sincroniza sola:
+// - Cuenta activa sin empleado → se crea su empleado con datosPendientes.
+//   El id sale de la cuenta (emp-<idEnlace>), igual en la página y en BRILLO,
+//   y se revisa antes de crear: dos personas abriendo Nómina a la vez no
+//   crean dos.
+// - Cuenta sin acceso o eliminada → su empleado queda inactivo (nunca se
+//   borra, con todo su historial) y deja de aparecer.
 // - Cuenta que recupera el acceso → su empleado vuelve a activo.
-import type { Empleado } from './modelo';
+// - Cuenta marcada sinNomina → no aparece.
+//
+// La misma lógica vive en js/nomina-modelo.js de la página
+// (diferenciasNominaConCuentas): si cambias algo aquí, cámbialo allá.
+import { semanaEditable, type Empleado, type Periodo } from './modelo';
 
 type Doc = Record<string, unknown>;
 
@@ -29,6 +39,32 @@ const ROLES = ['staff', 'encargado', 'admin'];
 /** Con qué id queda ligado el empleado: el de la cuenta en la página (int-…), igual que allá. */
 export const idEnlace = (c: CuentaEquipo) => c.cuentaId || c.uid;
 
+/** Id del documento del empleado que se crea para una cuenta: el mismo en la página y en BRILLO. */
+export const idEmpleadoDeCuenta = (c: CuentaEquipo) => `emp-${idEnlace(c)}`;
+
+/** Etiqueta del empleado al que todavía no se le captura el sueldo. */
+export const FALTA_CAPTURAR_SUELDO = 'Falta capturar sueldo';
+
+/** ¿Este empleado sale en Nómina? Solo activo y ligado a una cuenta. */
+export const enNomina = (e: Pick<Empleado, 'estado' | 'cuentaInternaId'>) => e.estado === 'activo' && !!e.cuentaInternaId;
+
+/**
+ * Activos que todavía no están ligados a su cuenta: Nómina no se ha puesto al
+ * día (solo Administración puede, al abrirla). Mientras haya alguno, la lista
+ * puede estar incompleta y no se envía nada a validación.
+ */
+export const sinLigarACuenta = <T extends Pick<Empleado, 'estado' | 'cuentaInternaId'>>(empleados: T[]) =>
+  empleados.filter(e => e.estado === 'activo' && !e.cuentaInternaId);
+
+export const textoNominaNoAlDia = (n: number) =>
+  `Nómina todavía no está al día con las cuentas (${n} persona${n === 1 ? '' : 's'} sin ligar a su cuenta). Pide a Administración que abra Nómina; mientras tanto no se puede enviar a validación.`;
+
+/** ¿Le falta capturar el sueldo? (empleado creado desde su cuenta). */
+export const faltaSueldo = (e: Pick<Empleado, 'crudo'>) => e.crudo.datosPendientes === true;
+
+/** Por qué no se puede enviar a validación la semana de alguien sin sueldo. */
+export const sinSueldoNoSeEnvia = (nombre: string) => `${FALTA_CAPTURAR_SUELDO} de ${nombre}: complétalo en Datos → Empleados antes de enviar su nómina a validación.`;
+
 export function cuentaEquipoDe(uid: string, d: Doc): CuentaEquipo | null {
   const rol = String(d.rol ?? '');
   if (!ROLES.includes(rol)) return null;
@@ -46,14 +82,22 @@ export function cuentaEquipoDe(uid: string, d: Doc): CuentaEquipo | null {
 
 const simple = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** Empleado de una cuenta: el ligado (por id) o, si nadie lo tiene ligado, el del mismo nombre. */
-export function empleadoDeCuentaEquipo(c: CuentaEquipo, empleados: Empleado[], cuentas: CuentaEquipo[] = []): Empleado | null {
+/**
+ * Empleado de una cuenta: el ligado (por id) o, si nadie lo tiene ligado, el
+ * del mismo nombre. `tomados`: empleados que ya le tocaron a otra cuenta en
+ * esta misma revisión (dos cuentas con el mismo nombre no se quedan con el
+ * mismo empleado).
+ */
+export function empleadoDeCuentaEquipo(c: CuentaEquipo, empleados: Empleado[], cuentas: CuentaEquipo[] = [], tomados: ReadonlySet<string> = new Set()): Empleado | null {
   const ids = [c.uid, c.cuentaId].filter(Boolean);
-  const ligado = empleados.find(e => (c.empleadoNominaId && e.id === c.empleadoNominaId) || (e.cuentaInternaId && ids.includes(e.cuentaInternaId)));
+  const ligado = empleados.find(e => (c.empleadoNominaId && e.id === c.empleadoNominaId) || (e.cuentaInternaId && ids.includes(e.cuentaInternaId)))
+    ?? empleados.find(e => e.id === idEmpleadoDeCuenta(c));
   if (ligado) return ligado;
   const nombre = simple(c.nombre);
   if (!nombre) return null;
-  const libre = (e: Empleado) => !e.cuentaInternaId || !cuentas.some(o => o.uid === e.cuentaInternaId || (o.cuentaId && o.cuentaId === e.cuentaInternaId));
+  const libre = (e: Empleado) => !tomados.has(e.id)
+    && (!e.cuentaInternaId || !cuentas.some(o => o.uid === e.cuentaInternaId || (o.cuentaId && o.cuentaId === e.cuentaInternaId)))
+    && !cuentas.some(o => o !== c && o.empleadoNominaId === e.id);
   return empleados.find(e => simple(e.nombre) === nombre && libre(e)) ?? null;
 }
 
@@ -66,11 +110,11 @@ export function siguienteNumero(empleados: Pick<Empleado, 'numeroEmpleado'>[], u
   return 'EMP' + String(max + 1).padStart(3, '0');
 }
 
-/** Documento de Nómina de una cuenta nueva: activo, con sus datos por completar. */
-export function empleadoDeCuentaNueva(c: CuentaEquipo, numeroEmpleado: string, ahora: Date, i = 0): Doc {
+/** Documento de Nómina de una cuenta nueva: activo, con el sueldo por capturar. */
+export function empleadoDeCuentaNueva(c: CuentaEquipo, numeroEmpleado: string, ahora: Date): Doc {
   const fecha = /^\d{4}-\d{2}-\d{2}/.test(c.fechaAlta) ? c.fechaAlta.slice(0, 10) : ahora.toISOString().slice(0, 10);
   return {
-    id: `emp-${ahora.getTime() + i}`,
+    id: idEmpleadoDeCuenta(c),
     numeroEmpleado,
     nombre: c.nombre,
     cargo: c.rol,
@@ -90,10 +134,12 @@ export function empleadoDeCuentaNueva(c: CuentaEquipo, numeroEmpleado: string, a
 }
 
 export interface CambioNomina {
-  tipo: 'alta' | 'ligar' | 'baja' | 'reactivar';
+  tipo: 'alta' | 'ligar' | 'datos' | 'baja' | 'reactivar';
   nombre: string;
-  /** Documento completo a guardar en nominaEmpleados. */
+  /** Documento completo como quedaría (con lo que se leyó). */
   doc: Doc;
+  /** Solo los campos que cambian: se aplican sobre la versión del servidor. En un alta, el documento completo. */
+  campos: Doc;
 }
 
 /** Lo que hay que cambiar en Nómina para que quede igual que Cuentas. */
@@ -102,26 +148,60 @@ export function diferenciasConCuentas(cuentas: CuentaEquipo[], empleados: Emplea
   const cambios: CambioNomina[] = [];
   const conCuenta = new Set<string>();
   const usados: string[] = [];
-  cuentas.filter(c => !c.sinNomina).forEach((c, i) => {
-    const e = empleadoDeCuentaEquipo(c, empleados, cuentas);
+  cuentas.filter(c => !c.sinNomina).forEach(c => {
+    const e = empleadoDeCuentaEquipo(c, empleados, cuentas, conCuenta);
     if (!e) {
+      // Sin cuenta activa no se crea nada: aparecería inactivo de todos modos.
+      if (!c.activa) return;
       const num = siguienteNumero(empleados, usados);
       usados.push(num);
-      cambios.push({ tipo: 'alta', nombre: c.nombre, doc: empleadoDeCuentaNueva(c, num, ahora, i) });
+      const doc = empleadoDeCuentaNueva(c, num, ahora);
+      cambios.push({ tipo: 'alta', nombre: c.nombre, doc, campos: doc });
       return;
     }
     conCuenta.add(e.id);
-    let doc: Doc = { ...e.crudo };
+    const campos: Doc = {};
     let tipo: CambioNomina['tipo'] | null = null;
-    if (!e.cuentaInternaId || ![c.uid, c.cuentaId].includes(e.cuentaInternaId)) { doc = { ...doc, cuentaInternaId: idEnlace(c) }; tipo = 'ligar'; }
-    if (c.activa && e.estado !== 'activo') { doc = { ...doc, estado: 'activo', fechaBaja: null }; tipo = 'reactivar'; }
-    if (!c.activa && e.estado === 'activo') { doc = { ...doc, estado: 'inactivo', fechaBaja: hoy }; tipo = 'baja'; }
-    if (tipo) cambios.push({ tipo, nombre: e.nombre, doc });
+    // El nombre y el cargo salen de la cuenta.
+    if ((c.nombre && c.nombre !== e.nombre) || c.rol !== e.cargo) { if (c.nombre) campos.nombre = c.nombre; campos.cargo = c.rol; tipo = 'datos'; }
+    // Solo se liga a una cuenta activa: una sin acceso o eliminada no deja su
+    // id en un empleado que se encontró por nombre.
+    if (c.activa && (!e.cuentaInternaId || ![c.uid, c.cuentaId].includes(e.cuentaInternaId))) { campos.cuentaInternaId = idEnlace(c); tipo = 'ligar'; }
+    if (c.activa && e.estado !== 'activo') { campos.estado = 'activo'; campos.fechaBaja = null; tipo = 'reactivar'; }
+    if (!c.activa && e.estado === 'activo') { campos.estado = 'inactivo'; campos.fechaBaja = hoy; tipo = 'baja'; }
+    if (tipo) cambios.push({ tipo, nombre: c.nombre || e.nombre, doc: { ...e.crudo, ...campos }, campos });
   });
-  // Empleados activos sin cuenta (eliminada o nunca creada): solo cuando se revisan TODAS las cuentas.
+  // Empleados activos sin cuenta (eliminada, nunca creada o marcada sinNomina):
+  // solo cuando se revisan TODAS las cuentas.
   for (const e of huerfanos ? empleados : []) {
     if (conCuenta.has(e.id) || e.estado !== 'activo') continue;
-    cambios.push({ tipo: 'baja', nombre: e.nombre, doc: { ...e.crudo, estado: 'inactivo', fechaBaja: hoy } });
+    const campos = { estado: 'inactivo', fechaBaja: hoy };
+    cambios.push({ tipo: 'baja', nombre: e.nombre, doc: { ...e.crudo, ...campos }, campos });
   }
   return cambios;
 }
+
+/** Huella de un grupo de cambios, para no intentar dos veces lo mismo. */
+export const huellaCambios = (cambios: CambioNomina[]) => JSON.stringify(cambios.map(c => [c.tipo, c.doc.id, c.campos]));
+
+export interface SemanasSinPagar {
+  empleado: Empleado;
+  /** Semanas guardadas que no se han pagado, de la más antigua a la más reciente. */
+  semanas: string[];
+}
+
+/**
+ * Personas que ya no salen en Nómina (sin cuenta o sin acceso) pero tienen
+ * semanas guardadas sin pagar: solo para el aviso de Administración.
+ */
+export function semanasSinPagarSinCuenta(empleados: Empleado[], periodos: Periodo[]): SemanasSinPagar[] {
+  return empleados
+    .filter(e => !enNomina(e))
+    .map(e => ({ empleado: e, semanas: periodos.filter(p => p.empleadoId === e.id && semanaEditable(p)).map(p => p.periodoKey).sort() }))
+    .filter(x => x.semanas.length > 0)
+    .sort((a, b) => a.empleado.nombre.localeCompare(b.empleado.nombre));
+}
+
+/** "<Nombre> ya no tiene cuenta y tiene <N> semana(s) sin pagar." */
+export const textoSemanasSinPagar = (x: SemanasSinPagar) =>
+  `${x.empleado.nombre} ya no tiene cuenta y tiene ${x.semanas.length} semana${x.semanas.length === 1 ? '' : 's'} sin pagar.`;

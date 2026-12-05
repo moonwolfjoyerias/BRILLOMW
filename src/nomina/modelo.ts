@@ -1,7 +1,8 @@
 // Nómina de Encargado y Administrativo. Mismas reglas que js/nomina-modelo.js
 // de la página y mismos documentos (`nominaEmpleados`, `nominaConceptos`,
-// `nominaPeriodos`, `nominaHistorialAjustes`, `nominaHistorialEstados`,
-// `nominaSolicitudes`). Las funciones de aquí son puras: reciben el documento
+// `nominaPeriodos`, `nominaHistorialAjustes`, `nominaHistorialEstados`).
+// `nominaSolicitudes` (altas y bajas pedidas a mano) ya no se usa: quién sale
+// en Nómina lo deciden las cuentas (ver cuentas.ts). Las funciones de aquí son puras: reciben el documento
 // tal como está en el servidor y regresan el documento nuevo completo,
 // conservando cualquier campo que BRILLO no conozca.
 import { clavePeriodo, ESTADOS_NOMINA_PERIODO, fechaPagoSugerida, periodoKeyDe, rangoSemanaNomina } from '../cuenta/nomina';
@@ -127,35 +128,6 @@ export interface CambioEstado {
   usuarioRol: string;
   fecha: string;
   comentario: string | null;
-}
-
-export interface Solicitud {
-  id: string;
-  tipo: 'alta' | 'baja';
-  empleadoId: string | null;
-  datosAlta: {
-    nombre: string;
-    numeroEmpleado: string;
-    cargo: string;
-    fechaInicio: string;
-    salarioBase: number;
-    tipoSueldo: TipoSueldo;
-    tarifaHora: number;
-    diasPorSemana: number;
-    horasPorDia: number;
-    correo: string;
-    celular: string;
-  } | null;
-  motivoBaja: string | null;
-  fechaEfectivaBaja: string | null;
-  observaciones: string | null;
-  estado: 'pendiente' | 'aprobada' | 'rechazada';
-  solicitadoPor: string;
-  fechaSolicitud: string;
-  revisadoPor: string | null;
-  fechaResolucion: string | null;
-  motivoRechazo: string | null;
-  crudo: Doc;
 }
 
 /** Quien hace la acción, como lo guarda la página (usuarioId/usuarioNombre). */
@@ -290,40 +262,6 @@ export function normalizarCambioEstado(id: string, d: Doc): CambioEstado {
   };
 }
 
-export function normalizarSolicitud(id: string, d: Doc): Solicitud {
-  const alta = d.datosAlta as Doc | null | undefined;
-  return {
-    id,
-    tipo: d.tipo === 'baja' ? 'baja' : 'alta',
-    empleadoId: d.empleadoId ? txt(d.empleadoId) : null,
-    datosAlta: alta
-      ? {
-          nombre: txt(alta.nombre),
-          numeroEmpleado: txt(alta.numeroEmpleado),
-          cargo: txt(alta.cargo) || 'staff',
-          fechaInicio: txt(alta.fechaInicio),
-          salarioBase: num(alta.salarioBase),
-          tipoSueldo: tipoSueldoDe(alta.tipoSueldo),
-          tarifaHora: alta.tipoSueldo === 'hora' ? num(alta.tarifaHora) : 0,
-          diasPorSemana: num(alta.diasPorSemana),
-          horasPorDia: num(alta.horasPorDia),
-          correo: txt(alta.correo),
-          celular: txt(alta.celular)
-        }
-      : null,
-    motivoBaja: d.motivoBaja ? txt(d.motivoBaja) : null,
-    fechaEfectivaBaja: d.fechaEfectivaBaja ? txt(d.fechaEfectivaBaja) : null,
-    observaciones: d.observaciones ? txt(d.observaciones) : null,
-    estado: d.estado === 'aprobada' || d.estado === 'rechazada' ? d.estado : 'pendiente',
-    solicitadoPor: txt(d.solicitadoPor),
-    fechaSolicitud: txt(d.fechaSolicitud),
-    revisadoPor: d.revisadoPor ? txt(d.revisadoPor) : null,
-    fechaResolucion: d.fechaResolucion ? txt(d.fechaResolucion) : null,
-    motivoRechazo: d.motivoRechazo ? txt(d.motivoRechazo) : null,
-    crudo: { ...d, id }
-  };
-}
-
 // ------------------------------------------------------------ sueldo y horas
 
 /** Lo que hace falta para calcular el sueldo. Sin tipoSueldo es 'semana' (como siempre). */
@@ -344,7 +282,7 @@ export const horasSemana = (e: Pick<Empleado, 'diasPorSemana' | 'horasPorDia'>) 
 /** Sueldo de una semana normal: el semanal, o pago por hora × días × horas. */
 export const semanaEstimada = (e: DatosSueldo) => (esPorHora(e) ? centavos((e.tarifaHora ?? 0) * horasSemana(e)) : e.salarioBase);
 
-/** Cómo se muestra el sueldo (ficha, tabla, solicitudes). */
+/** Cómo se muestra el sueldo (ficha y tabla). */
 export function textoSueldo(e: DatosSueldo): { etiqueta: string; valor: number; unidad: string; semanaEstimada: number | null } {
   return esPorHora(e)
     ? { etiqueta: 'Pago por hora', valor: e.tarifaHora ?? 0, unidad: '/hora', semanaEstimada: semanaEstimada(e) }
@@ -597,8 +535,15 @@ export function aplicarDesfaseInicio(
   const dias = diasDesfaseInicio(e.fechaInicio);
   const diario = salarioDiario(e);
   const inicio = periodoKeyDe(new Date(`${e.fechaInicio}T00:00:00`));
+  // La fila queda como sueldo semanal (cantidad 1): si la semana ya estaba
+  // guardada por hora (antes de cambiar el tipo de sueldo), no se queda con la
+  // marca porHora y un importe que ya no es la tarifa.
   const fijar = (p: Periodo, total: number): Periodo => {
-    const conceptos = p.conceptos.map(f => (f.conceptoId === 'sueldo_base' ? { ...f, importe: total, total } : f));
+    const conceptos = p.conceptos.map(f => {
+      if (f.conceptoId !== 'sueldo_base') return f;
+      const { porHora: _porHora, ...resto } = f;
+      return { ...resto, nombre: 'Sueldo base', cantidad: 1, importe: total, total };
+    });
     return { ...p, conceptos, ...calcularTotales(conceptos) };
   };
   if (modo === 'pagar_parcial') {
@@ -710,98 +655,6 @@ export const conceptoEnUso = (id: string, periodos: Periodo[]) => periodos.some(
 export function etiquetaConcepto(c: Pick<ConceptoCatalogo, 'nombre' | 'tipo'>): string {
   const tipo = c.tipo === 'percepcion' ? 'Percepción' : 'Deducción';
   return c.nombre.toLowerCase().includes(`(${tipo.toLowerCase()})`) ? c.nombre : `${c.nombre} (${tipo})`;
-}
-
-// ------------------------------------------------------------ solicitudes de alta y baja
-
-export function nuevaSolicitudAlta(
-  d: {
-    nombre: string;
-    numeroEmpleado: string;
-    cargo: string;
-    fechaInicio: string;
-    salarioBase: number;
-    tipoSueldo?: TipoSueldo;
-    tarifaHora?: number;
-    diasPorSemana?: number;
-    horasPorDia?: number;
-    correo: string;
-    celular: string;
-  },
-  empleados: Empleado[],
-  quien: Quien,
-  ahora: Date
-): { ok: true; doc: Doc } | { ok: false; error: string } {
-  if (!d.nombre.trim() || !d.numeroEmpleado.trim()) return { ok: false, error: 'Nombre y número de empleado son obligatorios.' };
-  if (empleados.some(e => e.numeroEmpleado.toLowerCase() === d.numeroEmpleado.trim().toLowerCase())) return { ok: false, error: 'Ya existe un empleado con ese número.' };
-  const errSueldo = validarSueldo(d);
-  if (errSueldo) return { ok: false, error: errSueldo };
-  const sueldo = camposSueldo(d);
-  return {
-    ok: true,
-    doc: {
-      id: `sol-${ahora.getTime()}`,
-      tipo: 'alta',
-      empleadoId: null,
-      cuentaInternaId: null,
-      datosAlta: {
-        nombre: d.nombre.trim(),
-        fechaInicio: d.fechaInicio,
-        ...sueldo,
-        pagoHoraExtra: 0,
-        numeroEmpleado: d.numeroEmpleado.trim(),
-        cargo: d.cargo || 'staff',
-        fotoUrl: '',
-        correo: d.correo.trim(),
-        celular: d.celular.trim()
-      },
-      motivoBaja: null,
-      fechaEfectivaBaja: null,
-      observaciones: null,
-      ...camposSolicitud(quien, ahora)
-    }
-  };
-}
-
-export function nuevaSolicitudBaja(
-  e: Empleado,
-  d: { motivoBaja: string; fechaEfectivaBaja: string; observaciones: string },
-  quien: Quien,
-  ahora: Date
-): { ok: true; doc: Doc } | { ok: false; error: string } {
-  if (!d.motivoBaja.trim()) return { ok: false, error: 'El motivo de baja es obligatorio.' };
-  return {
-    ok: true,
-    doc: {
-      id: `sol-${ahora.getTime()}`,
-      tipo: 'baja',
-      empleadoId: e.id,
-      cuentaInternaId: null,
-      datosAlta: null,
-      motivoBaja: d.motivoBaja.trim(),
-      fechaEfectivaBaja: d.fechaEfectivaBaja || ahora.toISOString().slice(0, 10),
-      observaciones: d.observaciones.trim(),
-      ...camposSolicitud(quien, ahora)
-    }
-  };
-}
-
-function camposSolicitud(quien: Quien, ahora: Date) {
-  return {
-    estado: 'pendiente',
-    solicitadoPor: quien.usuarioNombre,
-    solicitadoPorId: quien.usuarioId,
-    solicitadoPorRol: 'encargado',
-    fechaSolicitud: ahora.toISOString(),
-    revisadoPor: null,
-    revisadoPorId: null,
-    fechaResolucion: null,
-    motivoRechazo: null
-  };
-}
-
-export function nombreDeSolicitud(s: Solicitud, empleados: Empleado[]): string {
-  return s.tipo === 'alta' ? s.datosAlta?.nombre ?? '' : empleados.find(e => e.id === s.empleadoId)?.nombre ?? '';
 }
 
 export const textoEstado = (estado: string) => ESTADOS_NOMINA_PERIODO[estado] ?? estado;

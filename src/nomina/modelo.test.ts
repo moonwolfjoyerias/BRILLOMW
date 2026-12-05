@@ -70,7 +70,7 @@ describe('Nómina (mismas reglas que la página)', () => {
     expect(N.aplicarDesfaseInicio(yaAplicado, 'pagar_parcial', de).ok).toBe(false);
   });
 
-  it('empleados, conceptos y solicitudes validan igual que la página', () => {
+  it('empleados y conceptos validan igual que la página', () => {
     const datos = { numeroEmpleado: 's01', nombre: 'Otra', cargo: 'staff', fechaInicio: '', salarioBase: 1000, diasPorSemana: 6, horasPorDia: 8, metodoPago: 'Efectivo', fotoUrl: '' };
     expect(N.validarEmpleado(datos, [emp], null)).toBe('Ya existe un empleado con ese número.');
     expect(N.validarEmpleado(datos, [emp], 'emp-1')).toBeNull();
@@ -82,9 +82,6 @@ describe('Nómina (mismas reglas que la página)', () => {
     expect(N.validarConcepto('bono', 'percepcion', conceptos, null)).toBe('Ya existe un concepto con ese nombre.');
     expect(N.etiquetaConcepto({ nombre: 'Otro (deducción)', tipo: 'deduccion' })).toBe('Otro (deducción)');
     expect(N.etiquetaConcepto({ nombre: 'Bono', tipo: 'percepcion' })).toBe('Bono (Percepción)');
-    expect(N.nuevaSolicitudAlta({ nombre: 'X', numeroEmpleado: 'S01', cargo: 'staff', fechaInicio: '', salarioBase: 0, correo: '', celular: '' }, [emp], quien, ahora).ok).toBe(false);
-    const baja = N.nuevaSolicitudBaja(emp, { motivoBaja: 'Renuncia', fechaEfectivaBaja: '', observaciones: '' }, quien, ahora);
-    expect(baja.ok && baja.doc).toMatchObject({ tipo: 'baja', empleadoId: 'emp-1', estado: 'pendiente', solicitadoPorRol: 'encargado', fechaEfectivaBaja: '2026-10-27' });
   });
 });
 
@@ -155,12 +152,6 @@ describe('Sueldo por hora o por semana', () => {
     expect(N.validarEmpleado({ ...base, diasPorSemana: 6, horasPorDia: 0 }, [], null)).toBe('Captura días por semana y horas por turno.');
     expect(N.validarEmpleado({ ...base, tipoSueldo: 'hora', tarifaHora: 50, diasPorSemana: 6, horasPorDia: NaN }, [], null)).toBe('Captura días por semana y horas por turno.');
     expect(N.validarEmpleado({ ...base, tipoSueldo: 'hora', tarifaHora: 0, diasPorSemana: 6, horasPorDia: 8 }, [], null)).toBe('Captura el pago por hora.');
-    const sol = { nombre: 'Eli', numeroEmpleado: 'S10', cargo: 'staff', fechaInicio: '2026-10-26', salarioBase: 0, correo: '', celular: '' };
-    expect(N.nuevaSolicitudAlta({ ...sol, tipoSueldo: 'hora', tarifaHora: 50 }, [emp], quien, ahora)).toEqual({ ok: false, error: 'Captura días por semana y horas por turno.' });
-    const ok = N.nuevaSolicitudAlta({ ...sol, tipoSueldo: 'hora', tarifaHora: 50, diasPorSemana: 6, horasPorDia: 8 }, [emp], quien, ahora);
-    expect(ok.ok && ok.doc.datosAlta).toMatchObject({ tipoSueldo: 'hora', tarifaHora: 50, salarioBase: 2400, diasPorSemana: 6, horasPorDia: 8 });
-    const s = N.normalizarSolicitud('sol-1', ok.ok ? ok.doc : {});
-    expect(s.datosAlta).toMatchObject({ tipoSueldo: 'hora', tarifaHora: 50, salarioBase: 2400 });
   });
 
   it('el desfase de inicio no aplica a quien cobra por hora', () => {
@@ -169,6 +160,14 @@ describe('Sueldo por hora o por semana', () => {
     expect(N.razonSinDesfaseInicio(porHora)).toBe('No disponible: se paga por hora.');
     expect(N.textoDesfaseInicio(porHora)).toBe('No disponible: se paga por hora');
     expect(N.aplicarDesfaseInicio(porHora, 'pagar_parcial', k => N.periodoNuevo(porHora, k, ahora)).ok).toBe(false);
+  });
+
+  it('semana guardada por hora y luego cambia a sueldo semanal: el desfase deja la fila como sueldo semanal', () => {
+    const r = N.aplicarDesfaseInicio(emp, 'pagar_parcial', k => N.periodoNuevo(porHora, k, ahora));
+    const fila = r.ok ? r.periodos[0].conceptos.find(f => f.conceptoId === 'sueldo_base') : undefined;
+    expect(fila).toMatchObject({ nombre: 'Sueldo base', cantidad: 1, importe: 1200, total: 1200 });
+    expect(fila && 'porHora' in fila).toBe(false);
+    expect(fila && N.esFilaSueldoPorHora(fila)).toBe(false);
   });
 });
 
