@@ -61,10 +61,10 @@ describe('validarBorrador (mismas reglas que la página)', () => {
     expect(validarBorrador({ ...valido(), descuento: '101' }).ok).toBe(false);
   });
 
-  it('respeta el máximo de fotos y su peso', () => {
+  it('no tiene límite de fotos ni de peso (las galerías grandes se guardan aparte)', () => {
     const foto = (i: number) => ({ id: `f${i}`, src: 'data:x' });
-    expect(validarBorrador({ ...valido(), galeria: [0, 1, 2, 3, 4, 5].map(foto) }).ok).toBe(false);
-    expect(validarBorrador({ ...valido(), galeria: [{ id: 'g', src: 'x'.repeat(700001) }] }).ok).toBe(false);
+    expect(validarBorrador({ ...valido(), galeria: Array.from({ length: 30 }, (_, i) => foto(i)) }).ok).toBe(true);
+    expect(validarBorrador({ ...valido(), galeria: [{ id: 'g', src: 'x'.repeat(700001) }] }).ok).toBe(true);
   });
 });
 

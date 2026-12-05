@@ -43,8 +43,11 @@ export function descuentoSugerido(material: Material | '', categoria: string): n
   return material ? DESCUENTO_SUGERIDO[material] : null;
 }
 
-export const GALERIA_MAX_FOTOS = 5;
-/** Suma de caracteres base64 de la galería (un producto = un documento, límite ~1 MB). */
+/**
+ * Lo que cabe de fotos (caracteres base64) dentro de un documento (~1 MB). No
+ * es un límite: si la galería pesa más, cada foto se guarda en su propio
+ * documento (ver pagina/galeriaAparte.ts).
+ */
 export const GALERIA_TAMANO_MAX = 700000;
 /** Compresión de fotos igual que comprimirImagenAProductoDataURL() de la página. */
 export const FOTO_LADO_MAX = 900;

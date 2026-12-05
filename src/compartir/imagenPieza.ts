@@ -4,7 +4,8 @@
 // etiqueta. Se arma en el navegador; no se sube ni se guarda nada.
 // La página hace la misma imagen en js/compartir-pieza.js; si cambia una,
 // cambia la otra.
-import { doc, getDoc, type Firestore } from '../datos/firestore';
+import type { Firestore } from '../datos/firestore';
+import { leerGaleriaServidor } from '../pagina/galeriaAparte';
 import type { Producto, VarianteProducto } from '../pagina/producto';
 
 const ANCHO = 1080;
@@ -99,9 +100,7 @@ export async function fotoDe(db: Firestore, p: Producto, v: VarianteProducto | n
   let galeria = p.galeria.filter(f => f.src);
   if (!galeria.length) {
     try {
-      const s = await getDoc(doc(db, 'productosFotos', p.id));
-      const g = s.exists() ? s.data().galeria : null;
-      galeria = Array.isArray(g) ? g.filter(f => f && typeof f.src === 'string' && f.src).map((f, i) => ({ id: String(f.id ?? `foto-${i}`), src: String(f.src) })) : [];
+      galeria = await leerGaleriaServidor(db, p.id);
     } catch {
       galeria = [];
     }

@@ -24,7 +24,6 @@ import {
   CATEGORIAS,
   COLORES_ORO,
   descuentoSugerido,
-  GALERIA_MAX_FOTOS,
   MATERIALES
 } from '../pagina/opciones';
 import { precioMayoreo, type Material, type Producto } from '../pagina/producto';
@@ -138,14 +137,9 @@ export function ProductoForm({
     const archivos = Array.from(e.target.files ?? []).filter(f => f.type.startsWith('image/'));
     e.target.value = '';
     if (!archivos.length) return;
-    const lugares = GALERIA_MAX_FOTOS - b.galeria.length;
-    if (archivos.length > lugares) {
-      setError(`Un producto admite máximo ${GALERIA_MAX_FOTOS} fotos.`);
-      if (lugares <= 0) return;
-    }
     setProcesandoFotos(true);
     try {
-      const nuevas = await Promise.all(archivos.slice(0, lugares).map(async f => ({ id: nuevoIdFoto(), src: await comprimirFoto(f) })));
+      const nuevas = await Promise.all(archivos.map(async f => ({ id: nuevoIdFoto(), src: await comprimirFoto(f) })));
       setB(prev => ({ ...prev, galeria: [...prev.galeria, ...nuevas] }));
     } catch {
       setError('No se pudo procesar alguna foto. Intenta con otra.');
@@ -235,14 +229,12 @@ export function ProductoForm({
               </div>
             </figure>
           ))}
-          {b.galeria.length < GALERIA_MAX_FOTOS && (
-            <button type="button" className="foto-agregar" onClick={() => archivoRef.current?.click()} disabled={procesandoFotos}>
-              {procesandoFotos ? 'Procesando…' : '+ Agregar foto'}
-            </button>
-          )}
+          <button type="button" className="foto-agregar" onClick={() => archivoRef.current?.click()} disabled={procesandoFotos}>
+            {procesandoFotos ? 'Procesando…' : '+ Agregar foto'}
+          </button>
           <input ref={archivoRef} type="file" accept="image/*" multiple hidden onChange={agregarFotos} />
         </div>
-        <p className="muted small">Máximo {GALERIA_MAX_FOTOS} fotos. En la tablet puedes tomarlas con la cámara.</p>
+        <p className="muted small">Sube las fotos que quieras. En la tablet puedes tomarlas con la cámara.</p>
 
         <h3>Datos</h3>
         <div className="rejilla-form">
