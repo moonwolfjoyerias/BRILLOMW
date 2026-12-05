@@ -688,6 +688,7 @@ textarea { width: 100%; font: inherit; border: 1px solid var(--mw-border); borde
 /* ------------------------------------------------------------ nómina */
 .nomina .pestanas { margin-bottom: 14px; }
 .aviso-pendiente { background: var(--mw-gold-soft); color: var(--alerta); border-radius: 8px; padding: 8px 12px; margin: 0 0 14px; }
+.aviso-pendiente .fila-aviso { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 4px 0; }
 .acciones.izq { justify-content: flex-start; align-items: center; margin: 8px 0; }
 .acciones.izq select { width: auto; }
 .acciones.izq input:not([type='checkbox']):not([type='radio']) { width: 180px; }
@@ -699,6 +700,7 @@ button.fila-nomina { cursor: pointer; }
 button.fila-nomina:hover { border-color: var(--mw-lilac); }
 .fila-nomina .chip { align-self: center; }
 .fila-nomina .monto { min-width: 110px; text-align: right; }
+.fila-nomina .nombre-fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .detalle-nomina { display: grid; gap: 16px; }
 .detalle-nomina .tarjeta-caja { margin: 0; }
 .conceptos-nomina td { vertical-align: middle; }

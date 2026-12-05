@@ -5,7 +5,7 @@
 // toca la acción, para no pisar lo que la página u otro equipo hizo.
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
-import { cuentaEquipoDe, diferenciasConCuentas, type CambioNomina, type CuentaEquipo } from './cuentas';
+import { cuentaEquipoDe, diferenciasConCuentas, faltaSueldo, sinSueldoNoSeEnvia, type CambioNomina, type CuentaEquipo } from './cuentas';
 import { useEffect, useState } from 'react';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
@@ -23,7 +23,6 @@ import {
   normalizarConcepto,
   normalizarEmpleado,
   normalizarPeriodoNomina,
-  normalizarSolicitud,
   nuevoAjuste,
   nuevoCambioEstado,
   periodoNuevo,
@@ -43,8 +42,7 @@ import {
   type FilaNomina,
   type Periodo,
   type Quien,
-  type ResultadoFlujo,
-  type Solicitud
+  type ResultadoFlujo
 } from './modelo';
 
 export const COL = {
@@ -52,8 +50,7 @@ export const COL = {
   conceptos: 'nominaConceptos',
   periodos: 'nominaPeriodos',
   ajustes: 'nominaHistorialAjustes',
-  estados: 'nominaHistorialEstados',
-  solicitudes: 'nominaSolicitudes'
+  estados: 'nominaHistorialEstados'
 } as const;
 
 export interface DatosNomina {
@@ -62,12 +59,11 @@ export interface DatosNomina {
   periodos: Periodo[];
   ajustes: Ajuste[];
   estados: CambioEstado[];
-  solicitudes: Solicitud[];
 }
 
 export type EstadoNomina = { estado: 'cargando' } | { estado: 'error' } | ({ estado: 'listo' } & DatosNomina);
 
-/** Las seis colecciones en vivo: lo que cambie la página aparece solo. */
+/** Las cinco colecciones en vivo: lo que cambie la página aparece solo. */
 export function useNomina(db: Firestore): EstadoNomina {
   const [estado, setEstado] = useState<EstadoNomina>({ estado: 'cargando' });
   useEffect(() => {
@@ -75,7 +71,7 @@ export function useNomina(db: Firestore): EstadoNomina {
     let fallo = false;
     const listo = () => {
       if (fallo) return;
-      if (Object.keys(datos).length === 6) setEstado({ estado: 'listo', ...(datos as DatosNomina) });
+      if (Object.keys(datos).length === 5) setEstado({ estado: 'listo', ...(datos as DatosNomina) });
     };
     const escuchar = <K extends keyof DatosNomina>(clave: K, col: string, norm: (id: string, d: Record<string, unknown>) => DatosNomina[K][number]) =>
       onSnapshot(
@@ -94,8 +90,7 @@ export function useNomina(db: Firestore): EstadoNomina {
       escuchar('conceptos', COL.conceptos, normalizarConcepto),
       escuchar('periodos', COL.periodos, normalizarPeriodoNomina),
       escuchar('ajustes', COL.ajustes, normalizarAjuste),
-      escuchar('estados', COL.estados, normalizarCambioEstado),
-      escuchar('solicitudes', COL.solicitudes, normalizarSolicitud)
+      escuchar('estados', COL.estados, normalizarCambioEstado)
     ];
     return () => cortes.forEach(c => c());
   }, [db]);
@@ -202,6 +197,7 @@ export function moverSemana(db: Firestore, empleadoId: string, periodoKey: strin
     const e = await leerEmpleado(tx, db, empleadoId);
     const p = await leerPeriodo(tx, db, e, periodoKey);
     const quien = quienDe(perfil);
+    if (accion.tipo === 'enviar' && faltaSueldo(e)) throw new ErrorNomina(sinSueldoNoSeEnvia(e.nombre));
     const r: ResultadoFlujo =
       accion.tipo === 'enviar'
         ? enviarAValidacion(p, quien, ahora)
@@ -276,25 +272,21 @@ function normalizarKey(fechaInicio: string, masDias: number): string {
 
 // ------------------------------------------------------------ empleados y conceptos
 
-export function guardarEmpleado(db: Firestore, id: string | null, datos: DatosEmpleado, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+/**
+ * Edita los datos de pago de un empleado. En Nómina no se da de alta a nadie
+ * (sale de su cuenta) y el nombre y el cargo no se cambian aquí: también
+ * salen de su cuenta.
+ */
+export function guardarEmpleado(db: Firestore, id: string, datos: DatosEmpleado, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   return ejecutar(db, async (tx, ahora) => {
-    const actual = id ? await leerEmpleado(tx, db, id) : null;
-    const nuevo: Record<string, unknown> = { ...documentoEmpleado(datos, actual, ahora), datosPendientes: false };
-    tx.set(doc(db, COL.empleados, String(nuevo.id ?? id)), nuevo);
-    actividad(tx, db, perfil, equipo, actual ? 'editar_empleado' : 'crear_empleado', `${actual ? 'Empleado editado' : 'Empleado creado'}: ${datos.nombre.trim()} (${datos.numeroEmpleado.trim()})`, ahora);
+    const actual = await leerEmpleado(tx, db, id);
+    const nuevo: Record<string, unknown> = { ...documentoEmpleado({ ...datos, nombre: actual.nombre, cargo: actual.cargo }, actual, ahora), datosPendientes: false };
+    tx.set(doc(db, COL.empleados, id), nuevo);
+    actividad(tx, db, perfil, equipo, 'editar_empleado', `Empleado editado: ${actual.nombre} (${datos.numeroEmpleado.trim()})`, ahora);
     // Cambio de tipo de sueldo: queda en Actividad con el valor anterior y el nuevo.
     // Las semanas ya guardadas o pagadas no se recalculan.
-    const cambio = actual ? cambioTipoSueldo(datos.nombre.trim(), actual, normalizarEmpleado(actual.id, nuevo)) : null;
+    const cambio = cambioTipoSueldo(actual.nombre, actual, normalizarEmpleado(actual.id, nuevo));
     if (cambio) actividad(tx, db, perfil, equipo, 'cambiar_tipo_sueldo', cambio, ahora, 1);
-  });
-}
-
-/** "Dar de baja" nunca borra: marca inactivo y conserva todo su historial. */
-export function cambiarEstadoEmpleado(db: Firestore, id: string, activo: boolean, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async (tx, ahora) => {
-    const e = await leerEmpleado(tx, db, id);
-    tx.set(doc(db, COL.empleados, id), { ...e.crudo, estado: activo ? 'activo' : 'inactivo', fechaBaja: activo ? null : ahora.toISOString().slice(0, 10) });
-    actividad(tx, db, perfil, equipo, activo ? 'reactivar_empleado' : 'baja_empleado', `${activo ? 'Empleado reactivado' : 'Empleado dado de baja'}: ${e.nombre} (${e.numeroEmpleado})`, ahora);
   });
 }
 
@@ -356,74 +348,38 @@ export function cambiarConcepto(db: Firestore, id: string, accion: 'activar' | '
   });
 }
 
-// ------------------------------------------------------------ solicitudes de alta y baja
-
-export function crearSolicitud(db: Firestore, solicitud: Record<string, unknown>, nombre: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async (tx, ahora) => {
-    const alta = solicitud.tipo === 'alta';
-    tx.set(doc(db, COL.solicitudes, String(solicitud.id)), solicitud);
-    actividad(tx, db, perfil, equipo, alta ? 'solicitud_alta' : 'solicitud_baja', `Solicitud de ${alta ? 'alta' : 'baja'} creada: ${nombre}`, ahora);
-    aviso(
-      tx, db,
-      {
-        texto: `Nueva solicitud de ${alta ? 'alta' : 'baja'}: Encargado solicitó ${alta ? 'el alta' : 'la baja'} de ${nombre}. Requiere revisión de Administración.`,
-        link: `admin-nomina.html?solicitud=${String(solicitud.id)}`,
-        paraId: null,
-        rolDestino: 'admin',
-        origen: 'encargado'
-      },
-      ahora
-    );
-  });
-}
-
-/** Rechazar con motivo. Aprobar se hace en la página, porque ahí se crea o desactiva la cuenta de acceso. */
-export function rechazarSolicitud(db: Firestore, id: string, motivo: string, nombre: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
-  return ejecutar(db, async (tx, ahora) => {
-    if (!motivo.trim()) throw new ErrorNomina('El motivo del rechazo es obligatorio.');
-    const s = await tx.get(doc(db, COL.solicitudes, id));
-    if (!s.exists()) throw new ErrorNomina('La solicitud no existe.');
-    const sol = normalizarSolicitud(s.id, s.data());
-    if (sol.estado !== 'pendiente') throw new ErrorNomina('Esta solicitud ya fue resuelta.');
-    tx.set(doc(db, COL.solicitudes, id), {
-      ...sol.crudo,
-      estado: 'rechazada',
-      motivoRechazo: motivo.trim(),
-      revisadoPor: perfil.nombre,
-      revisadoPorId: quienDe(perfil).usuarioId,
-      fechaResolucion: ahora.toISOString()
-    });
-    actividad(tx, db, perfil, equipo, sol.tipo === 'alta' ? 'rechazar_alta' : 'rechazar_baja', `Solicitud de ${sol.tipo} rechazada por ${perfil.nombre} — ${motivo.trim()}`, ahora);
-    aviso(
-      tx, db,
-      {
-        texto: `${sol.tipo === 'alta' ? 'Alta' : 'Baja'} denegada: la solicitud de ${sol.tipo} de ${nombre} fue denegada. Motivo: ${motivo.trim()}`,
-        link: `encargado-nomina.html?solicitud=${id}`,
-        paraId: null,
-        rolDestino: 'encargado',
-        origen: 'admin',
-        tipo: 'nomina'
-      },
-      ahora
-    );
-  });
-}
-
 // ------------------------------------------------------------ cuentas → Nómina
 
 const TEXTO_CAMBIO: Record<CambioNomina['tipo'], string> = {
   alta: 'Empleado agregado desde Cuentas',
   ligar: 'Empleado ligado a su cuenta',
+  datos: 'Nombre o cargo tomados de su cuenta',
   baja: 'Empleado inactivo (su cuenta ya no tiene acceso)',
   reactivar: 'Empleado activo otra vez (su cuenta recuperó el acceso)'
 };
 
-/** Aplica en una transacción lo que falta para que Nómina quede igual que Cuentas. */
+/**
+ * Aplica en una transacción lo que falta para que Nómina quede igual que
+ * Cuentas. Antes de escribir vuelve a leer cada empleado: un alta cuyo
+ * documento (emp-<cuenta>) ya existe no se vuelve a crear — si dos personas
+ * abren Nómina a la vez, solo una lo crea — y los demás cambios se aplican
+ * sobre la versión del servidor, sin pisar lo que otro equipo acaba de guardar.
+ */
 export function aplicarCambiosNomina(db: Firestore, cambios: CambioNomina[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   return ejecutar(db, async (tx, ahora) => {
-    cambios.forEach((c, i) => {
-      tx.set(doc(db, COL.empleados, String(c.doc.id)), c.doc);
-      actividad(tx, db, perfil, equipo, `cuenta_${c.tipo}_empleado`, `${TEXTO_CAMBIO[c.tipo]}: ${c.nombre}`, ahora, i);
+    const refs = cambios.map(c => doc(db, COL.empleados, String(c.doc.id)));
+    const actuales = await Promise.all(refs.map(r => tx.get(r)));
+    let i = 0;
+    cambios.forEach((c, k) => {
+      const s = actuales[k];
+      if (c.tipo === 'alta') {
+        if (s.exists()) return;
+        tx.set(refs[k], c.campos);
+      } else {
+        if (!s.exists()) return;
+        tx.set(refs[k], { ...s.data(), ...c.campos });
+      }
+      actividad(tx, db, perfil, equipo, `cuenta_${c.tipo}_empleado`, `${TEXTO_CAMBIO[c.tipo]}: ${c.nombre}`, ahora, i++);
     });
   });
 }
