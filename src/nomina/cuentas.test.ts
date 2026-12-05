@@ -70,6 +70,21 @@ describe('Nómina sale de Cuentas', () => {
     expect(c[0].campos).toMatchObject({ cuentaInternaId: 'int-1' });
   });
 
+  it('dos cuentas con el mismo nombre no se quedan con el mismo empleado', () => {
+    const c = diferenciasConCuentas(
+      [cuenta('u1', { nombre: 'Ana López', cuentaId: 'int-1' }), cuenta('u2', { nombre: 'Ana López', cuentaId: 'int-2' })],
+      [emp('e1', { nombre: 'Ana López' })], ahora);
+    expect(c.map(x => [x.tipo, x.doc.id])).toEqual([['ligar', 'e1'], ['alta', 'emp-int-2']]);
+  });
+
+  it('cuenta con empleadoNominaId: liga ese empleado (no crea otro) y nadie más lo toma por nombre', () => {
+    const c = diferenciasConCuentas(
+      [cuenta('u1', { nombre: 'Ana López', cuentaId: 'int-1' }), cuenta('u2', { nombre: 'Ana López', cuentaId: 'int-2', empleadoNominaId: 'e1' })],
+      [emp('e1', { nombre: 'Ana López' })], ahora);
+    expect(c.map(x => [x.tipo, x.doc.id])).toEqual([['alta', 'emp-int-1'], ['ligar', 'e1']]);
+    expect(c[1].campos).toMatchObject({ cuentaInternaId: 'int-2' });
+  });
+
   it('nombre y cargo salen de la cuenta', () => {
     const c = diferenciasConCuentas([cuenta('u1', { nombre: 'Ana María López', cuentaId: 'int-1', rol: 'encargado' })], [emp('e1', { nombre: 'Ana López', cuentaInternaId: 'int-1' })], ahora);
     expect(c).toEqual([expect.objectContaining({ tipo: 'datos', campos: { nombre: 'Ana María López', cargo: 'encargado' } })]);

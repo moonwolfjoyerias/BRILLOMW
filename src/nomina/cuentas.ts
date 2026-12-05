@@ -71,15 +71,22 @@ export function cuentaEquipoDe(uid: string, d: Doc): CuentaEquipo | null {
 
 const simple = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** Empleado de una cuenta: el ligado (por id) o, si nadie lo tiene ligado, el del mismo nombre. */
-export function empleadoDeCuentaEquipo(c: CuentaEquipo, empleados: Empleado[], cuentas: CuentaEquipo[] = []): Empleado | null {
+/**
+ * Empleado de una cuenta: el ligado (por id) o, si nadie lo tiene ligado, el
+ * del mismo nombre. `tomados`: empleados que ya le tocaron a otra cuenta en
+ * esta misma revisión (dos cuentas con el mismo nombre no se quedan con el
+ * mismo empleado).
+ */
+export function empleadoDeCuentaEquipo(c: CuentaEquipo, empleados: Empleado[], cuentas: CuentaEquipo[] = [], tomados: ReadonlySet<string> = new Set()): Empleado | null {
   const ids = [c.uid, c.cuentaId].filter(Boolean);
   const ligado = empleados.find(e => (c.empleadoNominaId && e.id === c.empleadoNominaId) || (e.cuentaInternaId && ids.includes(e.cuentaInternaId)))
     ?? empleados.find(e => e.id === idEmpleadoDeCuenta(c));
   if (ligado) return ligado;
   const nombre = simple(c.nombre);
   if (!nombre) return null;
-  const libre = (e: Empleado) => !e.cuentaInternaId || !cuentas.some(o => o.uid === e.cuentaInternaId || (o.cuentaId && o.cuentaId === e.cuentaInternaId));
+  const libre = (e: Empleado) => !tomados.has(e.id)
+    && (!e.cuentaInternaId || !cuentas.some(o => o.uid === e.cuentaInternaId || (o.cuentaId && o.cuentaId === e.cuentaInternaId)))
+    && !cuentas.some(o => o !== c && o.empleadoNominaId === e.id);
   return empleados.find(e => simple(e.nombre) === nombre && libre(e)) ?? null;
 }
 
@@ -131,7 +138,7 @@ export function diferenciasConCuentas(cuentas: CuentaEquipo[], empleados: Emplea
   const conCuenta = new Set<string>();
   const usados: string[] = [];
   cuentas.filter(c => !c.sinNomina).forEach(c => {
-    const e = empleadoDeCuentaEquipo(c, empleados, cuentas);
+    const e = empleadoDeCuentaEquipo(c, empleados, cuentas, conCuenta);
     if (!e) {
       // Sin cuenta activa no se crea nada: aparecería inactivo de todos modos.
       if (!c.activa) return;
