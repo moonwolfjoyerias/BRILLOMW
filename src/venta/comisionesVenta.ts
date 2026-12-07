@@ -141,11 +141,9 @@ export async function asignarComisionVenta(
       const periodoKey = datos.concepto === 'reparacion' ? null : periodoDeVenta(venta);
       const asignaciones = datos.asignaciones.map(a => ({ ...a, monto: r2(a.monto) }));
       if (asignaciones.some(a => a.monto <= 0)) throw new ErrorComisionVenta('El monto de cada comisión debe ser de al menos un centavo.');
-      if (datos.concepto === 'reparacion' && venta.caja === 'en_linea') throw new ErrorComisionVenta('Una reparación debe pagarse desde una caja abierta del local.');
-
       const staffRefs = asignaciones.map(a => doc(db, 'nominaEmpleados', a.empleadoId));
       const staffSnaps = await Promise.all(staffRefs.map(r => tx.get(r)));
-      const empleados = staffSnaps.map((s, i) => {
+      const empleados = staffSnaps.map(s => {
         if (!s.exists()) throw new ErrorComisionVenta('Uno de los usuarios ya no aparece en Nómina. Actualiza la lista.');
         const e = normalizarEmpleado(s.id, s.data());
         if (!empleadosPermitidos(e)) throw new ErrorComisionVenta(`${e.nombre} ya no está activo en Nómina o no tiene un cargo permitido.`);
@@ -216,7 +214,7 @@ export async function asignarComisionVenta(
           id: `comision-reparacion-${folio}`,
           tipo: 'retiro',
           monto: totalDe(asignaciones),
-          motivo: `Comisión de reparación · ${asignaciones.map((a, i) => empleados[i].nombre).join(', ')} · ticket ${folio}`,
+          motivo: `Comisión de reparación · ${asignaciones.map((_, i) => empleados[i].nombre).join(', ')} · ticket ${folio}`,
           por: { uid: perfil.uid, nombre: perfil.nombre, rol: perfil.rol },
           fecha: new Date().toISOString(),
           folioVenta: folio,
