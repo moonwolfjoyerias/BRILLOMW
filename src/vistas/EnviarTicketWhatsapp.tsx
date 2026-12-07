@@ -2,6 +2,9 @@
 // Firebase Storage y se abre el chat de la clienta (su número, o el que se
 // escriba) con un mensaje que trae el enlace al PDF: solo hay que dar Enviar.
 // Además "Compartir PDF" / "Descargar PDF" por si se quiere mandar el archivo.
+// Con `subirAlMostrar` (al cerrar una venta de una e/l) el PDF se guarda solo:
+// la función de Firebase (ticketEmprendedoraLider) lo espera en
+// tickets/{folio}.pdf y lo manda por WhatsApp y correo, idéntico al impreso.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { getDownloadURL, ref as refArchivo, uploadBytes } from 'firebase/storage';
 import { storage } from '../firebase';
@@ -14,7 +17,12 @@ import { ticketAPdf } from '../venta/ticketPdf';
 /** Ruta del PDF en Storage. */
 export const rutaTicketPdf = (folio: string) => `tickets/${folio}.pdf`;
 
-export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaRegistrada; ticket: RefObject<HTMLElement | null>; ancho: 58 | 80 }) {
+/** ¿Se guarda solo el PDF de esta venta? Solo ventas completadas de una e/l (fuera de PILOTO). */
+export function subeTicketSolo(venta: Pick<VentaRegistrada, 'estado' | 'cliente'>, piloto = PILOTO): boolean {
+  return !piloto && venta.estado === 'completada' && venta.cliente.tipo !== 'publico' && !!venta.cliente.personaId;
+}
+
+export function EnviarTicketWhatsapp({ venta, ticket, ancho, subirAlMostrar = false }: { venta: VentaRegistrada; ticket: RefObject<HTMLElement | null>; ancho: 58 | 80; subirAlMostrar?: boolean }) {
   const personas = usePersonas();
   const conocido = venta.cliente.sinAlta?.telefono
     || (venta.cliente.personaId && personas.estado === 'listo' ? personas.personas.find(p => p.id === venta.cliente.personaId)?.telefono ?? '' : '');
@@ -36,7 +44,10 @@ export function EnviarTicketWhatsapp({ venta, ticket, ancho }: { venta: VentaReg
     return pdf.current?.archivo ?? null;
   };
   useEffect(() => {
-    const t = setTimeout(() => void preparar()?.catch(() => {}), 400);
+    const t = setTimeout(() => {
+      if (subirAlMostrar && subeTicketSolo(venta)) void subirPdf().catch(() => {}); // si falla, Firebase usa su PDF de respaldo
+      else void preparar()?.catch(() => {});
+    }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [venta.folio, ancho, venta.estado]);
