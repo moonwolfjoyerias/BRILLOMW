@@ -1,6 +1,6 @@
 // Guardar entradas y ajustes de existencia (una transacción cada uno: el
 // producto, su movimiento y la Actividad) y leer el historial de una pieza.
-import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
+import { escribirEnResumen, partesResumenTx, quitarFantasmasDelResumen } from '../pagina/resumenCatalogo';
 import { puede } from '../sesion/permisos';
 import { useEffect, useState } from 'react';
 import { collection, doc, getDocs, onSnapshot, query, runTransaction, setDoc, where, type Firestore, type Transaction } from '../datos/firestore';
@@ -113,6 +113,12 @@ export async function moverStock(db: Firestore, c: CambioStock, perfil: PerfilUs
     return null;
   } catch (e) {
     const msg = (e as Error)?.message;
+    if (msg === 'Ese producto ya no existe.') {
+      const quitados = await quitarFantasmasDelResumen(db, [c.productoId]);
+      return quitados
+        ? 'El registro original del producto ya no existe. Quité su copia desactualizada del inventario; vuelve a cargar la lista y revisa si debes darlo de alta nuevamente.'
+        : 'El registro original del producto ya no existe. Actualiza la lista y revisa si debes darlo de alta nuevamente.';
+    }
     if (msg && !/permission|network|unavailable/i.test(msg)) return msg;
     return 'No se pudo guardar. No se cambió nada; inténtalo de nuevo.';
   }
