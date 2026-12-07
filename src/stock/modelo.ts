@@ -15,6 +15,7 @@ export const STOCK_MINIMO_POR_OMISION = 2;
 export type TipoMovimiento =
   | 'entrada'
   | 'ajuste'
+  | 'baja'
   | 'venta'
   | 'cancelacion_venta'
   | 'regreso_cambio'
@@ -24,6 +25,7 @@ export type TipoMovimiento =
 export const NOMBRES_MOVIMIENTO: Record<TipoMovimiento, string> = {
   entrada: 'Entrada de mercancía',
   ajuste: 'Ajuste',
+  baja: 'Baja por pérdida o daño',
   venta: 'Venta',
   cancelacion_venta: 'Venta cancelada',
   regreso_cambio: 'Regresó de cambio físico',
@@ -32,6 +34,7 @@ export const NOMBRES_MOVIMIENTO: Record<TipoMovimiento, string> = {
 };
 
 export const MOTIVOS_AJUSTE = ['Conteo físico', 'Merma', 'Pieza dañada', 'Robo o extravío', 'Corrección de captura', 'Otro'] as const;
+export const MOTIVOS_BAJA = ['Pérdida', 'Daño'] as const;
 
 export interface MovimientoStock {
   productoId: string;

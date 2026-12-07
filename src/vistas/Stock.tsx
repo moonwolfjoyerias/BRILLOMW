@@ -6,8 +6,8 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, nombreMaterial, type Producto } from '../pagina/producto';
-import { filasStock, MOTIVOS_AJUSTE, NOMBRES_MOVIMIENTO, type FilaStock, type MovimientoStock } from '../stock/modelo';
-import { guardarStockMinimo, leerHistorial, moverStock, puedeMoverStock, useStockMinimo } from '../stock/acciones';
+import { filasStock, MOTIVOS_AJUSTE, MOTIVOS_BAJA, NOMBRES_MOVIMIENTO, type FilaStock, type MovimientoStock } from '../stock/modelo';
+import { darDeBajaStock, guardarStockMinimo, leerHistorial, moverStock, puedeMoverStock, useStockMinimo } from '../stock/acciones';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
@@ -23,6 +23,7 @@ const CLASE_ESTADO = { agotado: 'agotado', poco: 'pendiente', ok: 'ok' } as cons
 type Modal =
   | { tipo: 'entrada'; producto?: Producto; varianteId?: string }
   | { tipo: 'ajuste'; fila: FilaStock }
+  | { tipo: 'baja'; fila: FilaStock }
   | { tipo: 'historial'; producto: Producto }
   | { tipo: 'minimo' };
 
@@ -99,6 +100,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
                   <td><div className="acciones-fila">
                     {puede && <button className="btn mini" onClick={() => setModal({ tipo: 'entrada', producto: f.producto, varianteId: f.varianteId })}>+ Entrada</button>}
                     {puede && <button className="btn mini" onClick={() => setModal({ tipo: 'ajuste', fila: f })}>Ajustar</button>}
+                    {perfil.rol === 'admin' && f.stock > 0 && <button className="btn mini peligro" onClick={() => setModal({ tipo: 'baja', fila: f })}>Dar de baja</button>}
                     <button className="btn mini" onClick={() => setModal({ tipo: 'historial', producto: f.producto })}>Historial</button>
                   </div></td>
                 </tr>
@@ -112,6 +114,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
         <EntradaModal productos={productos} inicial={modal} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />
       )}
       {modal?.tipo === 'ajuste' && <AjusteModal fila={modal.fila} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
+      {modal?.tipo === 'baja' && <DarBajaModal fila={modal.fila} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
       {modal?.tipo === 'historial' && <HistorialModal producto={modal.producto} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'minimo' && <MinimoModal actual={minimo} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
     </section>
@@ -211,6 +214,50 @@ function AjusteModal({ fila, perfil, onCerrar, onListo }: { fila: FilaStock; per
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar ajuste'}</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+function DarBajaModal({ fila, perfil, onCerrar, onListo }: { fila: FilaStock; perfil: PerfilUsuario; onCerrar: () => void; onListo: (aviso: string) => void }) {
+  const [cantidad, setCantidad] = useState('1');
+  const [motivo, setMotivo] = useState<typeof MOTIVOS_BAJA[number]>('Pérdida');
+  const [nota, setNota] = useState('');
+  const { enviando, error, setError, enviar } = useEnvio();
+  const n = Number(cantidad);
+  const quedan = fila.stock - n;
+
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (!Number.isInteger(n) || n < 1) return setError('Escribe una cantidad entera mayor a cero.');
+    if (n > fila.stock) return setError(`Solo hay ${fila.stock} pieza${fila.stock === 1 ? '' : 's'} en esta variante.`);
+    if (!nota.trim()) return setError('Escribe una nota que describa la pérdida o el daño.');
+    const notaLimpia = nota.trim();
+    const textoCantidad = `${n} pieza${n === 1 ? '' : 's'}`;
+    if (!window.confirm(`¿Confirmas dar de baja ${textoCantidad} de ${fila.producto.nombre} (${fila.variante}) por ${motivo.toLowerCase()}? Quedarán ${quedan}. La baja se registrará en el historial.`)) return;
+    void enviar(async () => {
+      const err = await darDeBajaStock(db, { productoId: fila.producto.id, varianteId: fila.varianteId, cantidad: n, motivo, nota: notaLimpia }, perfil, equipoActual());
+      if (!err) onListo(`Baja registrada: ${textoCantidad} de ${fila.producto.nombre} (${fila.variante}) por ${motivo.toLowerCase()}. Quedan ${quedan}.`);
+      return err;
+    });
+  }
+
+  return (
+    <MarcoModal titulo={`Dar de baja · ${fila.producto.nombre}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar} sinConfirmarGuardar>
+      <p className="muted">{fila.variante} · {fila.producto.codigo} · existencia actual: <strong>{fila.stock}</strong></p>
+      <div className="rejilla-form">
+        <label className="campo"><span>Cantidad *</span><input inputMode="numeric" value={cantidad} onChange={e => { setCantidad(e.target.value); setError(null); }} /></label>
+        <label className="campo ancho-2"><span>Motivo *</span>
+          <select value={motivo} onChange={e => { setMotivo(e.target.value as typeof motivo); setError(null); }}>
+            {MOTIVOS_BAJA.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </label>
+        <label className="campo ancho-3"><span>Nota obligatoria *</span><textarea rows={3} maxLength={300} value={nota} onChange={e => { setNota(e.target.value); setError(null); }} placeholder="Describe qué ocurrió" /></label>
+      </div>
+      {Number.isInteger(n) && n > 0 && n <= fila.stock && <p className="muted">Quedarán <strong>{quedan}</strong> piezas en esta variante.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Registrando…' : 'Confirmar baja'}</button>
       </AccionesModal>
     </MarcoModal>
   );
