@@ -82,6 +82,9 @@ export interface MovimientoEfectivo {
   por: PersonaTurno;
   /** Hora del equipo (ISO). */
   fecha: string;
+  /** Si es una comisión de reparación, queda vinculada al ticket. */
+  folioVenta?: string;
+  comisionVentaId?: string;
   /** Capturado por error: queda en el historial pero no cuenta en el corte. */
   anulado?: { por: string; en: string; motivo: string };
 }

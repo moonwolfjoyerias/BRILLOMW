@@ -37,6 +37,10 @@ export interface FilaNomina {
   total: number;
   /** Fila de sueldo base de quien cobra por hora: solo se cambia la cantidad (horas). */
   porHora?: boolean;
+  /** Comisión generada por una venta: se administra desde el ticket de origen. */
+  comisionVentaId?: string;
+  folioVenta?: string;
+  fechaComision?: string;
 }
 
 export interface DesfaseInicio {
@@ -195,7 +199,10 @@ function normalizarFila(f: Doc, i: number): FilaNomina {
     cantidad,
     importe: f.importe === undefined ? total : num(f.importe),
     total,
-    ...(f.porHora === true ? { porHora: true } : {})
+    ...(f.porHora === true ? { porHora: true } : {}),
+    ...(f.comisionVentaId ? { comisionVentaId: txt(f.comisionVentaId) } : {}),
+    ...(f.folioVenta ? { folioVenta: txt(f.folioVenta) } : {}),
+    ...(f.fechaComision ? { fechaComision: txt(f.fechaComision) } : {})
   };
 }
 
@@ -358,7 +365,7 @@ export type CambioCaptura = { filaId: string; concepto: string; campo: string; v
 
 export function editarFila(filas: FilaNomina[], filaId: string, campo: 'cantidad' | 'importe', valor: number): { filas: FilaNomina[]; cambio: CambioCaptura | null } {
   const fila = filas.find(f => f.filaId === filaId);
-  if (!fila || !Number.isFinite(valor) || fila[campo] === valor) return { filas, cambio: null };
+  if (!fila || fila.comisionVentaId || !Number.isFinite(valor) || fila[campo] === valor) return { filas, cambio: null };
   // Por hora: el pago por hora viene de su ficha; en la semana solo cambian las horas.
   if (campo === 'importe' && esFilaSueldoPorHora(fila)) return { filas, cambio: null };
   const nueva = { ...fila, [campo]: valor };
@@ -371,7 +378,7 @@ export function editarFila(filas: FilaNomina[], filaId: string, campo: 'cantidad
 
 export function quitarFila(filas: FilaNomina[], filaId: string): { filas: FilaNomina[]; cambio: CambioCaptura | null } {
   const fila = filas.find(f => f.filaId === filaId);
-  if (!fila || fila.conceptoId === 'sueldo_base') return { filas, cambio: null };
+  if (!fila || fila.conceptoId === 'sueldo_base' || fila.comisionVentaId) return { filas, cambio: null };
   return { filas: filas.filter(f => f.filaId !== filaId), cambio: { filaId, concepto: fila.nombre, campo: 'eliminado', valorAnterior: fila.total, valorNuevo: 0 } };
 }
 

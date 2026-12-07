@@ -33,6 +33,7 @@ import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket, type ResumenTicket
 import { anotarMovimiento } from '../stock/acciones';
 import { calcularPromociones, COL_PROMOCIONES, COL_USOS_PROMOCION, mismoResultado, type PromoAplicada, type Promocion, type ResultadoPromos } from '../promociones/modelo';
 import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
+import type { ComisionVenta } from './comisionesVenta';
 
 export const COLECCION_VENTAS = 'brilloVentas';
 export const COLECCION_CONTADORES = 'brilloContadores';
@@ -96,6 +97,8 @@ export interface VentaRegistrada {
   saldoAFavor?: { usado: number; guardado: number; saldoFinal: number };
   /** Lo que pagó de más y se guardó como saldo a favor (no se dio cambio). */
   excedenteASaldo?: number;
+  /** Reparto de comisiones asignado desde la pantalla de venta terminada. */
+  comisionesVenta?: ComisionVenta[];
   cancelada?: { por: string; en: string; motivo: string };
 }
 
