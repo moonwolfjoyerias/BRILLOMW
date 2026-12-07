@@ -878,7 +878,7 @@ function FormServicio({ onCancelar, onAgregar }: { onCancelar: () => void; onAgr
       >
         <div className="modal-cabeza">
           <h2>Servicio o artículo libre</h2>
-          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar}>Cerrar</button></div>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar}>Cerrar sin guardar</button></div>
         </div>
         <p className="muted small">Grabado, reparación, ajuste… No descuenta inventario ni lleva descuento de mayoreo.</p>
         <label className="campo">
@@ -1089,7 +1089,7 @@ function Cobro({
       <form className="modal" role="dialog" aria-modal="true" aria-label="Cobrar" onSubmit={confirmar} noValidate>
         <div className="modal-cabeza">
           <h2>Cobrar {dinero(total)}</h2>
-          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Volver</button></div>
+          <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Cerrar sin guardar</button></div>
         </div>
         <button type="button" className="btn ancho" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         {(aFavor > 0 || saldo > 0) && (
@@ -1269,7 +1269,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva v
         </div>
         <AccionesModal>
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
-          <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} subirAlMostrar />
+          <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} subirAlMostrar soloAutomatico />
           <button className="btn primario" onClick={onNueva} autoFocus>{textoListo}</button>
         </AccionesModal>
       </div>

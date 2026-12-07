@@ -1862,12 +1862,13 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .modal-cabeza h2 { margin: 0; flex: 1 1 auto; min-width: 0; }
 .modal-cabeza-botones { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .modal-ranura { display: contents; }
-.acciones.acciones-arriba { margin: 0; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.acciones.acciones-arriba { margin: 0; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-width: 0; }
+.acciones.acciones-arriba .btn { min-height: 44px; max-width: 100%; white-space: normal; }
 .acciones.acciones-arriba.pie-form { position: static; padding: 0; border: 0; background: none; box-shadow: none; }
 @media (max-width: 560px) {
-  .modal-cabeza-botones { width: 100%; justify-content: stretch; }
+  .modal-cabeza-botones { width: 100%; justify-content: stretch; align-items: stretch; }
   .modal-cabeza-botones .acciones-arriba { display: contents; }
-  .modal-cabeza-botones .btn { flex: 1 1 0; min-width: 120px; }
+  .modal-cabeza-botones .btn { flex: 1 1 140px; min-width: 120px; min-height: 44px; white-space: normal; }
 }
 .par-tickets { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 8px 0; }
 .ticket-par ul { padding-left: 1.1em; margin: 6px 0; }

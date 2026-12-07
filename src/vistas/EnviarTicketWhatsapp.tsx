@@ -22,7 +22,7 @@ export function subeTicketSolo(venta: Pick<VentaRegistrada, 'estado' | 'cliente'
   return !piloto && venta.estado === 'completada' && venta.cliente.tipo !== 'publico' && !!venta.cliente.personaId;
 }
 
-export function EnviarTicketWhatsapp({ venta, ticket, ancho, subirAlMostrar = false }: { venta: VentaRegistrada; ticket: RefObject<HTMLElement | null>; ancho: 58 | 80; subirAlMostrar?: boolean }) {
+export function EnviarTicketWhatsapp({ venta, ticket, ancho, subirAlMostrar = false, soloAutomatico = false }: { venta: VentaRegistrada; ticket: RefObject<HTMLElement | null>; ancho: 58 | 80; subirAlMostrar?: boolean; soloAutomatico?: boolean }) {
   const personas = usePersonas();
   const conocido = venta.cliente.sinAlta?.telefono
     || (venta.cliente.personaId && personas.estado === 'listo' ? personas.personas.find(p => p.id === venta.cliente.personaId)?.telefono ?? '' : '');
@@ -110,6 +110,7 @@ export function EnviarTicketWhatsapp({ venta, ticket, ancho, subirAlMostrar = fa
   }
 
   const puedeCompartir = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function';
+  if (soloAutomatico) return null;
   return (
     <div className="whatsapp-ticket">
       {pidiendo ? (

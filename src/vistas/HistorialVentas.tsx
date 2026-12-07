@@ -6,7 +6,7 @@
 import { recalcularCompraTicket, useSaldoCuentaGlobal } from '../venta/saldoCuenta';
 import { anularTicket, marcarNoDuplicado, quedarmeCon, useDuplicados, type ParDuplicado } from '../venta/duplicados';
 import { AccionesModal, MarcoModal } from './Modal';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from '../datos/firestore';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -22,7 +22,6 @@ import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { fechaTicket } from '../venta/ticketFormato';
 import { devolucionesCancelacion } from '../venta/devolucion';
-import { EnviarTicketWhatsapp } from './EnviarTicketWhatsapp';
 import { EditarTicket } from './EditarTicket';
 import { puedeEditarVentas } from '../venta/editarVenta';
 
@@ -160,7 +159,6 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
   const [ancho] = useState<AnchoTicket>(anchoGuardado);
   const [cancelando, setCancelando] = useState(false);
   const [devolver, setDevolver] = useState<string[] | null>(null);
-  const ticketRef = useRef<HTMLDivElement>(null);
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -191,7 +189,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
           </details>
         )}
         {editando && <EditarTicket venta={venta} perfil={perfil} onCerrar={() => setEditando(false)} onListo={v => { setEditando(false); setEditado(true); onCambio(v); }} />}
-        <div className="ticket-vista" ref={ticketRef}><Ticket venta={venta} ancho={ancho} /></div>
+        <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} /></div>
         {error && <p className="error">{error}</p>}
         {regresar && <RegresarInventarioModal perfil={perfil} folio={venta.folio} onCerrar={() => setRegresar(false)} onListo={() => void recargar()} />}
         {cancelando ? (
@@ -229,7 +227,6 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
             {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>
             )}
-            {venta.estado === 'completada' && <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />}
             <button className="btn primario" onClick={() => imprimirTicket(ancho)}>Reimprimir ticket</button>
           </AccionesModal>
         )}
