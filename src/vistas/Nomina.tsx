@@ -15,7 +15,7 @@ import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
-import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, semanasSinPagarSinCuenta, sinLigarACuenta, sinSueldoNoSeEnvia, textoNominaNoAlDia, textoSemanasSinPagar } from '../nomina/cuentas';
+import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, sinLigarACuenta, sinSueldoNoSeEnvia, textoNominaNoAlDia } from '../nomina/cuentas';
 import {
   aplicarCambiosNomina,
   useCuentasEquipo,
@@ -109,8 +109,6 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
   if (nomina.estado === 'cargando') return <p className="muted">Cargando Nómina…</p>;
   if (nomina.estado === 'error') return <p className="error">No se pudo cargar Nómina. Revisa la conexión.</p>;
   const empleado = empleadoId ? nomina.empleados.find(e => e.id === empleadoId) : undefined;
-  const verSemanas = (id: string, primera: string) => { setVista('semana'); setSemana(primera); setEmpleadoId(id); };
-
   return (
     <section className="nomina">
       <div className="encabezado-seccion">
@@ -118,7 +116,6 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
         <p className="muted">Semanal, de lunes a domingo. Lo mismo que Nómina de la página: lo que se cambie aquí o allá se ve en los dos.</p>
       </div>
       {admin && <AlDiaConCuentas d={nomina} perfil={perfil} />}
-      {admin && <SemanasSinPagar d={nomina} onVer={verSemanas} />}
       {!admin && sinLigarACuenta(nomina.empleados).length > 0 && <p className="aviso-pendiente">{textoNominaNoAlDia(sinLigarACuenta(nomina.empleados).length)}</p>}
       {!edita && (
         <p className="aviso-pendiente">Tu cuenta no tiene permiso de Nómina: puedes consultar, pero no guardar. Administración lo asigna en la página (Configuración → Cuentas).</p>
@@ -174,7 +171,7 @@ function ListaSemana({ d, semana, setSemana, onAbrir }: { d: DatosNomina; semana
   const [texto, setTexto] = useState('');
   const [estado, setEstado] = useState('todos');
   const [cargo, setCargo] = useState('todos');
-  // Solo quien tiene cuenta activa (los inactivos con semanas sin pagar salen en el aviso de arriba).
+  // Solo quien tiene cuenta activa aparece en la lista principal de nómina.
   const enLista = d.empleados.filter(enNomina);
   const filas = enLista
     .filter(e => cargo === 'todos' || e.cargo === cargo)
@@ -1024,20 +1021,4 @@ function AlDiaConCuentas({ d, perfil }: { d: DatosNomina; perfil: PerfilUsuario 
     void aplicarCambiosNomina(db, cambios, perfil, equipoActual()).then(setError);
   }, [cambios, perfil]);
   return error ? <p className="error">No se pudo poner Nómina al día con Cuentas y permisos: {error}</p> : null;
-}
-
-/** Administración: quien ya no tiene cuenta pero tiene semanas guardadas sin pagar. */
-function SemanasSinPagar({ d, onVer }: { d: DatosNomina; onVer: (empleadoId: string, semana: string) => void }) {
-  const lista = semanasSinPagarSinCuenta(d.empleados, d.periodos);
-  if (!lista.length) return null;
-  return (
-    <div className="aviso-pendiente" role="status">
-      {lista.map(x => (
-        <p key={x.empleado.id} className="fila-aviso">
-          <span>{textoSemanasSinPagar(x)}</span>
-          <button className="btn mini" onClick={() => onVer(x.empleado.id, x.semanas[0])}>Ver semanas</button>
-        </p>
-      ))}
-    </div>
-  );
 }
