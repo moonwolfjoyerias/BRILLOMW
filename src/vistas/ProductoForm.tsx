@@ -205,7 +205,7 @@ export function ProductoForm({
           <div className="modal-cabeza-botones">
             <div className="modal-ranura" />
             <button type="button" className="btn" onClick={() => onCerrar(false)} disabled={guardando}>
-              Cancelar
+              Cerrar sin guardar
             </button>
           </div>
         </div>
@@ -411,7 +411,7 @@ export function ProductoForm({
             Cancelar
           </button>
           <button type="submit" className="btn primario" disabled={guardando || procesandoFotos || cargandoFotos}>
-            {guardando ? 'Guardando…' : producto ? 'Guardar cambios' : 'Agregar al catálogo'}
+            {guardando ? 'Guardando…' : producto ? 'Guardar cambios y cerrar' : 'Agregar al catálogo y cerrar'}
           </button>
         </AccionesModal>
         <p className="muted small">Se registrará en Actividad a nombre de {perfil.nombre}, desde BRILLO.</p>

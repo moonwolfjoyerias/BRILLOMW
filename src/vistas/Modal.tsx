@@ -51,6 +51,14 @@ export function AccionesModal({ children, className = '' }: { children: ReactNod
     if (!isValidElement(c)) { hijos.push(c); return; }
     const props = c.props as { type?: string; children?: ReactNode };
     if (c.type === 'button' && props.type !== 'submit' && props.children === 'Cancelar') return;
+    if (c.type === 'button' && props.type === 'submit' && typeof props.children === 'string' && !/…$/.test(props.children) && !/ y cerrar$/i.test(props.children)) {
+      const texto = `${props.children} y cerrar`;
+      hijos.push(cloneElement(c as ReactElement<{ form?: string; children?: ReactNode }>, {
+        ...(arriba.form ? { form: arriba.form } : {}),
+        children: texto
+      }));
+      return;
+    }
     hijos.push(props.type === 'submit' && arriba.form ? cloneElement(c as ReactElement<{ form?: string }>, { form: arriba.form }) : c);
   });
   return (
