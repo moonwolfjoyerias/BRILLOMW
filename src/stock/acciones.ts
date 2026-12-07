@@ -12,6 +12,7 @@ import {
   COL_MOVIMIENTOS_STOCK,
   DOC_CONFIG_STOCK,
   idMovimiento,
+  MOTIVOS_BAJA,
   nuevoMovimiento,
   STOCK_MINIMO_POR_OMISION,
   type MovimientoStock,
@@ -121,6 +122,60 @@ export async function moverStock(db: Firestore, c: CambioStock, perfil: PerfilUs
     }
     if (msg && !/permission|network|unavailable/i.test(msg)) return msg;
     return 'No se pudo guardar. No se cambió nada; inténtalo de nuevo.';
+  }
+}
+
+/** Da de baja unidades de una variante por pérdida o daño. Solo Administración. */
+export async function darDeBajaStock(db: Firestore, c: {
+  productoId: string; varianteId: string; cantidad: number; motivo: typeof MOTIVOS_BAJA[number]; nota: string;
+}, perfil: PerfilUsuario, equipo: string, ahora = new Date()): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración puede dar de baja piezas.';
+  if (!Number.isInteger(c.cantidad) || c.cantidad < 1) return 'La cantidad debe ser un número entero mayor a cero.';
+  if (!MOTIVOS_BAJA.includes(c.motivo)) return 'Elige Pérdida o Daño como motivo de la baja.';
+  const nota = c.nota.trim();
+  if (!nota) return 'Describe la pérdida o el daño en la nota.';
+
+  try {
+    await runTransaction(db, async tx => {
+      const ref = doc(db, 'productos', c.productoId);
+      const s = await tx.get(ref);
+      if (!s.exists()) throw new Error('Ese producto ya no existe.');
+      const producto = s.data();
+      const partesResumen = await partesResumenTx(tx, db);
+      const r = cambiarExistencia(Array.isArray(producto.variantes) ? producto.variantes : [], c.varianteId, { sumar: -c.cantidad });
+      if ('error' in r) throw new Error(r.error);
+      if (r.antes === r.despues) throw new Error('No hay piezas que dar de baja en esta variante.');
+
+      const fecha = ahora.toISOString();
+      const cambio = {
+        variantes: r.variantes,
+        disponible: r.variantes.some(x => (Number(x.stock) || 0) > 0),
+        ultimaAccion: { tipo: `Baja por ${c.motivo.toLowerCase()}`, empleado: perfil.nombre, fecha, origen: `BRILLO (${equipo})` }
+      };
+      tx.update(ref, cambio);
+      escribirEnResumen(tx, db, partesResumen, c.productoId, { ...producto, ...cambio });
+      anotarMovimiento(tx, db, {
+        productoId: c.productoId, varianteId: c.varianteId, producto, tipo: 'baja', cantidad: -c.cantidad,
+        antes: r.antes, despues: r.despues, motivo: c.motivo, nota, por: perfil.nombre
+      }, ahora);
+
+      const variante = (producto.variantes as VarianteCruda[]).find(x => x.id === c.varianteId)!;
+      const nombre = `${String(producto.nombre)} (${etiquetaVariante({ color: String(variante.color ?? ''), talla: String(variante.talla ?? '') })})`;
+      const descripcion = `Baja de ${c.cantidad} pza de ${nombre}: ${r.antes} → ${r.despues} · ${c.motivo} · ${nota}`;
+      const reg = nuevoRegistroActividad(perfil, 'stock', 'baja_stock', conOrigen(descripcion, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    const msg = (e as Error)?.message;
+    if (msg === 'Ese producto ya no existe.') {
+      const quitados = await quitarFantasmasDelResumen(db, [c.productoId]);
+      return quitados
+        ? 'El registro original del producto ya no existe. Quité su copia desactualizada del inventario; vuelve a cargar la lista y revisa si debes darlo de alta nuevamente.'
+        : 'El registro original del producto ya no existe. Actualiza la lista y revisa si debes darlo de alta nuevamente.';
+    }
+    if (msg && !/permission|network|unavailable/i.test(msg)) return msg;
+    return 'No se pudo registrar la baja. No se cambió nada; inténtalo de nuevo.';
   }
 }
 

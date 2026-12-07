@@ -46,6 +46,7 @@ export const conOrigen = (descripcion: string, equipo: string) => `${descripcion
 
 export const MODULOS_ACTIVIDAD: Record<string, string> = {
   catalogo: 'Catálogo',
+  stock: 'Stock',
   apartados: 'Pedidos',
   calendario: 'Calendario',
   lista_deseos: 'Lista de deseos',
