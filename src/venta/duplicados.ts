@@ -29,6 +29,7 @@ import { calcularTotales, type LineaCarrito, type PagoRegistrado } from './carri
 import { carritoDesdeVenta, diferenciaCorteVenta, editarVenta, soloComentarios } from './editarVenta';
 import { COL_TICKETS_PERSONA, idIndicePersona, type ResumenTicket } from './historial';
 import { COLECCION_REFERENCIAS, COLECCION_VENTAS, type VentaRegistrada } from './registrarVenta';
+import { prepararCancelacionComisionesVenta } from './comisionesVenta';
 import { useEffect, useState } from 'react';
 
 const DIAS = 45;
@@ -217,6 +218,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       const v = s.data() as VentaRegistrada;
       if (v.estado !== 'completada') throw new ErrorDuplicado('Ese ticket ya estaba cancelado.');
       if (v.cambioFisico) throw new ErrorDuplicado('Ese ticket tiene un cambio físico: edítalo (quita las piezas) en lugar de anularlo.');
+      const comisiones = await prepararCancelacionComisionesVenta(tx, db, v, perfil, motivo, equipo, new Date().toISOString());
       // Lecturas
       const vendidas = v.lineas.filter(l => !l.esServicio && l.productoId && l.varianteId);
       const ids = [...new Set(vendidas.map(l => l.productoId!))];
@@ -289,7 +291,8 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       });
 
       // La venta queda cancelada; sale de compras, del historial de la e/l y libera sus referencias.
-      tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora.toISOString(), motivo: motivo.trim() } });
+      comisiones.guardar();
+      tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora.toISOString(), motivo: motivo.trim() }, comisionesVenta: comisiones.comisiones });
       devolverTarjetasTx(tx, db, usoTarj, saldosTarj, folio, perfil.nombre, ahora.toISOString());
       tx.delete(doc(db, COL_COMPRAS, idCompraVenta(folio)));
       if (indiceRef && indice?.exists()) {

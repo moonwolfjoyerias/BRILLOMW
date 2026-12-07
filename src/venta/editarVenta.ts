@@ -197,6 +197,7 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       if (!s.exists()) throw new ErrorEdicion('Esa venta no existe.');
       const v = s.data() as VentaRegistrada;
       if (v.estado !== 'completada') throw new ErrorEdicion('La venta está cancelada; ya no se puede editar.');
+      if (v.comisionesVenta?.length) throw new ErrorEdicion('Este ticket ya tiene una comisión asignada; cancélalo antes de corregir la venta. La nómina ya pagada se conserva.');
       const comentarios = e.comentarios.trim().slice(0, 300);
       const bloqueo = soloComentarios(v);
 

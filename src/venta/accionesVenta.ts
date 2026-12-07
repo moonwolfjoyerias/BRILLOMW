@@ -17,6 +17,7 @@ import { COL_PROMOCIONES, COL_USOS_PROMOCION } from '../promociones/modelo';
 import { COL_TICKETS_PERSONA, idIndicePersona, type ResumenTicket } from './historial';
 import { COLECCION_REFERENCIAS, COLECCION_VENTAS, type VentaRegistrada } from './registrarVenta';
 import type { ClienteVenta } from './carrito';
+import { prepararCancelacionComisionesVenta } from './comisionesVenta';
 
 class ErrorAccion extends Error {}
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -190,6 +191,7 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
       const turno = await tx.get(doc(db, COLECCION_TURNOS, v.turnoId));
       if (!turno.exists() || turno.data().estado !== 'abierta') throw new ErrorAccion('La caja de esa venta ya se cerró; no se puede cancelar.');
     }
+    const comisiones = await prepararCancelacionComisionesVenta(tx, db, v, perfil, motivo, equipo, new Date().toISOString());
     const pedidoId = (v as unknown as { pedidoId?: string }).pedidoId;
     const pedidoRef = enLinea && pedidoId ? doc(db, 'pedidosPagados', pedidoId) : null;
     const pedidoSnap = pedidoRef ? await tx.get(pedidoRef) : null;
@@ -289,7 +291,8 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
       tx.update(indiceRef, { tickets });
     }
     const ahora = new Date().toISOString();
-    tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora, motivo: motivo.trim() } });
+    comisiones.guardar();
+    tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora, motivo: motivo.trim() }, comisionesVenta: comisiones.comisiones });
     devolverTarjetasTx(tx, db, usoTarj, saldosTarj, folio, perfil.nombre, ahora);
     if (pedidoRef && pedidoSnap?.exists()) {
       const hist = (pedidoSnap.data().historial as unknown[]) ?? [];

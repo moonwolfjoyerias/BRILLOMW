@@ -369,12 +369,12 @@ function DetalleSemana({ d, e, semana, setSemana, perfil, edita, onVolver }: {
             <tbody>
               {filas.map(f => (
                 <tr key={f.filaId}>
-                  <td>{f.nombre}<span className="muted small bloque">{f.tipo === 'percepcion' ? 'Percepción' : 'Deducción'}</span></td>
-                  <td><CeldaNumero valor={f.cantidad} editable={editable} etiqueta={`Cantidad de ${f.nombre}`} onCambio={v => aplicar(editarFila(filas, f.filaId, 'cantidad', v))} /></td>
-                  <td><CeldaNumero valor={f.importe} editable={editable && !esFilaSueldoPorHora(f)} etiqueta={`Importe de ${f.nombre}`} dinero onCambio={v => aplicar(editarFila(filas, f.filaId, 'importe', v))} /></td>
+                  <td>{f.nombre}{f.comisionVentaId && <span className="muted small bloque">Venta · se gestiona desde el ticket</span>}<span className="muted small bloque">{f.tipo === 'percepcion' ? 'Percepción' : 'Deducción'}</span></td>
+                  <td><CeldaNumero valor={f.cantidad} editable={editable && !f.comisionVentaId} etiqueta={`Cantidad de ${f.nombre}`} onCambio={v => aplicar(editarFila(filas, f.filaId, 'cantidad', v))} /></td>
+                  <td><CeldaNumero valor={f.importe} editable={editable && !f.comisionVentaId && !esFilaSueldoPorHora(f)} etiqueta={`Importe de ${f.nombre}`} dinero onCambio={v => aplicar(editarFila(filas, f.filaId, 'importe', v))} /></td>
                   <td><strong>{f.tipo === 'deduccion' ? '−' : ''}{$(f.total)}</strong></td>
                   <td>
-                    {editable && f.conceptoId !== 'sueldo_base' && (
+                    {editable && f.conceptoId !== 'sueldo_base' && !f.comisionVentaId && (
                       <button className="btn peligro mini" onClick={() => window.confirm(`¿Quitar "${f.nombre}" (${$(f.total)}) de esta semana?`) && aplicar(quitarFila(filas, f.filaId))}>Quitar</button>
                     )}
                   </td>
