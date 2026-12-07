@@ -1269,7 +1269,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva v
         </div>
         <AccionesModal>
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
-          <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} />
+          <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} subirAlMostrar />
           <button className="btn primario" onClick={onNueva} autoFocus>{textoListo}</button>
         </AccionesModal>
       </div>
