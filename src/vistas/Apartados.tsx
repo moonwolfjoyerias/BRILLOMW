@@ -104,6 +104,10 @@ function descripcionDeposito(v: Ventana): string {
   return Number(v.depositoExcedente) > 0 ? `${base} · Piso $${v.depositoPiso} + excedente $${v.depositoExcedente}` : base;
 }
 
+function descripcionPiezaApartadoPanel(producto: Producto | undefined): string {
+  return String(producto?.descripcion || '').trim();
+}
+
 function textoVencimiento(v: Ventana): string {
   if (!v.fechaVencimiento) return 'Sin vencimiento';
   const f = new Date(v.fechaVencimiento).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
@@ -580,6 +584,7 @@ function FilaVentana({
           {!v.apartados.some(p => !piezaOcultaDeLaVista(p)) && <p className="muted small">Sin piezas</p>}
           {v.apartados.filter(p => !piezaOcultaDeLaVista(p)).map(p => {
             const producto = productos.find(x => x.id === p.productoId);
+            const descripcion = descripcionPiezaApartadoPanel(producto);
             const ep = ESTADO_PIEZA[p.estado] ?? { texto: p.estado, clase: 'neutro' };
             return (
               <div key={p.id} className="pieza">
@@ -606,6 +611,7 @@ function FilaVentana({
                 <Miniatura producto={producto} />
                 <div className="pieza-texto">
                   <strong>{p.producto}</strong>
+                  {descripcion && <span className="muted small">{descripcion}</span>}
                   <span className="muted small">{[p.colorOro, p.variante].filter(Boolean).join(' · ')} · {dinero(Number(p.total))}{p.estado === 'activa' && p.saldo !== p.total ? ` · saldo ${dinero(p.saldo)}` : ''}</span>
                   <div className="pieza-acciones">
                     <span className={`chip ${ep.clase}`}>{ep.texto}</span>
