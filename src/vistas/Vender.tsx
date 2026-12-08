@@ -51,6 +51,7 @@ import {
   precioOriginal
 } from '../venta/carrito';
 import { registrarVenta, type VentaRegistrada } from '../venta/registrarVenta';
+import { aplicarPreciosVigentesAlCarrito, type PrecioDesactualizado } from '../venta/preciosVigentes';
 import { asignarComisionVenta, type ComisionVenta, type DatosComisionVenta, type TipoComisionVenta } from '../venta/comisionesVenta';
 import { useNomina } from '../nomina/acciones';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
@@ -103,6 +104,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const setCupones = cambiarVenta('cupones');
   const [aviso, setAviso] = useState<string | null>(null);
   const [cobrando, setCobrando] = useState(false);
+  const [revisionPrecios, setRevisionPrecios] = useState<PrecioDesactualizado[] | null>(null);
   const [ticket, setTicket] = useState<VentaRegistrada | null>(null);
   // Venta de la que salió el ticket: al terminar se cierra esa pestaña.
   const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro' | 'tickets'>(null);
@@ -510,7 +512,14 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           onCancelar={() => setCobrando(false)}
           onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios, excedente) => {
             const r = await registrarVenta(db, { caja, fechaDia: hoy, cliente, carrito, pagos, recibido, cambio: cambioEfectivo, excedente, perfil, equipo: equipoActual(), cambioId: cambio?.id ?? null, comentarios, promociones: promos.total > 0 ? { resultado: promos, cupones } : undefined });
-            if (!r.ok) return r.error;
+            if (!r.ok) {
+              if (r.preciosDesactualizados) {
+                setRevisionPrecios(r.preciosDesactualizados);
+                setCobrando(false);
+                return null;
+              }
+              return r.error;
+            }
             setCobrando(false);
             // La venta ya quedó guardada: su pestaña se cierra en ese momento,
             // así no se puede volver a cobrar aunque se recargue la página.
@@ -519,6 +528,32 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
             return null;
           }}
         />
+      )}
+      {revisionPrecios && (
+        <MarcoModal titulo="Revisar precios vigentes" onCerrar={() => setRevisionPrecios(null)}>
+          <p>El catálogo cambió mientras preparabas esta venta. No se guardó ni se cobró nada. Revisa los precios vigentes; al continuar se actualizará únicamente esta venta y tendrás que confirmar de nuevo el total y los pagos.</p>
+          <ul className="lista-simple">
+            {revisionPrecios.map(c => (
+              <li key={c.clave}>
+                <strong>{c.nombre}{c.variante ? ` · ${c.variante}` : ''}</strong>
+                <div>{dinero(c.precioAnterior)} → <strong>{dinero(c.precioVigente)}</strong> por pieza</div>
+                {puedeCambiarPrecio(perfil) && !c.esGarantia && <button type="button" className="btn mini" onClick={() => {
+                  setCarrito(actual => aplicarPreciosVigentesAlCarrito(actual, cliente, revisionPrecios));
+                  setRevisionPrecios(null);
+                  setPrecioDe(c.clave);
+                }}>Ajustar esta pieza en la venta</button>}
+              </li>
+            ))}
+          </ul>
+          <AccionesModal>
+            <button type="button" className="btn" onClick={() => setRevisionPrecios(null)}>Volver a la venta</button>
+            <button type="button" className="btn primario" onClick={() => {
+              setCarrito(actual => aplicarPreciosVigentesAlCarrito(actual, cliente, revisionPrecios));
+              setRevisionPrecios(null);
+              setCobrando(true);
+            }}>Usar precios vigentes y volver a cobrar</button>
+          </AccionesModal>
+        </MarcoModal>
       )}
       {ticket && <VentaTerminada venta={ticket} perfil={perfil} onNueva={terminarVenta} />}
       {pagoActual && !ticketPagina && (

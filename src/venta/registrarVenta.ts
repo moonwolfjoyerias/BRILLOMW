@@ -34,6 +34,8 @@ import { anotarMovimiento } from '../stock/acciones';
 import { calcularPromociones, COL_PROMOCIONES, COL_USOS_PROMOCION, mismoResultado, type PromoAplicada, type Promocion, type ResultadoPromos } from '../promociones/modelo';
 import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
 import type { ComisionVenta } from './comisionesVenta';
+import { puedeCambiarPrecio } from './altaCaja';
+import { detectarPreciosDesactualizados, type PrecioDesactualizado } from './preciosVigentes';
 
 export const COLECCION_VENTAS = 'brilloVentas';
 export const COLECCION_CONTADORES = 'brilloContadores';
@@ -171,6 +173,9 @@ export function descontarExistencias(
 }
 
 class ErrorVenta extends Error {}
+class ErrorPrecioDesactualizado extends Error {
+  constructor(readonly cambios: PrecioDesactualizado[]) { super('Los precios del catálogo cambiaron.'); }
+}
 
 export async function registrarVenta(
   db: Firestore,
@@ -193,7 +198,7 @@ export async function registrarVenta(
     /** Promociones que se ven en la caja (se vuelven a revisar con el servidor). */
     promociones?: { resultado: ResultadoPromos; cupones: string[] };
   }
-): Promise<{ ok: true; venta: VentaRegistrada } | { ok: false; error: string }> {
+): Promise<{ ok: true; venta: VentaRegistrada } | { ok: false; error: string; preciosDesactualizados?: PrecioDesactualizado[] }> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, error: 'Sin conexión a internet. Por ahora, para cobrar se necesita conexión.' };
   }
@@ -228,6 +233,13 @@ export async function registrarVenta(
       for (const id of productoIds) {
         const s = await tx.get(doc(db, 'productos', id));
         actuales.set(id, s.exists() ? s.data() : undefined);
+      }
+      // El precio visible al confirmar debe seguir vigente. La transacción
+      // aborta aquí, antes de cualquier escritura, si el catálogo cambió.
+      const preciosDesactualizados = detectarPreciosDesactualizados(carrito, cliente, actuales);
+      if (preciosDesactualizados.length) {
+        if (puedeCambiarPrecio(perfil)) throw new ErrorPrecioDesactualizado(preciosDesactualizados);
+        throw new ErrorVenta('El precio de uno o más productos cambió desde que los agregaste. No se guardó la venta. Pide a Administración o a un Encargado con permiso para revisar el precio vigente.');
       }
       const partesResumen = productoIds.length ? await partesResumenTx(tx, db) : null;
       const usadas = [];
@@ -437,6 +449,9 @@ export async function registrarVenta(
     if (personaId) avisarCompra(personaId, venta.fechaLocal);
     return { ok: true, venta };
   } catch (e) {
+    if (e instanceof ErrorPrecioDesactualizado) {
+      return { ok: false, error: e.message, preciosDesactualizados: e.cambios };
+    }
     if (e instanceof ErrorVenta && /ya no existe en el catálogo/.test(e.message)) {
       // Se eliminó, pero seguía en la lista de productos: se quita de ahí.
       await quitarFantasmasDelResumen(db, lineas.map(l => l.productoId ?? '').filter(Boolean));
