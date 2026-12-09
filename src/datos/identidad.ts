@@ -6,8 +6,9 @@
 //    pantallas); todo lo que escriba fn va a nombre de `actor`.
 //  - Cualquier otra escritura de la sesión Staff pide identificarse en ese
 //    momento (red de seguridad), y esa identificación sirve solo para ella.
-//  - comoSistema(fn): escrituras automáticas que nadie "hace" (marcar avisos
-//    como leídos, recalcular puntos o resúmenes): no piden nada.
+//  - Las escrituras automáticas que nadie "hace" (marcar avisos como leídos,
+//    recalcular puntos o resúmenes, vencimientos) usan `sistema` de
+//    datos/firestore.ts: no pasan por aquí y no piden nada.
 // Con Admin o Encargado no hay sesión compartida registrada: no cambia nada.
 import { conActor, type Actor } from '../sesion/actor';
 
@@ -15,7 +16,6 @@ let sesion: Actor | null = null;
 let pedir: (() => Promise<Actor | null>) | null = null;
 let actorActivo: Actor | null = null;
 let acciones = 0;
-let sistema = 0;
 
 /** Principal la registra solo para la cuenta compartida (Staff); null al salir. */
 export function fijarSesionCompartida(s: Actor | null) { sesion = s; }
@@ -57,12 +57,6 @@ export async function conIdentidad<T>(actor: Actor, fn: () => Promise<T>): Promi
   try { return await fn(); } finally { if (--acciones === 0) actorActivo = null; }
 }
 
-/** Escrituras automáticas (nadie las hace): no piden identificarse. */
-export async function comoSistema<T>(fn: () => Promise<T>): Promise<T> {
-  sistema++;
-  try { return await fn(); } finally { sistema--; }
-}
-
 export class SinIdentificar extends Error {
   constructor() { super('No se guardó: hay que decir quién hace esto (usuario y contraseña de Staff).'); }
 }
@@ -72,7 +66,7 @@ export class SinIdentificar extends Error {
  * Si es la cuenta compartida y no hay acción identificada, se pide ahora.
  */
 export async function quienEscribe(): Promise<Actor | null> {
-  if (!sesion || sistema > 0) return null;
+  if (!sesion) return null;
   if (actorActivo) return actorActivo;
   if (accion) {
     if (accion.actor) return accion.actor;
@@ -97,6 +91,22 @@ export async function quienEscribe(): Promise<Actor | null> {
   return a;
 }
 
+/**
+ * Con quién se escribiría AHORA sin preguntar: null si no hace falta nadie
+ * (no hay cuenta compartida), el actor si ya se sabe, o undefined si
+ * habría que preguntar.
+ */
+export function actorSinPreguntar(): Actor | null | undefined {
+  if (!sesion) return null;
+  if (actorActivo) return actorActivo;
+  if (accion) return accion.actor ?? undefined;
+  if (ultimo && ultimo.gesto === gesto) return ultimo.actor;
+  return undefined;
+}
+
+/** La cuenta compartida en sesión (para la bitácora de lo que se borra). */
+export const sesionCompartida = () => sesion;
+
 /** Los datos con el actor en lugar de la cuenta compartida (y la nota en la bitácora). */
 export function datosDe<T>(ruta: string, datos: T, actor: Actor | null): T {
   if (!actor || !sesion) return datos;
@@ -104,4 +114,4 @@ export function datosDe<T>(ruta: string, datos: T, actor: Actor | null): T {
 }
 
 /** Solo para pruebas. */
-export function reiniciarIdentidad() { sesion = null; pedir = null; actorActivo = null; acciones = 0; sistema = 0; accion = null; profundidad = 0; gesto = 0; ultimo = null; pendienteFuera = null; }
+export function reiniciarIdentidad() { sesion = null; pedir = null; actorActivo = null; acciones = 0; accion = null; profundidad = 0; gesto = 0; ultimo = null; pendienteFuera = null; }

@@ -20,12 +20,21 @@ vi.mock('firebase/firestore', async importOriginal => {
     addDoc: (c: { path: string }, d: unknown) => guardar({ path: `${c.path}/nuevo` }, d),
     writeBatch: () => {
       const ops: (() => void)[] = [];
-      const b = { set: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return b; }, update: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return b; }, delete: () => b, commit: async () => ops.forEach(f => f()) };
+      const b = { set: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return b; }, update: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return b; }, delete: (r: { path: string }) => { ops.push(() => escritas.push({ ruta: r.path, datos: null })); return b; }, commit: async () => ops.forEach(f => f()) };
       return b;
     },
     runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = { get: async () => ({ exists: () => false }), set: (r: { path: string }, d: unknown) => { escritas.push({ ruta: r.path, datos: d }); return tx; }, update: () => tx, delete: () => tx };
-      return fn(tx);
+      // Como Firestore: lo escrito solo se guarda si la transacción termina bien.
+      const ops: (() => void)[] = [];
+      const tx = {
+        get: async () => ({ exists: () => false }),
+        set: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return tx; },
+        update: (r: { path: string }, d: unknown) => { ops.push(() => escritas.push({ ruta: r.path, datos: d })); return tx; },
+        delete: (r: { path: string }) => { ops.push(() => escritas.push({ ruta: r.path, datos: null })); return tx; }
+      };
+      const res = await fn(tx);
+      ops.forEach(f => f());
+      return res;
     },
     onSnapshot: () => () => undefined, getDoc: async () => ({}), getDocs: async () => ({ docs: [] }),
     deleteField: () => 'BORRAR', serverTimestamp: () => 'HORA'
@@ -39,7 +48,9 @@ const { actorDeStaff, NO_ES_STAFF, mensajeVerificar } = await import('./verifica
 const { nuevoRegistroActividad } = await import('../pagina/actividad');
 const { nuevoMovimiento } = await import('../stock/modelo');
 const { saludoInicio } = await import('../vistas/Inicio');
-const { PantallaPersonal, QuienHace } = await import('../vistas/QuienHace');
+const { PantallaPersonal, QuienHace, empiezaAccion, sinLaCompartida } = await import('../vistas/QuienHace');
+const { correrEnvio } = await import('../vistas/Modal');
+const { NO_COMPARTIDA } = await import('./verificarStaff');
 import type { PerfilUsuario } from './perfil';
 import type { Actor } from './actor';
 
@@ -171,11 +182,80 @@ describe('¿quién hace esto?', () => {
     expect(pedir).not.toHaveBeenCalled();
   });
 
-  it('lo automático (marcar avisos como leídos, recalcular puntos) no pregunta', async () => {
+  it('lo automático (avisos leídos, puntos, resúmenes, vencimientos) no pregunta', async () => {
     const pedir = compartida([]);
-    await I.comoSistema(() => F.updateDoc(F.doc(db, 'notificaciones', 'n1'), { leida: true } as never));
+    await F.sistema.updateDoc(F.doc(db, 'notificaciones', 'n1'), { leida: true } as never);
+    await F.sistema.runTransaction(db, async tx => { tx.set(F.doc(db, 'pedidos', 'p1'), { estado: 'vencido' }); });
     expect(pedir).not.toHaveBeenCalled();
-    expect(escritas).toHaveLength(1);
+    expect(escritas).toHaveLength(2);
+  });
+
+  it('lo automático corriendo al mismo tiempo no deja pasar sin identificarse lo que guarda una persona', async () => {
+    const pedir = compartida([LUPE]);
+    let soltar!: () => void;
+    const automatico = F.sistema.runTransaction(db, async tx => { await new Promise<void>(r => (soltar = r)); tx.set(F.doc(db, 'resumen', 'r1'), { n: 1 }); });
+    await I.enAccion(() => F.setDoc(F.doc(db, 'productos', 'p1'), { ultimaAccion: { empleado: 'Aria' } }));
+    soltar();
+    await automatico;
+    expect(pedir).toHaveBeenCalledTimes(1);
+    expect(escritas).toContainEqual({ ruta: 'productos/p1', datos: { ultimaAccion: { empleado: 'Guadalupe Ríos' } } });
+  });
+
+  it('una transacción que solo lee no pregunta; si escribe, pregunta una vez', async () => {
+    const pedir = compartida([LUPE]);
+    const leido = await I.enAccion(() => F.runTransaction(db, async tx => (await tx.get(F.doc(db, 'productos', 'p1'))).exists()));
+    expect(leido).toBe(false);
+    expect(pedir).not.toHaveBeenCalled();
+    await I.enAccion(() => F.runTransaction(db, async tx => { tx.set(F.doc(db, 'eventos', 'e1'), { por: 'Aria' }); }));
+    expect(pedir).toHaveBeenCalledTimes(1);
+    expect(escritas).toEqual([{ ruta: 'eventos/e1', datos: { por: 'Guadalupe Ríos' } }]);
+  });
+
+  it('si en la transacción se cancela "¿Quién hace esto?", no se guarda nada', async () => {
+    compartida([null]);
+    await expect(I.enAccion(() => F.runTransaction(db, async tx => { tx.set(F.doc(db, 'eventos', 'e1'), { por: 'Aria' }); }))).rejects.toBeInstanceOf(I.SinIdentificar);
+    expect(escritas).toEqual([]);
+  });
+
+  it('lo que solo se borra queda en la bitácora a nombre de la persona', async () => {
+    compartida([LUPE, BETO, LUPE]);
+    await I.enAccion(() => F.deleteDoc(F.doc(db, 'fotos', 'f1')));
+    await I.enAccion(() => F.runTransaction(db, async tx => { tx.delete(F.doc(db, 'eventos', 'e1')); }));
+    await I.enAccion(async () => { const b = F.writeBatch(db); b.delete(F.doc(db, 'conceptos', 'c1')); await b.commit(); });
+    const bitacora = escritas.filter(e => e.ruta.startsWith('auditoria/')).map(e => e.datos as Record<string, string>);
+    expect(bitacora.map(b => [b.usuarioNombre, b.rol, b.accion])).toEqual([
+      ['Guadalupe Ríos', 'staff', 'eliminar'], ['Alberto Díaz', 'staff', 'eliminar'], ['Guadalupe Ríos', 'staff', 'eliminar']
+    ]);
+    expect(bitacora[0].descripcion).toContain('fotos/f1 · desde la cuenta compartida tienda');
+  });
+
+  it('si además de borrar se guarda algo (su propio registro), no se agrega otro', async () => {
+    compartida([LUPE]);
+    await I.enAccion(() => F.runTransaction(db, async tx => { tx.delete(F.doc(db, 'eventos', 'e1')); tx.set(F.doc(db, 'auditoria', 'a1'), { usuarioNombre: 'Aria', rol: 'staff' }); }));
+    expect(escritas.filter(e => e.ruta.startsWith('auditoria/'))).toHaveLength(1);
+  });
+
+  it('la cuenta compartida no sirve para identificarse', async () => {
+    const verificar = sinLaCompartida(async u => ({ ok: true, actor: u === 'tienda' ? { uid: STAFF.uid, usuario: 'tienda', nombre: 'Aria' } : LUPE }), STAFF.uid);
+    expect(await verificar('tienda', 'x')).toEqual({ ok: false, error: NO_COMPARTIDA });
+    expect(await verificar('lupe', 'x')).toEqual({ ok: true, actor: LUPE });
+  });
+
+  it('en una pantalla personal (Mi cuenta) lo que se guarda va a nombre de esa persona, sin volver a preguntar', async () => {
+    const pedir = compartida([BETO]);
+    const err = await correrEnvio(LUPE, async () => { await F.setDoc(F.doc(db, 'firmas', 'f1'), { usuarioNombre: 'Aria' }); return null; });
+    expect(err).toBeNull();
+    expect(pedir).not.toHaveBeenCalled();
+    expect(escritas).toEqual([{ ruta: 'firmas/f1', datos: { usuarioNombre: 'Guadalupe Ríos' } }]);
+  });
+
+  it('escribir en un campo o tocar una zona vacía no empieza otra acción; un botón sí', () => {
+    const el = (dentro: string[]) => ({ closest: (sel: string) => (sel.split(',').some(x => dentro.includes(x.trim())) ? {} : null) });
+    expect(empiezaAccion(el(['button']))).toBe(true);
+    expect(empiezaAccion(el(['select']))).toBe(true);
+    expect(empiezaAccion(el([]))).toBe(false); // un campo de texto o el fondo
+    expect(empiezaAccion(el(['button', '.quien-modal']))).toBe(false); // el propio modal
+    expect(empiezaAccion(null)).toBe(false);
   });
 });
 

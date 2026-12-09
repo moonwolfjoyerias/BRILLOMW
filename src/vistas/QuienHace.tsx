@@ -8,9 +8,16 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { fijarPedirIdentidad, fijarSesionCompartida, nuevoGesto } from '../datos/identidad';
 import { actorDe, esCuentaCompartida, type Actor } from '../sesion/actor';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { verificarCuentaStaff, type ResultadoVerificar } from '../sesion/verificarStaff';
+import { NO_COMPARTIDA, verificarCuentaStaff, type ResultadoVerificar } from '../sesion/verificarStaff';
+import { PersonaIdentificada } from './personaIdentificada';
 
 type Verificar = (usuario: string, contrasena: string) => Promise<ResultadoVerificar>;
+
+/** La cuenta compartida no sirve para identificarse: tiene que ser la cuenta personal. */
+export const sinLaCompartida = (verificar: Verificar, sesionUid: string): Verificar => async (u, c) => {
+  const r = await verificar(u, c);
+  return r.ok && r.actor.uid === sesionUid ? { ok: false, error: NO_COMPARTIDA } : r;
+};
 
 /** Formulario de identificación (el mismo en el modal y en las pantallas personales). */
 export function FormIdentificar({ titulo, texto, pie = 'Se registra a tu nombre. Tu contraseña no se guarda.', onListo, onCancelar, verificar = verificarCuentaStaff }: {
@@ -79,16 +86,19 @@ export function QuienHace({ perfil, verificar }: { perfil: PerfilUsuario; verifi
       pendiente.current = resolver;
       setPidiendo({ resolver });
     }));
-    // Cada toque o tecla fuera del modal empieza otra acción (la identificación no se reutiliza).
-    const gesto = (e: Event) => { if (!(e.target instanceof Element && e.target.closest('.quien-modal'))) nuevoGesto(); };
-    window.addEventListener('pointerdown', gesto, true);
-    window.addEventListener('keydown', gesto, true);
+    // Cada clic en un botón, enlace u opción fuera del modal (también Enter o
+    // espacio, que el navegador convierte en clic) empieza otra acción: la
+    // identificación no se reutiliza. Escribir en un campo, desplazarse o tocar
+    // una zona vacía no cuenta, para que un guardado largo no vuelva a preguntar.
+    const gesto = (e: Event) => { if (empiezaAccion(e.target instanceof Element ? e.target : null)) nuevoGesto(); };
+    window.addEventListener('click', gesto, true);
+    window.addEventListener('change', gesto, true);
     return () => {
       fijarSesionCompartida(null); fijarPedirIdentidad(null);
       pendiente.current?.(null); // al salir, lo que esperaba se cancela
       pendiente.current = null;
-      window.removeEventListener('pointerdown', gesto, true);
-      window.removeEventListener('keydown', gesto, true);
+      window.removeEventListener('click', gesto, true);
+      window.removeEventListener('change', gesto, true);
     };
   }, [compartida, perfil.uid, perfil.usuario, perfil.nombre, perfil.cuentaId]);
   if (!compartida || !pidiendo) return null;
@@ -101,11 +111,17 @@ export function QuienHace({ perfil, verificar }: { perfil: PerfilUsuario; verifi
           texto="Escribe tu usuario y contraseña de Staff para guardar este cambio a tu nombre."
           onListo={terminar}
           onCancelar={() => terminar(null)}
-          verificar={verificar}
+          verificar={sinLaCompartida(verificar ?? verificarCuentaStaff, perfil.uid)}
         />
       </div>
     </div>
   );
+}
+
+/** ¿Este clic empieza otra acción? Botones, enlaces y opciones, fuera del modal. */
+export function empiezaAccion(t: Pick<Element, 'closest'> | null): boolean {
+  if (!t || t.closest('.quien-modal')) return false;
+  return !!t.closest('button, a[href], [role="button"], [role="menuitem"], [role="tab"], [role="option"], input[type="checkbox"], input[type="radio"], input[type="submit"], select, summary');
 }
 
 const DOS_MINUTOS = 120_000;
@@ -139,7 +155,7 @@ export function PantallaPersonal({ perfil, titulo, children, verificar, espera =
   if (!persona) {
     return (
       <section className="pantalla-personal">
-        <FormIdentificar titulo={titulo} texto="Es información personal: escribe tu usuario y contraseña de Staff para verla. Se oculta sola tras 2 minutos sin uso." pie="Tu contraseña no se guarda." onListo={setPersona} verificar={verificar} />
+        <FormIdentificar titulo={titulo} texto="Es información personal: escribe tu usuario y contraseña de Staff para verla. Se oculta sola tras 2 minutos sin uso." pie="Tu contraseña no se guarda." onListo={setPersona} verificar={sinLaCompartida(verificar ?? verificarCuentaStaff, perfil.uid)} />
       </section>
     );
   }
@@ -149,7 +165,7 @@ export function PantallaPersonal({ perfil, titulo, children, verificar, espera =
         <span>Viendo la información de <strong>{persona.nombre}</strong>.</span>
         <button className="btn mini" onClick={() => setPersona(null)}>Ocultar</button>
       </div>
-      {children(perfilPersona!)}
+      <PersonaIdentificada.Provider value={persona}>{children(perfilPersona!)}</PersonaIdentificada.Provider>
     </>
   );
 }

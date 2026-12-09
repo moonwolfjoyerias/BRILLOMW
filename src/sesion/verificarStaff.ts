@@ -11,6 +11,7 @@ import type { Actor } from './actor';
 export type ResultadoVerificar = { ok: true; actor: Actor } | { ok: false; error: string };
 
 export const NO_ES_STAFF = 'Esta cuenta no es de Staff.';
+export const NO_COMPARTIDA = 'Esa es la cuenta compartida de la tienda. Escribe tu usuario y contraseña personales.';
 
 /** ¿El perfil users/{uid} es una cuenta de Staff activa? Pura, para probarla. */
 export function actorDeStaff(uid: string, datos: Record<string, unknown> | undefined): ResultadoVerificar {

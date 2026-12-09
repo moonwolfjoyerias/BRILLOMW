@@ -179,7 +179,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useRevisionDiaria(perfil);
   // Resúmenes de equipo (segundo plano): si alguno se recorta, se anota en Actividad a su nombre.
   useEffect(() => {
-    fijarRegistroResumenes(registroConPerfil(db, perfil));
+    fijarRegistroResumenes(registroConPerfil(db, perfil, true));
     return () => fijarRegistroResumenes(undefined);
   }, [perfil]);
   // Si cambia una cuenta de personas/ (nueva, borrada, nombre o teléfono; desde

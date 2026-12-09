@@ -10,7 +10,8 @@
 // a Firebase no llega nada. Al recargar la página se borra.
 import * as F from 'firebase/firestore';
 import { PILOTO } from '../piloto';
-import { datosDe, quienEscribe } from './identidad';
+import { actorSinPreguntar, datosDe, haySesionCompartida, quienEscribe, sesionCompartida } from './identidad';
+import { textoCuentaCompartida, type Actor } from '../sesion/actor';
 
 export type {
   CollectionReference,
@@ -319,6 +320,45 @@ const writeBatchBase: typeof F.writeBatch = PILOTO
 // quién la hace (datos/identidad.ts) y lo guardado queda a su nombre. Con
 // Admin o Encargado, quienEscribe() regresa null y todo sigue igual.
 
+/**
+ * Escrituras automáticas que nadie "hace" (avisos leídos, puntos, resúmenes,
+ * vencimientos): nunca piden identificarse ni cambian nada. Solo para eso.
+ */
+export const sistema = {
+  setDoc: setDocBase,
+  updateDoc: updateDocBase,
+  writeBatch: writeBatchBase,
+  runTransaction: runTransactionBase
+};
+
+/**
+ * Si con la cuenta compartida solo se BORRA (sin guardar nada más), la
+ * bitácora no tendría quién lo hizo: se agrega un registro a nombre de la
+ * persona identificada.
+ */
+export function registroBorrado(rutas: string[], a: Actor | null, db: F.Firestore): { ref: Ref; datos: Datos } | null {
+  const s = sesionCompartida();
+  if (!s || !a || !rutas.length) return null;
+  const ahora = new Date();
+  const id = `AUD-${ahora.getTime()}-${Math.round(Math.random() * 1e6)}`;
+  const coleccion = rutas[0].split('/')[0] ?? '';
+  return {
+    ref: F.doc(db, 'auditoria', id),
+    datos: {
+      id,
+      usuarioId: a.usuario,
+      usuarioNombre: a.nombre,
+      rol: 'staff',
+      modulo: coleccion,
+      accion: 'eliminar',
+      descripcion: `Eliminó ${rutas.length === 1 ? rutas[0] : `${rutas.length} registros (${rutas.join(', ')})`} · ${textoCuentaCompartida(s.usuario)}`,
+      fecha: ahora.toISOString(),
+      origen: 'brillo',
+      cuentaCompartida: s.usuario
+    }
+  };
+}
+
 export const setDoc = (async (ref: Ref, datos: unknown, o?: F.SetOptions) => {
   const a = await quienEscribe();
   return o ? setDocBase(ref, datosDe(ref.path, datos, a) as never, o) : setDocBase(ref, datosDe(ref.path, datos, a) as never);
@@ -330,8 +370,10 @@ export const updateDoc = (async (ref: Ref, datos: Datos) => {
 }) as unknown as typeof F.updateDoc;
 
 export const deleteDoc = (async (ref: Ref) => {
-  await quienEscribe();
-  return deleteDocBase(ref);
+  const a = await quienEscribe();
+  await deleteDocBase(ref);
+  const reg = registroBorrado([ref.path], a, ref.firestore);
+  if (reg) await setDocBase(reg.ref, reg.datos).catch(() => undefined); // ya se borró; solo faltaría la bitácora
 }) as typeof F.deleteDoc;
 
 export const addDoc = (async (c: F.CollectionReference, datos: unknown) => {
@@ -339,32 +381,55 @@ export const addDoc = (async (c: F.CollectionReference, datos: unknown) => {
   return addDocBase(c, datosDe(`${c.path}/`, datos, a) as never);
 }) as typeof F.addDoc;
 
+/** Se lanza dentro de la transacción para detenerla antes de guardar nada y preguntar quién. */
+class FaltaQuien extends Error {}
+
 export const runTransaction = (async <T,>(db: F.Firestore, fn: (tx: F.Transaction) => Promise<T>, o?: F.TransactionOptions) => {
-  const a = await quienEscribe();
-  if (!a) return runTransactionBase(db, fn, o);
-  return runTransactionBase(db, tx => {
-    const envuelta = {
-      get: (r: Ref) => tx.get(r),
-      set(r: Ref, d: unknown, op?: F.SetOptions) { if (op) tx.set(r, datosDe(r.path, d, a) as never, op); else tx.set(r, datosDe(r.path, d, a) as never); return envuelta; },
-      update(r: Ref, d: Datos) { (tx.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a)); return envuelta; },
-      delete(r: Ref) { tx.delete(r); return envuelta; }
-    };
-    return fn(envuelta as unknown as F.Transaction);
-  }, o);
+  if (!haySesionCompartida()) return runTransactionBase(db, fn, o);
+  // Se pregunta solo si la transacción de verdad escribe: si solo lee, no.
+  let actor: Actor | null | undefined = actorSinPreguntar();
+  for (;;) {
+    try {
+      return await runTransactionBase(db, tx => {
+        const borrados: string[] = [];
+        let escribe = false;
+        const quien = () => {
+          if (actor === undefined) throw new FaltaQuien();
+          return actor;
+        };
+        const envuelta = {
+          get: (r: Ref) => tx.get(r),
+          set(r: Ref, d: unknown, op?: F.SetOptions) { const a = quien(); escribe = true; if (op) tx.set(r, datosDe(r.path, d, a) as never, op); else tx.set(r, datosDe(r.path, d, a) as never); return envuelta; },
+          update(r: Ref, d: Datos) { const a = quien(); escribe = true; (tx.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a)); return envuelta; },
+          delete(r: Ref) { quien(); borrados.push(r.path); tx.delete(r); return envuelta; }
+        };
+        return fn(envuelta as unknown as F.Transaction).then(res => {
+          if (!escribe) { const reg = registroBorrado(borrados, actor ?? null, db); if (reg) tx.set(reg.ref, reg.datos); }
+          return res;
+        });
+      }, o);
+    } catch (e) {
+      if (!(e instanceof FaltaQuien) || actor !== undefined) throw e;
+      actor = await quienEscribe(); // pregunta (o lanza SinIdentificar si cancelan) y se vuelve a correr
+    }
+  }
 }) as typeof F.runTransaction;
 
 export const writeBatch = ((db: F.Firestore) => {
   // Se juntan las operaciones y al confirmar se pregunta quién (una vez por lote).
-  const ops: ((b: F.WriteBatch, a: Awaited<ReturnType<typeof quienEscribe>>) => void)[] = [];
+  const ops: ((b: F.WriteBatch, a: Actor | null) => void)[] = [];
+  const borrados: string[] = [];
+  let escribe = false;
   const lote = {
-    set(r: Ref, d: unknown, op?: F.SetOptions) { ops.push((b, a) => (op ? b.set(r, datosDe(r.path, d, a) as never, op) : b.set(r, datosDe(r.path, d, a) as never))); return lote; },
-    update(r: Ref, d: Datos) { ops.push((b, a) => (b.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a))); return lote; },
-    delete(r: Ref) { ops.push(b => b.delete(r)); return lote; },
+    set(r: Ref, d: unknown, op?: F.SetOptions) { escribe = true; ops.push((b, a) => (op ? b.set(r, datosDe(r.path, d, a) as never, op) : b.set(r, datosDe(r.path, d, a) as never))); return lote; },
+    update(r: Ref, d: Datos) { escribe = true; ops.push((b, a) => (b.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a))); return lote; },
+    delete(r: Ref) { borrados.push(r.path); ops.push(b => b.delete(r)); return lote; },
     async commit() {
       if (!ops.length) return writeBatchBase(db).commit();
       const a = await quienEscribe();
       const b = writeBatchBase(db);
       ops.forEach(f => f(b, a));
+      if (!escribe) { const reg = registroBorrado(borrados, a, db); if (reg) b.set(reg.ref, reg.datos); }
       return b.commit();
     }
   };

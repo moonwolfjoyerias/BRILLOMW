@@ -2,7 +2,6 @@
 // transferencia desde su carrito en la página y los apartados ya
 // liquidados (src/pedidos/pagados.ts). Misma pantalla que Pedidos →
 // Pagados de la página (js/pedidos-pagados-panel.js).
-import { comoSistema } from '../datos/identidad';
 import { CAJAS, nombreCaja } from '../caja/turno';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { db } from '../firebase';
@@ -99,7 +98,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
       if (!rechazoVencido(p) || vencidosRevisados.current.has(p.id)) continue;
       vencidosRevisados.current.add(p.id);
       // Automático (se venció el plazo): no pide identificarse con la cuenta compartida.
-      void comoSistema(() => vencerPedido(db, p));
+      void vencerPedido(db, p);
     }
   }, [pedidos]);
   useEffect(() => {

@@ -13,7 +13,8 @@ import { numeroConfig, valorConfig } from '../config/configuracion';
 import { useEffect, useState } from 'react';
 import {
   collection, doc, getDoc, onSnapshot, runTransaction, serverTimestamp,
-  type Firestore, type Transaction
+  type Firestore, type Transaction,
+  sistema
 } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { COLECCION_TURNOS, idTurno, nombreCaja, type IdCaja } from '../caja/turno';
@@ -506,7 +507,8 @@ export async function avanzarPedido(
 export async function vencerPedido(db: Firestore, pedido: PedidoPagado, ahora = new Date()): Promise<void> {
   const ref = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   try {
-    await runTransaction(db, async tx => {
+    // Automático (se venció el plazo): no lo hace nadie, no pide identificarse.
+    await sistema.runTransaction(db, async tx => {
       const actual = await tx.get(ref);
       if (!actual.exists() || actual.data().estado !== 'rechazado') return;
       const ids = [...new Set(pedido.piezas.map(p => p.productoId).filter((x): x is string => !!x))];

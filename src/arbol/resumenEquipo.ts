@@ -8,8 +8,7 @@
 //  - programarResumenes: después de guardar el árbol en MW, en segundo plano
 //    y juntando los guardados seguidos (5 s). Si falla, solo console.warn.
 // Nunca lleva viewPassword, correo ni otros datos de la cuenta.
-import { comoSistema } from '../datos/identidad';
-import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, type Firestore } from '../datos/firestore';
+import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, sistema, type Firestore } from '../datos/firestore';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -269,7 +268,8 @@ export async function escribirResumenes(
   const quitar = deleteField();
   for (let i = 0; i < cambios.length || (i === 0 && viejas.length); i += LOTE) {
     const parte = cambios.slice(i, i + LOTE);
-    const b = writeBatch(db);
+    // Los resúmenes son datos calculados (no los "hace" nadie): nunca piden identificarse.
+    const b = sistema.writeBatch(db);
     for (const { id, r } of parte) b.set(doc(db, COL_RESUMEN, id), r);
     b.set(metaRef, {
       ...(i === 0 ? Object.fromEntries(viejas.map(id => [id, quitar])) : {}),
@@ -389,7 +389,7 @@ export function programarResumenes(db: Firestore, textoArbol: string, trabajo: T
       pendientes.delete(db);
       if (!p) return;
       Promise.resolve()
-        .then(() => comoSistema(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar))))
+        .then(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar)))
         .catch(e => console.warn('No se pudieron actualizar los resúmenes de equipo', e));
     }, espera);
     // Quien registra ahora (o, si en este momento no hay nadie, quien ya estaba guardado).
@@ -414,11 +414,15 @@ export function fijarRegistroResumenes(f: RegistrarActividad | undefined): void 
   registroPorDefecto = f;
 }
 
-/** Registro en Actividad (auditoria/) a nombre de quien tiene la sesión. */
-export const registroConPerfil = (db: Firestore, perfil: PerfilUsuario): RegistrarActividad => async (accion, descripcion) => {
+/**
+ * Registro en Actividad (auditoria/) a nombre de quien tiene la sesión.
+ * `automatico`: lo registra el recálculo programado (nadie lo hace), así que
+ * con la cuenta compartida no pide identificarse.
+ */
+export const registroConPerfil = (db: Firestore, perfil: PerfilUsuario, automatico = false): RegistrarActividad => async (accion, descripcion) => {
   const equipo = equipoActual();
   const reg = nuevoRegistroActividad(perfil, 'arbol_equipo', accion, conOrigen(descripcion, equipo), equipo);
-  await setDoc(doc(db, 'auditoria', reg.id), reg);
+  await (automatico ? sistema.setDoc : setDoc)(doc(db, 'auditoria', reg.id), reg);
 };
 
 const trabajoPorDefecto: Trabajo = (db, miembros, registrar) => actualizarResumenes(db, miembros, { registrar });

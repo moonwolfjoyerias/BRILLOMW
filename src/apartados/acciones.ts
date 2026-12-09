@@ -3,7 +3,6 @@
 // versión actual de la ventana en el servidor, aplica la regla de
 // ./modelo y guarda junto la ventana, el crédito, las existencias, la
 // Actividad y los avisos. Si algo cambió o falla, no se guarda nada.
-import { comoSistema } from '../datos/identidad';
 import { avisarCompra } from '../compras/avisoCompra';
 import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from '../venta/cambios';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
@@ -16,7 +15,8 @@ import {
   runTransaction,
   serverTimestamp,
   type DocumentReference,
-  type Firestore
+  type Firestore,
+  sistema
 } from '../datos/firestore';
 import { useEffect, useState } from 'react';
 import { anotarMovimiento } from '../stock/acciones';
@@ -238,7 +238,7 @@ export async function guardarSinActividad(
 ): Promise<void> {
   // Mantenimiento automático (avisos de vencimiento, "revisado"): no lo hace
   // nadie, así que con la cuenta compartida de Staff no pide identificarse.
-  await comoSistema(() => runTransaction(db, async tx => {
+  await sistema.runTransaction(db, async tx => {
     const ref = doc(db, COL_VENTANAS, ventanaId);
     const s = await tx.get(ref);
     if (!s.exists()) return;
@@ -250,5 +250,5 @@ export async function guardarSinActividad(
       const n = nuevoAviso(a, ahora, i);
       tx.set(doc(db, 'notificaciones', n.id), n);
     });
-  }));
+  });
 }

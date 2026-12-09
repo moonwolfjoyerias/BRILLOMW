@@ -18,7 +18,8 @@ const falsa = vi.hoisted(() => {
   const oyente: { col?: string; f?: (s: { docs: { id: string; data: () => unknown }[] }) => void; cortado: boolean } = { cortado: false };
   return { docs, lotes, fallaLote: false, fallaLoteNumero: -1, BORRAR, juntar, oyente };
 });
-vi.mock('../datos/firestore', () => ({
+vi.mock('../datos/firestore', () => {
+  const m = {
   doc: (_bd: unknown, col: string, id: string) => ({ path: `${col}/${id}` }),
   collection: (_bd: unknown, col: string) => ({ col }),
   deleteField: () => falsa.BORRAR,
@@ -45,7 +46,10 @@ vi.mock('../datos/firestore', () => ({
       }
     };
   }
-}));
+  };
+  // Las escrituras automáticas (sistema) van al mismo Firestore de mentira.
+  return { ...m, sistema: { setDoc: m.setDoc, writeBatch: m.writeBatch } };
+});
 
 import {
   actualizarResumenes,
