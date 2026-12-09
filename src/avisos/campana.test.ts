@@ -17,7 +17,7 @@ describe('Campana de avisos (s/e/a)', () => {
     expect(seccionDeLink('admin-emprendedoras-lideres.html?persona=P1&tab=plan')).toBe('emprendedoras');
     expect(seccionDeLink('deseos')).toBe('deseos');
     expect(seccionDeLink('calendario')).toBe('calendario');
-    expect(seccionDeLink('compras')).toBe('compras');
+    expect(seccionDeLink('compras')).toBeNull();
     expect(seccionDeLink('admin-configuracion.html')).toBe('configuracion');
     expect(seccionDeLink('')).toBeNull();
   });

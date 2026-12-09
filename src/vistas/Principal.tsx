@@ -39,14 +39,13 @@ import { Solicitudes } from './Solicitudes';
 import { PlanMW } from './Arbol';
 import { escucharCuentasParaResumenes, fijarRegistroResumenes, registroConPerfil } from '../arbol/resumenEquipo';
 import { refrescarResumenes } from '../arbol/fuente';
-import { ConfirmarCompras } from './ConfirmarCompras';
 import { Estadisticas } from './Estadisticas';
 import { useTema } from '../tema';
 import { PILOTO } from '../piloto';
 import { useTablasTarjetas } from './tablasTarjetas';
 import { Pedidos } from './Pagados';
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'compras' | 'estadisticas' | 'cuenta' | 'configuracion';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -89,11 +88,9 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
     {
       titulo: 'Emprendedoras',
       items: [
-        // Staff (cuenta compartida) no ve Emprendedoras y Líderes ni Compras por confirmar.
+        // Staff (cuenta compartida) no ve Emprendedoras y Líderes.
         ...(!staff && (admin || ve('clientes')) ? [{ id: 'emprendedoras' as const, nombre: 'Emprendedoras y Líderes' }] : []),
         ...(admin ? [{ id: 'solicitudes' as const, nombre: 'Solicitudes' }] : []),
-        // Lo liquidado en la página cuenta para el Plan MW hasta que se confirma aquí.
-        ...(!staff && ve('compras') ? [{ id: 'compras' as const, nombre: 'Compras por confirmar' }] : []),
         ...(admin ? [{ id: 'planmw' as const, nombre: 'Plan MW' }] : [])
       ]
     },
@@ -295,7 +292,6 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           {vista === 'usuarios' && <Usuarios perfil={perfil} />}
           {vista === 'promociones' && <Promociones perfil={perfil} />}
           {vista === 'apartados' && <Pedidos perfil={perfil} />}
-          {vista === 'compras' && <ConfirmarCompras perfil={perfil} />}
           {vista === 'tarjetas' && <TarjetasRegalo perfil={perfil} />}
           {vista === 'deseos' && <ListaDeseos perfil={perfil} />}
           {vista === 'actividadesStaff' && (esCuentaCompartida(perfil) ? <PantallaPersonal perfil={perfil} titulo="Mis actividades">{p => <ActividadesStaff perfil={p} />}</PantallaPersonal> : <ActividadesStaff perfil={perfil} />)}

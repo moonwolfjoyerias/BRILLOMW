@@ -32,7 +32,6 @@ export const MODULOS_CONFIGURABLES: { id: string; nombre: string }[] = [
   { id: 'apartados', nombre: 'Pedidos' },
   { id: 'clientes', nombre: 'Emprendedoras y Líderes (contacto y saldo a favor)' },
   { id: 'promociones', nombre: 'Promociones' },
-  { id: 'compras', nombre: 'Compras por confirmar' },
   { id: 'deseos', nombre: 'Lista de deseos' },
   { id: 'calendario', nombre: 'Calendario' },
   { id: 'actividadesStaff', nombre: 'Actividades del Staff' },

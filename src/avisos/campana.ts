@@ -41,7 +41,6 @@ export function seccionDeLink(link: string): Seccion | null {
   if (/deseos/.test(l)) return 'deseos';
   if (/calendario/.test(l)) return 'calendario';
   if (/catalogo/.test(l)) return 'catalogo';
-  if (/compras/.test(l)) return 'compras';
   if (/plan-mw|planmw|equipo/.test(l)) return 'planmw';
   if (/configuracion/.test(l)) return 'configuracion';
   return null;
