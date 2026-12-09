@@ -13,7 +13,7 @@ import { BotonCamara } from '../escaner/EscanerQR';
 import { DondePieza } from './DondePieza';
 import { CompartirPieza } from './CompartirPieza';
 import { descargarProductos } from '../exportar/productos';
-import { limpiarCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import {
   NOMBRE_MATERIAL,
   etiquetaVariante,
@@ -50,7 +50,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
 
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filtrados = useMemo(() => {
-    const q = normal(busqueda);
+    const q = normal(quitarPrefijoAim(busqueda));
     return productos.filter(
       p =>
         // El Catálogo es solo lo premium; lo demás está en Productos.

@@ -20,7 +20,7 @@ import { useStockMinimo } from '../stock/acciones';
 import { ProductoForm } from './ProductoForm';
 import { HistorialModal } from './Stock';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { descargarProductos } from '../exportar/productos';
 import { eliminarProducto } from '../pagina/guardarProducto';
 import { AccionesModal, MarcoModal } from './Modal';
@@ -62,7 +62,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
 
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filtrados = useMemo(() => {
-    const t = normal(q);
+    const t = normal(quitarPrefijoAim(q));
     return productos.filter(p =>
       (!t || normal(`${p.nombre} ${p.nombreNoem} ${textoCodigos(p)} ${p.categoria} ${etiquetaCategoria(p)}`).includes(t)) &&
       (!material || p.material === material) &&

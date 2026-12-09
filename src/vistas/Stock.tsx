@@ -11,7 +11,7 @@ import { darDeBajaStock, guardarStockMinimo, leerHistorial, moverStock, puedeMov
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { fechaTicket } from '../venta/ticketFormato';
 import { Miniatura } from './Miniatura';
 import { Paginas, usePaginas } from './Paginas';
@@ -41,7 +41,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
   const filas = useMemo(() => filasStock(productos, minimo), [productos, minimo]);
   const conteo = { poco: filas.filter(f => f.estado === 'poco').length, agotado: filas.filter(f => f.estado === 'agotado').length };
   const visibles = useMemo(() => {
-    const t = normal(q);
+    const t = normal(quitarPrefijoAim(q));
     return filas
       .filter(f => vista === 'todo' || f.estado === vista)
       .filter(f => !t || normal(`${f.producto.nombre} ${f.producto.codigo} ${f.variante} ${f.producto.categoria}`).includes(t))

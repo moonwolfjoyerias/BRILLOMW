@@ -10,7 +10,7 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { MarcoModal } from './Modal';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo, normalCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { etiquetaVariante, stockTotal, type Producto, codigosDe } from '../pagina/producto';
 import { ejecutarAccion, useApartados } from '../apartados/acciones';
 import { estaVencida, type Pieza, type Ventana } from '../apartados/modelo';
@@ -21,9 +21,9 @@ const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLower
 const fechaCorta = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 
 export function buscarProductosDonde(productos: Producto[], texto: string): Producto[] {
-  const t = normal(texto);
+  const t = normal(quitarPrefijoAim(texto));
   if (!t) return [];
-  const exactos = productos.filter(p => codigosDe(p).some(c => normal(c) === t));
+  const exactos = productos.filter(p => codigosDe(p).some(c => normalCodigo(c) === normalCodigo(texto)));
   if (exactos.length) return exactos;
   return productos.filter(p => normal(`${p.nombre} ${p.codigo}`).includes(t)).slice(0, 8);
 }
