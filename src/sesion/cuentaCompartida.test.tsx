@@ -89,6 +89,20 @@ describe('quién queda registrado (cuenta compartida)', () => {
     expect(conActor({ por: 'Aria', t: 'Pulsera Aria', u: 'Ariadna', n: 5 }, s, LUPE)).toEqual({ por: 'Guadalupe Ríos', t: 'Pulsera Aria', u: 'Ariadna', n: 5 });
   });
 
+  it('solo cambia campos de "quién lo hizo": nunca un estado, un producto o una clienta que se llamen igual', () => {
+    const s = { uid: 'uid-tienda', usuario: 'tienda', nombre: 'Aria', cuentaId: 'int-tienda' };
+    const datos = {
+      nombre: 'Aria', origen: 'tienda', canal: 'tienda', cliente: { nombre: 'Aria' }, precio: 300,
+      por: 'Aria', usuarioId: 'tienda', firmaEmpleado: { usuarioId: 'int-tienda', usuarioNombre: 'Aria' }, abiertaPor: { uid: 'uid-tienda', nombre: 'Aria' },
+      confirmo: { nombre: 'Aria', rol: 'staff' }, clienta: { nombre: 'Aria', rol: 'clienta' }
+    };
+    expect(conActor(datos, s, { ...LUPE, cuentaId: 'int-lupe' })).toEqual({
+      nombre: 'Aria', origen: 'tienda', canal: 'tienda', cliente: { nombre: 'Aria' }, precio: 300,
+      por: 'Guadalupe Ríos', usuarioId: 'lupe', firmaEmpleado: { usuarioId: 'int-lupe', usuarioNombre: 'Guadalupe Ríos' }, abiertaPor: { uid: 'uid-lupe', nombre: 'Guadalupe Ríos' },
+      confirmo: { nombre: 'Guadalupe Ríos', rol: 'staff' }, clienta: { nombre: 'Aria', rol: 'clienta' }
+    });
+  });
+
   it('actorDe: nombre y uid de la persona; rol y permisos de la cuenta en sesión', () => {
     const p = actorDe(STAFF, { ...LUPE, cuentaId: 'int-lupe' });
     expect(p).toMatchObject({ uid: 'uid-lupe', usuario: 'lupe', nombre: 'Guadalupe Ríos', rol: 'staff', cuentaId: 'int-lupe', empleadoNominaId: 'emp-7', cuentaCompartida: 'tienda', permisosBrillo: STAFF.permisosBrillo });
@@ -141,6 +155,20 @@ describe('¿quién hace esto?', () => {
     await expect(F.setDoc(F.doc(db, 'listaDeseos', 'd1'), { por: 'Aria' })).rejects.toBeInstanceOf(I.SinIdentificar);
     expect(pedir).toHaveBeenCalledTimes(1);
     expect(escritas).toEqual([]);
+  });
+
+  it('varias escrituras al mismo tiempo: una sola pregunta', async () => {
+    const pedir = compartida([LUPE, BETO]);
+    I.nuevoGesto();
+    await Promise.all([F.setDoc(F.doc(db, 'a', '1'), { por: 'Aria' }), F.setDoc(F.doc(db, 'a', '2'), { por: 'Aria' }), F.setDoc(F.doc(db, 'a', '3'), { por: 'Aria' })]);
+    expect(pedir).toHaveBeenCalledTimes(1);
+    expect(escritas.map(e => (e.datos as { por: string }).por)).toEqual(['Guadalupe Ríos', 'Guadalupe Ríos', 'Guadalupe Ríos']);
+  });
+
+  it('un lote vacío no pregunta', async () => {
+    const pedir = compartida([LUPE]);
+    await F.writeBatch(db).commit();
+    expect(pedir).not.toHaveBeenCalled();
   });
 
   it('lo automático (marcar avisos como leídos, recalcular puntos) no pregunta', async () => {

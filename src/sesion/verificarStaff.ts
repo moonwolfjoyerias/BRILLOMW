@@ -25,6 +25,7 @@ export function actorDeStaff(uid: string, datos: Record<string, unknown> | undef
 /** El error de Firebase en palabras. */
 export function mensajeVerificar(e: unknown): string {
   const code = String((e as { code?: string })?.code ?? '');
+  if (code.includes('user-disabled')) return NO_ES_STAFF;
   if (code.includes('too-many-requests')) return 'Demasiados intentos con esta cuenta. Espera unos minutos e inténtalo de nuevo.';
   if (code.includes('network-request-failed') || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 'Sin conexión a internet. Para identificarte se necesita conexión.';
   if (/(invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login)/.test(code)) return 'Usuario o contraseña incorrectos.';

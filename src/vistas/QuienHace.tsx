@@ -4,7 +4,7 @@
 // - PantallaPersonal: "Mi cuenta" y "Mis actividades" piden identificarse
 //   para VERSE y se ocultan al salir o tras 2 minutos sin uso.
 // Con Admin o Encargado nada de esto aparece.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { fijarPedirIdentidad, fijarSesionCompartida, nuevoGesto } from '../datos/identidad';
 import { actorDe, esCuentaCompartida, type Actor } from '../sesion/actor';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -68,23 +68,31 @@ export function FormIdentificar({ titulo, texto, pie = 'Se registra a tu nombre.
  */
 export function QuienHace({ perfil, verificar }: { perfil: PerfilUsuario; verificar?: Verificar }) {
   const [pidiendo, setPidiendo] = useState<{ resolver: (a: Actor | null) => void } | null>(null);
+  const pendiente = useRef<((a: Actor | null) => void) | null>(null);
   const compartida = esCuentaCompartida(perfil);
   useEffect(() => {
     if (!compartida) return;
-    fijarSesionCompartida({ uid: perfil.uid, usuario: perfil.usuario, nombre: perfil.nombre });
-    fijarPedirIdentidad(() => new Promise<Actor | null>(resolver => setPidiendo({ resolver })));
+    fijarSesionCompartida({ uid: perfil.uid, usuario: perfil.usuario, nombre: perfil.nombre, ...(perfil.cuentaId ? { cuentaId: perfil.cuentaId } : {}) });
+    fijarPedirIdentidad(() => new Promise<Actor | null>(resolver => {
+      // Si ya había una pregunta abierta, la nueva la reemplaza: la anterior se cancela (nunca se queda colgada).
+      pendiente.current?.(null);
+      pendiente.current = resolver;
+      setPidiendo({ resolver });
+    }));
     // Cada toque o tecla fuera del modal empieza otra acción (la identificación no se reutiliza).
     const gesto = (e: Event) => { if (!(e.target instanceof Element && e.target.closest('.quien-modal'))) nuevoGesto(); };
     window.addEventListener('pointerdown', gesto, true);
     window.addEventListener('keydown', gesto, true);
     return () => {
       fijarSesionCompartida(null); fijarPedirIdentidad(null);
+      pendiente.current?.(null); // al salir, lo que esperaba se cancela
+      pendiente.current = null;
       window.removeEventListener('pointerdown', gesto, true);
       window.removeEventListener('keydown', gesto, true);
     };
-  }, [compartida, perfil.uid, perfil.usuario, perfil.nombre]);
+  }, [compartida, perfil.uid, perfil.usuario, perfil.nombre, perfil.cuentaId]);
   if (!compartida || !pidiendo) return null;
-  const terminar = (a: Actor | null) => { pidiendo.resolver(a); setPidiendo(null); };
+  const terminar = (a: Actor | null) => { pidiendo.resolver(a); if (pendiente.current === pidiendo.resolver) pendiente.current = null; setPidiendo(null); };
   return (
     <div className="modal-fondo quien-fondo">
       <div className="modal quien-modal" role="dialog" aria-modal="true" aria-label="¿Quién hace esto?">
@@ -118,6 +126,7 @@ export function PantallaPersonal({ perfil, titulo, children, verificar, espera =
   const [persona, setPersona] = useState<Actor | null>(null);
   const reloj = useRef<ReturnType<typeof setTimeout> | null>(null);
   const compartida = esCuentaCompartida(perfil);
+  const perfilPersona = useMemo(() => (persona ? actorDe(perfil, persona) : null), [perfil, persona]);
   useEffect(() => {
     if (!persona) return;
     const reiniciar = () => { if (reloj.current) clearTimeout(reloj.current); reloj.current = setTimeout(() => setPersona(null), espera); };
@@ -140,7 +149,7 @@ export function PantallaPersonal({ perfil, titulo, children, verificar, espera =
         <span>Viendo la información de <strong>{persona.nombre}</strong>.</span>
         <button className="btn mini" onClick={() => setPersona(null)}>Ocultar</button>
       </div>
-      {children(actorDe(perfil, persona))}
+      {children(perfilPersona!)}
     </>
   );
 }

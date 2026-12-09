@@ -40,6 +40,16 @@ export function actorDe(perfil: PerfilUsuario, identificado: Actor | null): Perf
   };
 }
 
+/**
+ * Campos donde BRILLO guarda quién hizo algo (por, empleado, usuarioNombre,
+ * revisadoPor, actualizadoPorId, abiertaPor.uid…). Son los únicos que se
+ * cambian a nombre de la persona identificada.
+ */
+export const esCampoDeQuien = (clave: string) =>
+  /^(por|empleado|usuario|uid|nombre|autor|quien|responsable)$/.test(clave) ||
+  /^usuario(Id|Nombre|Uid|Admin(Id|Nombre))$/.test(clave) ||
+  /Por(Nombre|Id|Uid)?$/.test(clave) || /^por(Nombre|Id|Uid)$/.test(clave);
+
 /** Lo que se agrega a la bitácora. */
 export const textoCuentaCompartida = (usuarioSesion: string) => `desde la cuenta compartida ${usuarioSesion}`;
 
@@ -51,22 +61,31 @@ export const textoCuentaCompartida = (usuarioSesion: string) => `desde la cuenta
  */
 export function conActor<T>(datos: T, sesion: Actor, actor: Actor, esBitacora = false): T {
   const nombreSesion = sesion.nombre.trim();
-  const cambiar = (v: unknown): unknown => {
+  const deLaSesion = (x: unknown) => x === sesion.uid || x === sesion.usuario || (!!sesion.cuentaId && x === sesion.cuentaId);
+  const cambiar = (v: unknown, clave: string, esMarca: boolean, raiz = false): unknown => {
     if (typeof v === 'string') {
-      // Solo valores completos (por, empleado, usuarioNombre…): nunca dentro de
-      // otro texto, para no tocar nombres de productos, clientas o notas.
+      // Solo en campos de "quién lo hizo" y con el valor completo: nunca en
+      // nombres de productos o clientas, notas, estados u otros textos.
+      // `nombre` solo en una marca de la sesión ({ uid: <de la sesión>, nombre }).
+      if (!esCampoDeQuien(clave) || (clave === 'nombre' && !esMarca)) return v;
       if (v === sesion.uid) return actor.uid;
       if (v === sesion.usuario) return actor.usuario;
+      if (sesion.cuentaId && v === sesion.cuentaId) return actor.cuentaId ?? actor.usuario;
       if (nombreSesion && v.trim() === nombreSesion) return actor.nombre;
       return v;
     }
-    if (Array.isArray(v)) return v.map(cambiar);
+    if (Array.isArray(v)) return v.map(x => cambiar(x, clave, false));
     if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
-      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, cambiar(x)]));
+      const o = v as Record<string, unknown>;
+      // El `nombre` del documento mismo (producto, clienta…) nunca es una marca.
+      // También { nombre, rol: 'staff' } sin uid (compras y apartados lo guardan así).
+      const marca = !raiz && (['uid', 'usuario', 'usuarioId', 'id'].some(k => deLaSesion(o[k]))
+        || (o.rol === 'staff' && typeof o.nombre === 'string' && o.nombre.trim() === nombreSesion));
+      return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, cambiar(x, k, marca)]));
     }
     return v; // números, fechas, marcas de Firestore: tal cual
   };
-  const r = cambiar(datos) as T;
+  const r = cambiar(datos, '', false, true) as T;
   if (esBitacora && r && typeof r === 'object') {
     const o = r as Record<string, unknown>;
     const nota = textoCuentaCompartida(sesion.usuario);

@@ -361,6 +361,7 @@ export const writeBatch = ((db: F.Firestore) => {
     update(r: Ref, d: Datos) { ops.push((b, a) => (b.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a))); return lote; },
     delete(r: Ref) { ops.push(b => b.delete(r)); return lote; },
     async commit() {
+      if (!ops.length) return writeBatchBase(db).commit();
       const a = await quienEscribe();
       const b = writeBatchBase(db);
       ops.forEach(f => f(b, a));

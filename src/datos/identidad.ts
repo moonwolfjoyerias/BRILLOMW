@@ -31,6 +31,7 @@ export const haySesionCompartida = () => sesion !== null;
  */
 let gesto = 0;
 let ultimo: { actor: Actor; gesto: number } | null = null;
+let pendienteFuera: { gesto: number; promesa: Promise<Actor | null> } | null = null;
 export function nuevoGesto() { gesto++; ultimo = null; }
 
 /**
@@ -84,9 +85,15 @@ export async function quienEscribe(): Promise<Actor | null> {
     return a;
   }
   if (ultimo && ultimo.gesto === gesto) return ultimo.actor;
-  const a = pedir ? await pedir() : null;
+  // Varias escrituras a la vez (mismo toque): una sola pregunta para todas.
+  if (!pendienteFuera || pendienteFuera.gesto !== gesto) {
+    const g = gesto;
+    pendienteFuera = { gesto: g, promesa: (pedir ? pedir() : Promise.resolve(null)).finally(() => { if (pendienteFuera?.gesto === g) pendienteFuera = null; }) };
+  }
+  const g = pendienteFuera.gesto;
+  const a = await pendienteFuera.promesa;
   if (!a) throw new SinIdentificar();
-  ultimo = { actor: a, gesto };
+  ultimo = { actor: a, gesto: g };
   return a;
 }
 
@@ -97,4 +104,4 @@ export function datosDe<T>(ruta: string, datos: T, actor: Actor | null): T {
 }
 
 /** Solo para pruebas. */
-export function reiniciarIdentidad() { sesion = null; pedir = null; actorActivo = null; acciones = 0; sistema = 0; accion = null; profundidad = 0; gesto = 0; ultimo = null; }
+export function reiniciarIdentidad() { sesion = null; pedir = null; actorActivo = null; acciones = 0; sistema = 0; accion = null; profundidad = 0; gesto = 0; ultimo = null; pendienteFuera = null; }
