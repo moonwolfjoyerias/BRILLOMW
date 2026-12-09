@@ -58,7 +58,7 @@ interface Item { id: Seccion; nombre: string }
  * - Plan MW junta Árbol, Comisiones, Rangos, Constancia y Rifa (del árbol).
  * - Bitácora (quién hizo qué) va en Configuración (Admin) o Resultados.
  */
-function menuPara(perfil: PerfilUsuario): { titulo: string | null; items: Item[] }[] {
+export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items: Item[] }[] {
   // Por uso diario: lo de todos los días arriba y lo de Administración abajo.
   // Cada sección sigue apareciendo solo para quien tiene permiso.
   const cobra = puede(perfil, 'cobrar');
@@ -89,10 +89,11 @@ function menuPara(perfil: PerfilUsuario): { titulo: string | null; items: Item[]
     {
       titulo: 'Emprendedoras',
       items: [
-        ...(admin || ve('clientes') ? [{ id: 'emprendedoras' as const, nombre: 'Emprendedoras y Líderes' }] : []),
+        // Staff (cuenta compartida) no ve Emprendedoras y Líderes ni Compras por confirmar.
+        ...(!staff && (admin || ve('clientes')) ? [{ id: 'emprendedoras' as const, nombre: 'Emprendedoras y Líderes' }] : []),
         ...(admin ? [{ id: 'solicitudes' as const, nombre: 'Solicitudes' }] : []),
         // Lo liquidado en la página cuenta para el Plan MW hasta que se confirma aquí.
-        ...(ve('compras') ? [{ id: 'compras' as const, nombre: 'Compras por confirmar' }] : []),
+        ...(!staff && ve('compras') ? [{ id: 'compras' as const, nombre: 'Compras por confirmar' }] : []),
         ...(admin ? [{ id: 'planmw' as const, nombre: 'Plan MW' }] : [])
       ]
     },
@@ -211,7 +212,10 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   const grupos = menuPara(perfil);
   const disponibles = new Set<Seccion>([...grupos.flatMap(g => g.items.map(i => i.id)), 'cuenta']);
   const actual = [...grupos.flatMap(g => g.items), { id: 'cuenta', nombre: 'Mi cuenta' }].find(i => i.id === seccion);
+  // Solo se abre lo que está en el menú de este rol (aunque se llegue desde Inicio o un aviso).
+  const vista: Seccion = disponibles.has(seccion) ? seccion : 'inicio';
   const ir = (s: Seccion) => {
+    if (!disponibles.has(s)) return;
     setSeccion(s);
     setMenuAbierto(false);
     window.scrollTo({ top: 0 });
@@ -280,28 +284,28 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
         <main className="contenido">
           <QuienHace perfil={perfil} />
           <AvisoIndice perfil={perfil} />
-          {seccion === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
-          {seccion === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
-          {seccion === 'cuenta' && <PantallaPersonal perfil={perfil} titulo="Mi cuenta">{p => <MiCuenta perfil={p} />}</PantallaPersonal>}
-          {seccion === 'catalogo' && <Catalogo perfil={perfil} />}
-          {seccion === 'inventario' && <Inventario perfil={perfil} />}
-          {seccion === 'documentos' && <Documentos perfil={perfil} />}
-          {seccion === 'tiposPago' && <TiposPago perfil={perfil} />}
-          {seccion === 'configuracion' && perfil.rol === 'admin' && <Configuracion perfil={perfil} />}
-          {seccion === 'usuarios' && <Usuarios perfil={perfil} />}
-          {seccion === 'promociones' && <Promociones perfil={perfil} />}
-          {seccion === 'apartados' && <Pedidos perfil={perfil} />}
-          {seccion === 'compras' && <ConfirmarCompras perfil={perfil} />}
-          {seccion === 'tarjetas' && <TarjetasRegalo perfil={perfil} />}
-          {seccion === 'deseos' && <ListaDeseos perfil={perfil} />}
-          {seccion === 'actividadesStaff' && (esCuentaCompartida(perfil) ? <PantallaPersonal perfil={perfil} titulo="Mis actividades">{p => <ActividadesStaff perfil={p} />}</PantallaPersonal> : <ActividadesStaff perfil={perfil} />)}
-          {seccion === 'calendario' && <Calendario perfil={perfil} />}
-          {seccion === 'actividad' && <Actividad perfil={perfil} />}
-          {seccion === 'nomina' && <Nomina perfil={perfil} />}
-          {seccion === 'emprendedoras' && (perfil.rol === 'admin' ? <Emprendedoras perfil={perfil} /> : <Clientes perfil={perfil} />)}
-          {seccion === 'solicitudes' && <Solicitudes perfil={perfil} />}
-          {seccion === 'planmw' && <PlanMW perfil={perfil} />}
-          {seccion === 'estadisticas' && <Estadisticas perfil={perfil} />}
+          {vista === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
+          {vista === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
+          {vista === 'cuenta' && <PantallaPersonal perfil={perfil} titulo="Mi cuenta">{p => <MiCuenta perfil={p} />}</PantallaPersonal>}
+          {vista === 'catalogo' && <Catalogo perfil={perfil} />}
+          {vista === 'inventario' && <Inventario perfil={perfil} />}
+          {vista === 'documentos' && <Documentos perfil={perfil} />}
+          {vista === 'tiposPago' && <TiposPago perfil={perfil} />}
+          {vista === 'configuracion' && perfil.rol === 'admin' && <Configuracion perfil={perfil} />}
+          {vista === 'usuarios' && <Usuarios perfil={perfil} />}
+          {vista === 'promociones' && <Promociones perfil={perfil} />}
+          {vista === 'apartados' && <Pedidos perfil={perfil} />}
+          {vista === 'compras' && <ConfirmarCompras perfil={perfil} />}
+          {vista === 'tarjetas' && <TarjetasRegalo perfil={perfil} />}
+          {vista === 'deseos' && <ListaDeseos perfil={perfil} />}
+          {vista === 'actividadesStaff' && (esCuentaCompartida(perfil) ? <PantallaPersonal perfil={perfil} titulo="Mis actividades">{p => <ActividadesStaff perfil={p} />}</PantallaPersonal> : <ActividadesStaff perfil={perfil} />)}
+          {vista === 'calendario' && <Calendario perfil={perfil} />}
+          {vista === 'actividad' && <Actividad perfil={perfil} />}
+          {vista === 'nomina' && <Nomina perfil={perfil} />}
+          {vista === 'emprendedoras' && (perfil.rol === 'admin' ? <Emprendedoras perfil={perfil} /> : <Clientes perfil={perfil} />)}
+          {vista === 'solicitudes' && <Solicitudes perfil={perfil} />}
+          {vista === 'planmw' && <PlanMW perfil={perfil} />}
+          {vista === 'estadisticas' && <Estadisticas perfil={perfil} />}
         </main>
       </div>
     </div>

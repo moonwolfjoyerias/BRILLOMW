@@ -5,15 +5,18 @@ import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { CambioFisico } from '../venta/cambios';
 import type { Garantia } from '../venta/garantias';
 
-export type TipoDocumento = 'ventas' | 'cambios' | 'garantias' | 'cortes' | 'saldos' | 'reportes';
+export type TipoDocumento = 'ventas' | 'cambios' | 'garantias' | 'cortes' | 'saldos' | 'reportes' | 'referencias';
 export const TIPOS_DOCUMENTO: Record<TipoDocumento, string> = {
   ventas: 'Tickets de venta',
   cambios: 'Cambios físicos',
   garantias: 'Garantías',
   cortes: 'Cortes de caja',
   saldos: 'Saldos a favor',
-  reportes: 'Reportes'
+  reportes: 'Reportes',
+  referencias: 'Referencias de pago'
 };
+/** Solo Administración ve estos tipos. */
+export const SOLO_ADMIN: TipoDocumento[] = ['referencias'];
 /** Rango máximo por búsqueda (días), para cuidar las lecturas. */
 export const DIAS_MAXIMOS = 92;
 
@@ -70,4 +73,33 @@ export interface ResumenDocumentos {
 export function resumenVentas(ventas: VentaRegistrada[]): ResumenDocumentos {
   const vivas = ventas.filter(v => v.estado !== 'cancelada');
   return { tickets: vivas.length, canceladas: ventas.length - vivas.length, total: Math.round(vivas.reduce((s, v) => s + v.totales.total, 0) * 100) / 100 };
+}
+
+// ------------------------------------------------------------ referencias de pago (Administración)
+
+/** Una referencia como se guarda: sin espacios ni guiones, en mayúsculas. */
+export const referenciaNormal = (s: string) => s.replace(/[\s-]+/g, '').toUpperCase();
+
+export interface ReferenciaEncontrada {
+  venta: VentaRegistrada;
+  metodo: string;
+  referencia: string;
+  monto: number;
+}
+
+/**
+ * Pagos cuya referencia lleva lo escrito (completa o un pedazo, por ejemplo
+ * los últimos 4 dígitos). Incluye ventas canceladas. Lo más nuevo primero.
+ */
+export function buscarReferencias(ventas: VentaRegistrada[], texto: string): ReferenciaEncontrada[] {
+  const t = referenciaNormal(texto);
+  if (!t) return [];
+  const r: ReferenciaEncontrada[] = [];
+  for (const v of ventas) {
+    for (const p of v.pagos ?? []) {
+      const ref = p.referencia ? String(p.referencia) : '';
+      if (ref && referenciaNormal(ref).includes(t)) r.push({ venta: v, metodo: p.metodo, referencia: ref, monto: Number(p.monto) || 0 });
+    }
+  }
+  return r.sort((a, b) => b.venta.fechaLocal.localeCompare(a.venta.fechaLocal));
 }
