@@ -1,0 +1,973 @@
+rules_version = '2';
+
+// MW JOYERÍA — Reglas de seguridad de Firestore
+//
+// Este encabezado quedó desactualizado conforme se fue migrando más a
+// Firestore (Catálogo, Apartados, Personas, Cuentas, Notificaciones,
+// Lista de deseos, Actividades del Staff, Nómina, Eventos, Auditoría,
+// Fotos del sitio) — ya no refleja solo "Fase 2". Cada bloque de abajo
+// documenta su propio alcance y límites conocidos en el momento en que
+// se escribió; no hay un resumen único que valga la pena mantener aquí.
+// Para el estado real de cada colección, ver el comentario de su propio
+// bloque más abajo, no este encabezado.
+//
+// La última revisión de seguridad completa es la auditoría del 1 de
+// octubre de 2026 (hallazgos SEC-01 a SEC-10) — varios bloques de este
+// archivo incluyen notas citándola directamente.
+//
+// Despliega estas reglas desde Firebase Console → Firestore Database →
+// Reglas (pega este archivo completo y publica), o con la CLI:
+//   firebase deploy --only firestore:rules
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Revisión de oct-2026: una sesión ANÓNIMA (la que abre el botón
+    // "Inscribirse" de login.html para quien todavía no tiene cuenta) ya no
+    // cuenta como "autenticada". Cualquier visitante puede abrir una sesión
+    // anónima con la llave pública de la página, así que antes podía leer
+    // apartados, perfiles, avisos y solicitudes (con contraseñas temporales)
+    // de todas las personas. Lo único que puede hacer ahora una sesión
+    // anónima es CREAR su propia solicitud de inscripción (ver abajo).
+    function esAnonimo() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function estaAutenticado() {
+      return request.auth != null && !esAnonimo();
+    }
+
+    // Perfil de quien inició sesión — solo existe si Admin (o el script
+    // de siembra inicial) lo creó. Nunca contiene contraseñas: esas
+    // viven únicamente en Firebase Auth.
+    function miPerfil() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function miRol() {
+      return estaAutenticado() ? miPerfil().rol : null;
+    }
+
+    function esInterno() {
+      return miRol() in ['staff', 'encargado', 'admin'];
+    }
+
+    function esAdmin() {
+      return miRol() == 'admin';
+    }
+
+    // Permisos por módulo de cada Encargado (Configuración → Usuarios y
+    // permisos; ver permisosEncargadoPorDefecto en
+    // js/cuentas-internas-modelo.js). Si Admin le quitó el módulo, la
+    // pantalla ya no aparece, y con esto tampoco puede escribir en él
+    // por fuera. Sin el campo cuenta como permitido (el default).
+    function puedeModuloInterno(modulo) {
+      return esInterno()
+        && !(miRol() == 'encargado' && miPerfil().get('permisos', {}).get(modulo, true) == false);
+    }
+
+    // users/{uid} — cada quien lee su propio perfil (lo necesita al
+    // iniciar sesión); Admin puede leer cualquiera. Crear/editar/
+    // eliminar perfiles es exclusivo de Admin (alta/baja de cuentas) —
+    // nunca desde el propio cliente de la persona. Eliminar el perfil
+    // es el equivalente real a "eliminar la cuenta": el registro de
+    // Firebase Auth en sí no se puede borrar desde el navegador (eso
+    // requiere el SDK de administración), pero sin perfil aquí,
+    // js/auth-service.js ya no deja iniciar sesión con esa cuenta.
+    match /users/{uid} {
+      allow read: if estaAutenticado() && (request.auth.uid == uid || esAdmin());
+      allow create, update, delete: if estaAutenticado() && esAdmin();
+    }
+
+    // productos/{id} — Catálogo. Lectura PÚBLICA a propósito (sin
+    // estaAutenticado()): colecciones.html y catalogo-publico.html son
+    // páginas públicas, sin login, que necesitan mostrar el catálogo
+    // real de mayoreo a cualquier visitante — ese es su propósito.
+    // Igual que ya pasaba con Emprendedora/Líder (que también podían
+    // leer el documento completo aunque la interfaz solo les muestre
+    // precio y existencia, nunca el código interno del producto), esto
+    // no agrega un riesgo nuevo: el campo "codigo" y la existencia por
+    // variante ya eran técnicamente legibles por cualquier cuenta
+    // autenticada desde antes — ahora también por un visitante sin
+    // cuenta, con la misma limitación de que el cliente solo puede
+    // ocultarlo en la interfaz, no en el documento. Crear, eliminar o
+    // editar cualquier otro campo (nombre, precio, fotos...) sigue
+    // siendo exclusivo de Staff/Encargado/Admin.
+    //
+    // BUG reportado tras lanzar a producción: "Apartar" desde el
+    // catálogo (Emprendedora/Líder, js/catalogo.js) descuenta 1 pieza de
+    // la variante elegida directo en este mismo documento —
+    // descontarStockVariante()/restaurarStockVariante() en
+    // catalogo-variantes-modelo.js, dentro de una transacción de
+    // Firestore (tx.update) que SOLO toca el campo "variantes", nunca
+    // otro — antes esto quedaba bloqueado por error (solo esInterno()
+    // podía escribir), con "Missing or insufficient permissions" al
+    // apartar. Se permite que cualquier autenticado (no solo interno)
+    // actualice el producto SI y SOLO SI lo único que cambia es
+    // "variantes" — nunca nombre/precio/fotos/etc. Límite conocido: esto
+    // no valida que el cambio dentro de "variantes" sea exactamente un
+    // ±1 de stock en una sola variante (validar esa forma exacta en
+    // reglas de Firestore sería mucho más complejo); un cliente
+    // malicioso podría en teoría manipular el arreglo de variantes más
+    // allá de su propio apartado — se acepta ese riesgo residual, igual
+    // que otros ya documentados en este archivo, en vez de bloquear la
+    // función real.
+    match /productos/{id} {
+      allow read: if true;
+      allow create, delete: if puedeModuloInterno('catalogo');
+      allow update: if puedeModuloInterno('catalogo')
+        || (estaAutenticado() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['variantes']));
+    }
+
+    // catalogoMeta/estado — marca si el Catálogo ya se sembró alguna vez
+    // en este proyecto, para no confundir "recién conectado" con
+    // "alguien borró todos los productos a propósito" (ver
+    // js/catalogo-firestore-sync.js). Mismos permisos que productos —
+    // lectura pública por el mismo motivo.
+    match /catalogoMeta/{id} {
+      allow read: if true;
+      allow write: if esInterno();
+    }
+
+    // productosFotos/{id} y productosMiniaturas/{id} — fotos de cada
+    // producto, fuera del documento del producto para que abrir el
+    // catálogo no descargue todas las fotos (ver "FOTOS DE PRODUCTO" en
+    // js/catalogo-variantes-modelo.js). Mismos permisos que productos.
+    match /productosFotos/{id} {
+      allow read: if true;
+      allow write: if puedeModuloInterno('catalogo');
+    }
+    match /productosMiniaturas/{id} {
+      allow read: if true;
+      allow write: if puedeModuloInterno('catalogo');
+    }
+    // Galerías grandes (sin límite de fotos): una foto por documento,
+    // {productoId}__{fotoId}; productosFotos/{id} guarda el orden. Mismos permisos.
+    match /productosFotosGaleria/{id} {
+      allow read: if true;
+      allow write: if puedeModuloInterno('catalogo');
+    }
+    // Foto propia de cada variante (sin límite de variantes): {productoId}__{varianteId}.
+    match /productosFotosVariantes/{id} {
+      allow read: if true;
+      allow write: if puedeModuloInterno('catalogo');
+    }
+
+    // catalogoResumen/{parte} — todos los productos (sin fotos) en pocos
+    // documentos, para abrir el catálogo con ~12 lecturas en vez de una
+    // por producto (ver "RESUMEN DEL CATÁLOGO" en
+    // js/catalogo-firestore-sync.js). Lectura pública, como productos.
+    // Staff/Encargado/Admin lo escriben completo. Al apartar o cancelar,
+    // cualquier cuenta autenticada actualiza en la misma transacción la
+    // existencia del producto — igual que en productos, SOLO el campo
+    // "variantes" de UN producto que ya esté en el resumen, el que nombra
+    // "ultimoCambio".
+    match /catalogoResumen/{parte} {
+      allow read: if true;
+      allow write: if esInterno();
+      allow update: if estaAutenticado()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['productos', 'ultimoCambio'])
+        && request.resource.data.ultimoCambio is string
+        && request.resource.data.ultimoCambio in resource.data.productos
+        && request.resource.data.productos.diff(resource.data.productos).affectedKeys().hasOnly([request.resource.data.ultimoCambio])
+        && request.resource.data.productos[request.resource.data.ultimoCambio].diff(resource.data.productos[request.resource.data.ultimoCambio]).affectedKeys().hasOnly(['variantes']);
+    }
+
+    // catalogoPublico/{parte} — SOLO las piezas que ven las páginas públicas
+    // (catalogo-publico, catalogo-vivo, colecciones) y SOLO los campos que
+    // usan, sin datos internos ni existencia exacta (ver "CATÁLOGO PÚBLICO"
+    // en js/catalogo-firestore-sync.js). Lectura pública; lo escriben solo
+    // cuentas internas (Staff/Encargado/Admin y BRILLO).
+    match /catalogoPublico/{parte} {
+      allow read: if true;
+      allow write: if esInterno();
+    }
+
+    // catalogoTarjetas/{personaId} — lo único que muestra el link de
+    // catálogo que cada Emprendedora/Líder comparte con sus clientas
+    // (catalogo-vivo.html?e=...): su nombre, su WhatsApp y el título que
+    // ella le ponga a su catálogo ("Joyería de Cami"). Lectura
+    // pública (las clientas no inician sesión); solo la propia persona
+    // o el equipo interno la escriben, y solo con esos campos. Se
+    // borra al dar de baja/inactivar la cuenta (el link deja de
+    // funcionar).
+    match /catalogoTarjetas/{id} {
+      allow read: if true;
+      allow create, update: if estaAutenticado() && (esInterno() || miPerfil().personaId == id)
+        && request.resource.data.keys().hasOnly(['nombre', 'telefono', 'titulo', 'actualizado'])
+        && (!('titulo' in request.resource.data) || (request.resource.data.titulo is string && request.resource.data.titulo.size() <= 60))
+        && request.resource.data.nombre is string && request.resource.data.nombre.size() <= 120
+        && request.resource.data.telefono is string && request.resource.data.telefono.size() <= 20
+        && request.resource.data.actualizado is string && request.resource.data.actualizado.size() <= 40;
+      allow delete: if estaAutenticado() && (esInterno() || miPerfil().personaId == id);
+    }
+
+    // ventanasApartado/{id} — Apartados. SEC-07 de la auditoría: antes
+    // cualquier cuenta autenticada podía leer Y ESCRIBIR cualquier
+    // ventana ajena — el comentario original decía que usuarioId no
+    // coincidía con ningún dato real del perfil, pero sí coincide:
+    // usuarioId guarda personaId (ver abrirVentanaApartado en
+    // apartados-modelo.js), el mismo campo que ya vive en
+    // users/{uid}.personaId desde que existe esa cuenta real. Una
+    // Emprendedora/Líder ahora solo puede escribir SU PROPIA ventana;
+    // Staff/Encargado/Admin siguen con acceso total (ellos abren/editan
+    // ventanas de clientas que no siempre tienen cuenta propia — ver
+    // comentario de apartados-firestore-sync.js). La lectura se queda
+    // abierta a cualquier autenticado: Staff necesita poder buscar la
+    // ventana de cualquier clienta por nombre, no solo por id.
+    match /ventanasApartado/{id} {
+      allow read: if estaAutenticado();
+      allow create: if estaAutenticado() && (esInterno() || request.resource.data.usuarioId == miPerfil().personaId);
+      allow update, delete: if estaAutenticado() && (esInterno() || resource.data.usuarioId == miPerfil().personaId);
+    }
+
+    // apartadosMeta/{id} — igual que catalogoMeta: solo trackea si
+    // Apartados ya se sembró antes en este proyecto (documento
+    // "estado") y guarda el objeto completo de créditos por depósitos
+    // anteriores (documento "creditos"). Mismos permisos que
+    // ventanasApartado.
+    // Revisión de oct-2026: antes cualquier cuenta podía escribir el mapa
+    // de créditos completo (darse crédito a sí misma o quitárselo a otra).
+    // Ahora una Emprendedora/Líder solo puede GASTAR su propio crédito
+    // (bajarlo o quitarlo al abrir una ventana — abrirVentanaApartado);
+    // subirlo o tocar el de otra persona es del equipo interno.
+    match /apartadosMeta/{id} {
+      allow read: if estaAutenticado();
+      allow create, delete: if esInterno();
+      allow update: if esInterno()
+        || (estaAutenticado() && id == 'creditos'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([miPerfil().personaId])
+            && request.resource.data.get(miPerfil().personaId, 0) <= resource.data.get(miPerfil().personaId, 0));
+    }
+
+    // solicitudesInscripcion/{id} — migrado en una fase anterior (ver
+    // js/solicitudes-modelo.js), pero sus IDs de solicitante todavía son
+    // los IDs de personas-ejemplo.js, no el uid real de Firebase Auth.
+    // Por eso esta regla es intencionalmente amplia (cualquier cuenta
+    // autenticada puede leer y escribir) en vez de comparar
+    // solicitanteId == request.auth.uid, que hoy nunca coincidiría.
+    //
+    // FEAT-09: el botón "Inscribirse" de login.html (alguien SIN cuenta
+    // todavía, autoregistro) también escribe aquí — ver
+    // crearSolicitudInscripcionPublica. Como nunca hay una cuenta real
+    // de por medio, se destraba con una sesión anónima de Firebase Auth
+    // (iniciarSesionAnonimaSiFalta en js/auth-service.js), que para
+    // estaAutenticado() es indistinguible de cualquier otra sesión —
+    // nunca hizo falta tocar esta regla. Requiere activar el proveedor
+    // "Anonymous" en Firebase Console → Authentication → Sign-in method.
+    //
+    // Revisión de oct-2026: cada solicitud guarda datos personales y, ya
+    // aprobada, el usuario y la contraseña temporal. Ahora solo la lee el
+    // equipo interno o quien la envió; la sesión anónima de "Inscribirse"
+    // solo puede CREAR una solicitud pública nueva y pendiente (sin
+    // credenciales ni revisión), nunca leer las demás. La revisión de
+    // duplicados y de "riesgo de equipo inflado" la hace Admin al verla.
+    match /solicitudesInscripcion/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.solicitanteId == miPerfil().personaId);
+      allow create: if esInterno()
+        || (estaAutenticado() && request.resource.data.solicitanteId == miPerfil().personaId
+            && request.resource.data.estado == 'pendiente' && request.resource.data.get('credenciales', null) == null)
+        || (esAnonimo() && request.resource.data.origen == 'publico' && request.resource.data.solicitanteId == null
+            && request.resource.data.estado == 'pendiente' && request.resource.data.get('credenciales', null) == null
+            && request.resource.data.get('revisadoPor', null) == null && request.resource.data.get('emprendedoraCreadaId', null) == null);
+      allow update, delete: if esInterno();
+    }
+
+    // solicitudesEventos/{id} — FB-04 de la auditoría (ver
+    // js/solicitudes-eventos-modelo.js), migrado con el mismo patrón que
+    // solicitudesInscripcion un renglón arriba — y la misma regla
+    // intencionalmente amplia por el mismo motivo: solicitanteId aquí
+    // también es el id de personas-ejemplo.js, no el uid real de
+    // Firebase Auth, así que comparar solicitanteId == request.auth.uid
+    // tampoco coincidiría nunca hoy.
+    match /solicitudesEventos/{id} {
+      allow read, write: if estaAutenticado();
+    }
+
+    // personas/{id} — Emprendedoras/Líderes (ver
+    // js/personas-firestore-sync.js). Cualquier cuenta autenticada
+    // puede leer (Staff/Encargado la necesitan para Apartados/Lista de
+    // deseos; una persona necesita ver su propio perfil y, si es Líder,
+    // el de todo su equipo para Mi equipo/Comisiones/Plan MW — calcular
+    // "todo mi equipo" recorre el árbol completo, así que no se puede
+    // restringir a "solo mi propio documento" sin romper esas
+    // pantallas). Escribir queda limitado a Staff/Encargado/Admin
+    // (mismo criterio que productos) o a la propia persona sobre SU
+    // documento (edita su foto/teléfono/correo/datos bancarios desde su
+    // Mi cuenta) — el id del documento es el id de personas-ejemplo.js,
+    // no el uid, por eso se compara contra personaId de su perfil.
+    // Restringir además qué CAMPOS puede tocar cada quien (para que una
+    // persona no pueda editarse su propio rango/stats/comisiones) queda
+    // pendiente, igual que ya se documentó arriba para ventanasApartado
+    // y solicitudesInscripcion.
+    //
+    // Revisión de oct-2026: la propia persona ya no puede cambiarse lo que
+    // decide Administración (tipo, líder, rango, categoría, estado, usuario,
+    // cuenta, ascensos/recompensas pendientes). Desde su Mi cuenta solo
+    // cambia su foto; lo demás de su documento sigue igual.
+    match /personas/{id} {
+      allow read: if estaAutenticado();
+      allow create, delete: if esInterno();
+      allow update: if esInterno()
+        || (estaAutenticado() && miPerfil().personaId == id
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['tipo', 'liderId', 'rangoActualKey', 'categoria', 'estado', 'usuario', 'firebaseUid', 'ascensoPendiente', 'recompensaPendiente']));
+    }
+
+    // personasFinanciero/{id} — SEC-01 de la auditoría: datos bancarios
+    // (CLABE, banco, titular) y cifras financieras individuales
+    // (constancia.montoMesActual, rifa.montoAcumuladoMes) ya NO viven
+    // dentro de personas/{id} — ese documento es legible por cualquier
+    // autenticado (ver arriba), y el documento de requisitos clasifica
+    // estos datos como "Restringido: persona misma + Administrativo
+    // ÚNICAMENTE" (Sección 14). Viven en esta colección aparte, con su
+    // propia regla, mucho más estricta que el resto del perfil.
+    match /personasFinanciero/{id} {
+      allow read, write: if estaAutenticado() && (esAdmin() || miPerfil().personaId == id);
+    }
+
+    // planConstancia/{personaId} — Plan de constancia (lo administra BRILLO):
+    // lo que lleva acumulado cada e/l en su reto y sus premios entregados.
+    // Lo lee la persona misma y Administración; solo Administración escribe.
+    match /planConstancia/{id} {
+      allow read: if estaAutenticado() && (esAdmin() || miRol() == 'encargado' || miPerfil().personaId == id);
+      allow write: if estaAutenticado() && esAdmin();
+      // Encargado: al cobrar, BRILLO pone la compra del mes (solo `meses`).
+      allow update: if estaAutenticado() && miRol() == 'encargado'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meses', 'actualizadoEn']);
+    }
+
+    // personasMeta/estado — igual que catalogoMeta/apartadosMeta: solo
+    // trackea si Personas ya se sembró antes en este proyecto.
+    match /personasMeta/{id} {
+      allow read, write: if estaAutenticado();
+    }
+
+    // notificaciones/{id} — ver js/notificaciones-firestore-sync.js.
+    // Necesario porque cada rol usa su propio dispositivo: sin esto, un
+    // aviso (solicitud aprobada, actividad asignada, apartado vencido…)
+    // nunca salía del dispositivo de quien lo generó. El filtrado por
+    // destinatario (paraId/rolDestino) sigue pasando en el cliente,
+    // igual que antes de Firestore.
+    //
+    // SEC-08 de la auditoría: crear sigue abierto a cualquier
+    // autenticado a propósito — avisar a OTRA persona es el punto
+    // central de este sistema (cancelar una pieza avisa a Staff, una
+    // alerta de inactividad avisa a la línea de líderes, etc.), así
+    // que restringir create por "dueño" rompería esos avisos cruzados.
+    // Lo que sí se cierra es tocar (marcar leída/borrar) un aviso que
+    // YA existía y no es suyo ni de una bandeja compartida de equipo.
+    // BUG reportado tras lanzar a producción: "update, delete" exigía
+    // que resource.data.paraId fuera EXACTAMENTE su personaId — pero
+    // los avisos de ejemplo (NOTIFICACIONES_EJEMPLO, rolDestino
+    // 'emprendedora_lider') nunca tienen paraId (a propósito: el propio
+    // cliente los muestra a cualquier cuenta, ver obtenerNotificacionesPorRol
+    // en notificaciones-modelo.js). Si alguna llegó a sembrarse en
+    // Firestore, NINGUNA Emprendedora/Líder podía marcarla como leída
+    // — Firestore aplica cada lote de escritura completo o nada, así
+    // que ese único rechazo podía tumbar todo el lote de esa sesión.
+    // Se permite también cuando paraId es null/no existe, igual que ya
+    // acepta el propio cliente.
+    // Revisión de oct-2026: antes cualquier cuenta leía los avisos de todas
+    // (con nombres y montos de comisiones). Una Emprendedora/Líder lee solo
+    // los suyos (su portal ya los pide con where paraId == su id).
+    match /notificaciones/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.paraId == miPerfil().personaId);
+      // La sesión anónima de "Inscribirse" solo avisa a Administración de su solicitud.
+      allow create: if estaAutenticado() || (esAnonimo() && request.resource.data.rolDestino == 'admin');
+      // Una Emprendedora/Líder solo marca o borra los suyos (antes también
+      // podía borrar los de Administración, que van sin paraId).
+      allow update, delete: if estaAutenticado() && (esInterno() || resource.data.paraId == miPerfil().personaId);
+    }
+
+    match /notificacionesMeta/{id} {
+      allow read, write: if estaAutenticado();
+    }
+
+    // listaDeseos/{id}, listaDeseosHistorialEstados/{id},
+    // listaDeseosMeta/{id} — ver js/lista-deseos-firestore-sync.js.
+    // Emprendedora/Líder ahora SÍ entra aquí (js/deseos.js, "Mi lista de
+    // deseos"): puede crear sus propias solicitudes y cancelarlas, no
+    // solo Staff/Encargado/Admin como antes — por eso es "cualquier
+    // autenticado" en vez de esInterno(), mismo criterio ya usado en
+    // ventanasApartado/solicitudesInscripcion (no se restringe todavía a
+    // "solo su propio registro" por la misma razón documentada ahí:
+    // columnas intermedias). solicitudesResurtido sigue exclusivo de
+    // Staff/Encargado/Admin — Emprendedora/Líder nunca entra a esa parte.
+    // SEC-08 de la auditoría: antes cualquier autenticado podía
+    // editar/cancelar la solicitud de OTRA persona. Crear sigue
+    // abierto a cualquier autenticado (una Emprendedora solo crea con
+    // su propio personaId — ver js/deseos.js — pero Staff/Encargado/
+    // Admin crean para cualquiera); tocar un documento que YA existía
+    // ahora exige ser quien la creó/la recibe, o ser del equipo interno.
+    match /listaDeseos/{id} {
+      allow read: if estaAutenticado();
+      allow create: if estaAutenticado() && (esInterno() || request.resource.data.personaId == miPerfil().personaId);
+      allow update, delete: if estaAutenticado() && (esInterno() || resource.data.personaId == miPerfil().personaId);
+    }
+    match /solicitudesResurtido/{id} {
+      allow read, write: if esInterno();
+    }
+    match /listaDeseosHistorialEstados/{id} {
+      allow read: if estaAutenticado();
+      allow create: if estaAutenticado() && (esInterno() || request.resource.data.usuarioId == miPerfil().personaId);
+      allow update, delete: if esInterno();
+    }
+    match /listaDeseosMeta/{id} {
+      allow read, write: if estaAutenticado();
+    }
+
+    // actividadesCatalogoStaff/{id}, actividadesStaff/{id},
+    // historialActividadesStaff/{id} — ver
+    // js/actividades-staff-firestore-sync.js. Exclusivo de
+    // Staff/Encargado/Admin, mismo criterio que Lista de deseos.
+    match /actividadesCatalogoStaff/{id} {
+      allow read, write: if esInterno();
+    }
+    match /actividadesStaff/{id} {
+      allow read, write: if esInterno();
+    }
+    match /historialActividadesStaff/{id} {
+      allow read, write: if esInterno();
+    }
+    match /actividadesStaffMeta/{id} {
+      allow read, write: if esInterno();
+    }
+
+    // SEC-02/SEC-05 de la auditoría: "cada empleado puede ver su propio
+    // recibo — nunca el de otro, y no puede editarlo; RH/Encargado y
+    // Administrativo son los únicos que ven y editan la nómina de
+    // TODOS" (documento, Secciones 14 y 17.3). Antes esInterno() daba
+    // lectura Y ESCRITURA de todo a cualquier Staff, sin que el permiso
+    // permisos.nomina que Admin le asigna/retira a cada Encargado (ver
+    // cuentas-firestore-sync.js) se validara aquí.
+    //
+    // Lo que SÍ se puede cerrar con reglas: escritura (crear/editar
+    // cualquier nómina) queda exclusiva de Admin o de un Encargado con
+    // permisos.nomina == true — Staff pasa a ser de solo lectura, ya
+    // nunca puede modificar un sueldo, ni el propio ni el de otro.
+    //
+    // Lo que NO se puede cerrar solo con reglas: Staff usa una cuenta
+    // COMPARTIDA (un solo uid de Firebase Auth para las 8 personas de
+    // Staff — ver Sección 11 del documento); la identidad individual
+    // ("nombre + contraseña" antes de ver un recibo, en
+    // js/staff-mi-cuenta.js → validarAutorizacionNomina) es, por
+    // diseño, una verificación que solo existe del lado de la
+    // interfaz — Firestore no tiene forma de saber, a partir de ese
+    // mismo uid compartido, cuál de las 8 personas de Staff está
+    // pidiendo el dato, así que no puede limitar la LECTURA al recibo
+    // de una sola de ellas sin cambiar esa cuenta compartida por
+    // cuentas individuales (fuera del alcance de este arreglo).
+    function esEncargadoConNomina() {
+      return miRol() == 'encargado' && miPerfil().permisos.nomina == true;
+    }
+    function puedeEditarNomina() {
+      return esAdmin() || esEncargadoConNomina();
+    }
+    match /nominaEmpleados/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+    match /nominaConceptos/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+    // nominaPeriodos/{empleadoId__periodoKey} — un documento por
+    // semana de nómina de un empleado (antes vivía como una sola llave
+    // dentro de nominaMeta/periodos, un único documento con el mapa
+    // COMPLETO de todas las semanas de TODOS los empleados — ver nota
+    // vieja en js/nomina-firestore-sync.js). Se separó para que, el
+    // día que Staff tenga cuentas individuales, sí sea posible
+    // restringir la lectura a un solo empleadoId; hoy, con cuenta
+    // compartida, la lectura sigue siendo esInterno() por el mismo
+    // motivo explicado arriba.
+    match /nominaPeriodos/{id} {
+      allow read: if esInterno();
+      allow create, delete: if puedeEditarNomina();
+      // Excepción puntual: Staff SÍ necesita poder "firmar" (acusar
+      // recibo) su propia semana desde js/staff-mi-cuenta.js →
+      // firmarReciboNomina — eso es un update que solo toca el campo
+      // firmaEmpleado, nunca sueldo/conceptos/totales. Se permite ese
+      // único caso aunque Staff ya no pueda editar nómina en general.
+      allow update: if puedeEditarNomina()
+        || (esInterno() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firmaEmpleado']));
+    }
+    match /nominaHistorialAjustes/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+    match /nominaHistorialEstados/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+    match /nominaSolicitudes/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+    match /nominaMeta/{id} {
+      allow read: if esInterno();
+      allow write: if puedeEditarNomina();
+    }
+
+    // fotosSitio/{id} — Fotografías fijas del sitio (banners, carruseles,
+    // galerías) — ver js/fotos-sitio-firestore-sync.js. Lectura PÚBLICA a
+    // propósito, mismo motivo que productos/catalogoMeta: index.html,
+    // colecciones.html, nosotros.html, ventajas-plan.html y contacto.html
+    // son páginas públicas sin sesión que necesitan mostrar estas fotos a
+    // cualquier visitante. Solo Admin puede subir/eliminar/reordenar
+    // (Configuración → Fotografías del sitio vive en portal/admin/, no en
+    // portal/staff/ ni portal/encargado/).
+    match /fotosSitio/{id} {
+      allow read: if true;
+      allow write: if esAdmin();
+    }
+
+    // comisionesAjustes/{clave}, comisionesHistorialAjustes/{id},
+    // comisionesPagos/{clave}, comisionesBonos/{clave},
+    // comisionesRangoManual/{clave}, comisionesMeta/{id} — FB-01 de la
+    // auditoría (ver js/comisiones-firestore-sync.js). Exclusivo de
+    // Admin: a diferencia de Nómina, ni Staff ni Encargado tienen un
+    // módulo de Comisiones en su portal ni un permiso.comisiones que
+    // active un segundo rol — portal/admin/ es la única carpeta que la
+    // usa. Pendiente (igual que el resto de "claves compuestas" de este
+    // archivo): restringir lectura a que cada líder solo vea lo suyo
+    // requeriría separar el personaId/liderId de la clave compuesta a
+    // un campo propio del documento — no se inventa esa regla aquí.
+    match /comisionesAjustes/{id} {
+      allow read, write: if esAdmin();
+    }
+    match /comisionesHistorialAjustes/{id} {
+      allow read, write: if esAdmin();
+    }
+    match /comisionesPagos/{id} {
+      allow read, write: if esAdmin();
+    }
+    match /comisionesBonos/{id} {
+      allow read, write: if esAdmin();
+    }
+    match /comisionesRangoManual/{id} {
+      allow read, write: if esAdmin();
+    }
+    match /comisionesMeta/{id} {
+      allow read, write: if esAdmin();
+    }
+
+    // rifaMensualConfigs/{mesKey}, rifaMensualSolicitudes/{personaId__mesKey},
+    // rifaMensualVotos/{personaId__mesKey} — FB-03 de la auditoría (ver
+    // js/rifa-mensual-firestore-sync.js). El modo del mes/opciones/
+    // ganadora los decide solo Admin (igual que hoy, portal/admin/ es la
+    // única carpeta con el módulo Rifa del mes). Lectura abierta a
+    // cualquier autenticado en las tres — mismo criterio que eventos/
+    // notificaciones/listaDeseos: nadie espera que su solicitud o su voto
+    // sean secretos frente a otras compañeras, y Admin necesita poder
+    // leer la colección completa (obtenerSolicitudesRifaMes/
+    // obtenerConteoVotosRifaMes) sin que la regla rechace esa consulta
+    // por no traer un "where" de propietario. Solo crear/editar
+    // solicitudes y votos queda restringido: cada persona únicamente el
+    // suyo (un doc por personaId__mesKey, igual que nominaPeriodos/
+    // comisionesPagos).
+    match /rifaMensualConfigs/{id} {
+      allow read: if estaAutenticado();
+      allow write: if esAdmin();
+    }
+    match /rifaMensualSolicitudes/{id} {
+      allow read: if estaAutenticado();
+      allow create, update: if estaAutenticado() && request.resource.data.personaId == miPerfil().personaId;
+    }
+    match /rifaMensualVotos/{id} {
+      allow read: if estaAutenticado();
+      allow create, update: if estaAutenticado() && request.resource.data.personaId == miPerfil().personaId;
+    }
+
+    // eventos/{id} — Calendario de actividades (ver
+    // js/eventos-firestore-sync.js). Cualquier cuenta autenticada
+    // puede leer (Emprendedora/Líder solo lo consulta desde
+    // js/calendario.js); crear/editar/eliminar eventos queda en
+    // Staff/Encargado/Admin, que son quienes tienen el módulo de
+    // Calendario con el botón "Agregar evento" — mismo criterio que
+    // Lista de deseos/Actividades del Staff.
+    match /eventos/{id} {
+      allow read: if estaAutenticado();
+      allow write: if puedeModuloInterno('calendario');
+    }
+    match /eventosMeta/{id} {
+      allow read: if estaAutenticado();
+      allow write: if puedeModuloInterno('calendario');
+    }
+
+    // eventosAsistencia/{eventoId}__{personaId} — confirmación de asistencia
+    // de una e/l a un evento, con sus acompañantes (js/eventos-asistencia.js
+    // y BRILLO). Cada e/l escribe o borra solo la suya, nunca con más
+    // acompañantes de los que permite el evento; el equipo del calendario
+    // puede leer y corregir todas.
+    function limiteAcompanantesEvento(eventoId) {
+      let a = get(/databases/$(database)/documents/eventos/$(eventoId)).data.get('acompanantes', {});
+      return a.get('permitido', false) == true ? a.get('limite', 0) : 0;
+    }
+    match /eventosAsistencia/{id} {
+      allow read: if estaAutenticado();
+      allow create, update: if puedeModuloInterno('calendario')
+        || (estaAutenticado()
+            && request.resource.data.personaId == miPerfil().personaId
+            && id == request.resource.data.eventoId + '__' + request.resource.data.personaId
+            && request.resource.data.acompanantes is list
+            && request.resource.data.acompanantes.size() <= limiteAcompanantesEvento(request.resource.data.eventoId));
+      allow delete: if puedeModuloInterno('calendario')
+        || (estaAutenticado() && resource.data.personaId == miPerfil().personaId);
+    }
+
+    // fotosPerfil/{clave} — foto de perfil (solo la imagen, ~25 KB). Va
+    // aparte de personas/ para que la Líder vea las fotos de su equipo sin
+    // poder leer nada más de ellas. Clave: personaId de la e/l, o
+    // "interna-{uid}" para Encargado/Admin (Staff no tiene foto: su cuenta
+    // es compartida). Solo la dueña sube o cambia la suya; Admin y
+    // Encargado pueden quitar una que no sea apropiada.
+    function esMiFotoPerfil(clave) {
+      return estaAutenticado() && miRol() != 'staff'
+        && (clave == 'interna-' + request.auth.uid
+            || (!esInterno() && clave == miPerfil().get('personaId', request.auth.uid)));
+    }
+    // carritos/{personaId} — lo que la e/l va eligiendo en el Catálogo
+    // antes de Apartar o Pagar (ver js/pedidos-modelo.js). Solo ella lo
+    // lee y escribe; no descuenta existencia ni avisa a nadie. El equipo
+    // puede leerlo (para ayudarle si pregunta).
+    function esMiPersona(personaId) {
+      return estaAutenticado() && !esInterno() && personaId == miPerfil().get('personaId', request.auth.uid);
+    }
+    // comisionesDestino/{personaId} — cómo quiere recibir sus comisiones la
+    // líder: 'pago' (dinero) o 'saldo' (saldo a favor). Ella lo elige en
+    // Mi equipo; Administración lo confirma o lo cambia en BRILLO al pagar.
+    match /comisionesDestino/{personaId} {
+      allow read: if esInterno() || esMiPersona(personaId);
+      allow write: if esAdmin()
+        || (esMiPersona(personaId)
+            && request.resource.data.personaId == personaId
+            && request.resource.data.destino in ['pago', 'saldo']
+            && request.resource.data.keys().hasOnly(['personaId', 'nombre', 'destino', 'actualizadoEn']));
+    }
+
+    match /carritos/{personaId} {
+      allow read: if esMiPersona(personaId) || esInterno();
+      allow write: if esMiPersona(personaId)
+        && (request.method == 'delete' || (request.resource.data.personaId == personaId && request.resource.data.piezas is list && request.resource.data.piezas.size() <= 200));
+    }
+
+    // pedidosPagados/{id} — pedidos que la e/l pagó por transferencia
+    // (o apartados ya liquidados). Para pedidos del carrito, primero crea
+    // una reserva esperando confirmación en bolsita; después solo puede
+    // enviar el comprobante desde pago_disponible o volver a enviarlo si
+    // se lo rechazaron. Todo lo demás es del equipo.
+    match /pedidosPagados/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.personaId == miPerfil().get('personaId', request.auth.uid));
+      allow create: if esInterno()
+        || (esMiPersona(request.resource.data.personaId)
+            && request.resource.data.estado in ['esperando_bolsita', 'por_confirmar']
+            && request.resource.data.origen == 'carrito');
+      allow update: if esInterno()
+        || (esMiPersona(resource.data.personaId)
+            && (
+              (resource.data.estado == 'rechazado'
+                && request.resource.data.estado in ['por_confirmar', 'vencido']
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'comprobante', 'historial', 'actualizadoEn']))
+              || (resource.data.estado == 'pago_disponible'
+                && request.resource.data.estado == 'por_confirmar'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'comprobante', 'historial', 'actualizadoEn']))
+            ));
+      allow delete: if esAdmin();
+    }
+
+    // comprobantesPedidos/{id} — foto del comprobante de cada pedido pagado.
+    match /comprobantesPedidos/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.personaId == miPerfil().get('personaId', request.auth.uid));
+      allow create, update: if (esInterno() || esMiPersona(request.resource.data.personaId))
+        && request.resource.data.keys().hasOnly(['personaId', 'fotoUrl', 'subidoEn'])
+        && request.resource.data.fotoUrl is string
+        && request.resource.data.fotoUrl.size() < 250000
+        && request.resource.data.fotoUrl.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
+      allow delete: if esAdmin();
+    }
+
+    match /fotosPerfil/{clave} {
+      allow read: if estaAutenticado();
+      allow create, update: if esMiFotoPerfil(clave)
+        && request.resource.data.keys().hasOnly(['fotoUrl', 'usuario', 'nombre', 'actualizadoEn'])
+        && request.resource.data.fotoUrl is string
+        && request.resource.data.fotoUrl.size() < 250000
+        && request.resource.data.fotoUrl.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
+      allow delete: if esMiFotoPerfil(clave) || miRol() in ['admin', 'encargado'];
+    }
+
+    // auditoria/{id} — Bitácora de actividad ("Actividad"): quién hizo
+    // qué y cuándo. Leerla sigue siendo exclusivo de Staff/Encargado/
+    // Admin (Emprendedora/Líder no tiene esta pestaña), pero CREAR un
+    // registro es de cualquier autenticado — crearSolicitudListaDeseos()
+    // también la llama desde "Mi lista de deseos" (Emprendedora/Líder),
+    // y esa acción sí debe quedar registrada. Nunca se edita ni se borra
+    // un registro ya escrito — solo se agregan documentos nuevos.
+    //
+    // SEC-10 de la auditoría: antes "crear" no validaba nada del
+    // contenido — cualquier autenticado podía forjar un registro
+    // reportándose como otro rol (p. ej. una Emprendedora escribiendo
+    // "admin aprobó X"). usuarioId/usuarioNombre siguen sin poder
+    // compararse contra request.auth.uid (mismo motivo ya documentado en
+    // solicitudesInscripcion: hoy son el id de personas-ejemplo.js o de
+    // cuentasInternas, no el uid), pero el campo "rol" SÍ es siempre,
+    // en el código real, el mismo rol vigente del que escribe
+    // (registrarAuditoriaAdmin/registrarAuditoriaEncargado lo fijan
+    // ellos mismos; los demás llamadores pasan literalmente 'staff' o
+    // el rol real de la persona) — exigir que coincida con miRol() cierra
+    // el caso de forjar una entrada atribuida a un rol que no es el
+    // propio, sin romper ningún registro legítimo de hoy.
+    // Revisión de oct-2026: Actividad es el registro de quién hizo qué; ya
+    // no se puede editar ni borrar desde Staff o Encargado (antes sí), solo
+    // Administración.
+    match /auditoria/{id} {
+      allow read: if esInterno();
+      allow create: if estaAutenticado() && request.resource.data.rol == miRol();
+      allow update, delete: if esAdmin();
+    }
+
+    // BRILLO MW — sistema de caja e inventario (repositorio brillomw).
+    // Comparte este proyecto de Firebase con la página, pero escribe solo en
+    // sus propias colecciones, cuyos nombres empiezan con "brillo" seguido de
+    // mayúscula (brilloVentas, brilloTurnosCaja, ...). Este bloque no cambia
+    // ninguna regla de las colecciones de la página: para cualquier otro
+    // nombre de colección la condición es falsa y no concede nada.
+    // Solo el personal interno (Staff, Encargado, Administrativo) las lee y
+    // escribe. Las reglas finas de cada colección (quién cancela una venta,
+    // qué registros no se pueden borrar) se agregan con cada módulo.
+    // Compras de Aronium (ver js/compras-aronium-firestore-sync.js). Solo
+    // Admin las carga. El monto por quincena lo leen las cuentas con sesión
+    // (las Líderes calculan rango/comisiones de su equipo con él — mismo
+    // criterio que ventanasApartado/personas); el desglose por forma de
+    // pago de cada persona, solo ella y el equipo interno.
+    match /comprasAronium/{id} {
+      allow read: if estaAutenticado();
+      allow write: if esAdmin();
+    }
+    match /comprasAroniumMeta/{id} {
+      allow read: if estaAutenticado();
+      allow write: if esAdmin();
+    }
+    match /comprasAroniumPersona/{id} {
+      allow read: if esInterno() || (estaAutenticado() && miPerfil().personaId == id);
+      allow write: if esAdmin();
+    }
+
+    // Configuración de Administración (ver js/configuracion-modelo.js): un
+    // documento por versión de cada parámetro (comisiones, metas, apartados…)
+    // y configuracion/simple (datos de MW, sistema, avisos). La leen todas
+    // las cuentas con sesión (Líderes calculan con estos valores); solo
+    // Administración escribe. Las versiones no se borran (historial).
+    match /configuracionVersiones/{id} {
+      allow read: if estaAutenticado();
+      allow create, update: if esAdmin();
+    }
+    match /configuracion/{id} {
+      allow read: if estaAutenticado();
+      allow write: if esAdmin();
+    }
+
+    // Folios de los boletos de la rifa por mes (ver js/rifa-boletos-modelo.js):
+    // solo Administración los asigna e imprime.
+    match /rifaBoletos/{id} {
+      allow read: if esInterno();
+      allow write: if esAdmin();
+    }
+
+    // Compras confirmadas por BRILLO MW (ver js/compras-brillo-firestore-sync.js).
+    // Una compra hecha por la página cuenta hasta que Encargado o
+    // Administración la confirma en BRILLO. Staff solo puede crear las que
+    // se cobran en BRILLO mismo (al liquidar un apartado ahí: origen
+    // 'brillo'), nunca confirmar las de la página ni cambiar las existentes.
+    // La leen las cuentas con sesión (Líderes calculan su equipo), igual que
+    // comprasAronium.
+    match /comprasBrillo/{id} {
+      allow read: if estaAutenticado();
+      allow create: if miRol() in ['encargado', 'admin']
+        || (miRol() == 'staff' && request.resource.data.origen == 'brillo');
+      allow update, delete: if miRol() in ['encargado', 'admin'];
+    }
+
+    // Ventas de BRILLO: el personal interno las lee; cada emprendedora o
+    // líder puede abrir SUS tickets uno por uno (Mis compras → buscar). Cobra
+    // Encargado o Administración. Cancelar una venta es solo de
+    // Administración; Encargado solo marca "Regresar al inventario" (el campo
+    // cambioFisico). Una venta nunca se borra.
+    match /brilloVentas/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.cliente.personaId == miPerfil().personaId);
+      allow create: if miRol() in ['encargado', 'admin']
+        // Staff confirma pagos de pedidos en línea (venta de la Caja en línea).
+        || (miRol() == 'staff' && request.resource.data.origen == 'en_linea');
+      allow update: if esAdmin()
+        || (miRol() == 'encargado' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cambioFisico']))
+        // Encargado con permiso de Nómina puede asignar la comisión una sola
+        // vez al ticket; las filas de nómina se guardan en nominaPeriodos.
+        || (puedeEditarNomina()
+            && miRol() == 'encargado'
+            && resource.data.estado == 'completada'
+            && !resource.data.keys().hasAny(['comisionesVenta'])
+            && request.resource.data.comisionesVenta is list
+            && request.resource.data.comisionesVenta.size() > 0
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['comisionesVenta']));
+      allow delete: if false;
+    }
+    // Historial de tickets por persona y mes ({personaId}__{AAAA-MM}): la
+    // e/l lee solo los suyos (también los meses sin compras: el id lo dice).
+    match /brilloTicketsPersona/{id} {
+      allow read: if esInterno() || (estaAutenticado() && id.split('__')[0] == miPerfil().personaId);
+      // Staff: al confirmar el pago de un pedido en línea se agrega el ticket a su historial.
+      allow create, update: if miRol() in ['staff', 'encargado', 'admin'];
+      // Admin: al fusionar dos cuentas los tickets pasan a la cuenta nueva.
+      allow delete: if esAdmin();
+    }
+    // Saldo a favor (cambio físico) de cada e/l y sus movimientos.
+    match /brilloSaldos/{personaId} {
+      allow read: if esInterno() || (estaAutenticado() && personaId == miPerfil().personaId);
+      allow write: if miRol() in ['encargado', 'admin'];
+      // Staff solo puede AGREGAR saldo a favor (nunca bajarlo), si Admin no le quitó el permiso.
+      allow create, update: if miRol() == 'staff'
+        && miPerfil().get('permisosBrillo', {}).get('acciones', {}).get('abonarSaldo', true) != false
+        && request.resource.data.personaId == personaId
+        && request.resource.data.saldo is number
+        && request.resource.data.saldo > (resource == null ? 0 : resource.data.get('saldo', 0));
+      // Staff: al confirmar un pago o un apartado pagado con saldo a favor, lo baja
+      // SOLO con un movimiento de uso escrito en la misma operación, y no más que ese monto.
+      allow update: if miRol() == 'staff'
+        && request.resource.data.personaId == personaId
+        && request.resource.data.saldo is number
+        && request.resource.data.saldo >= 0
+        && request.resource.data.get('ultimoMovimiento', '') is string
+        && request.resource.data.get('ultimoMovimiento', '') != resource.data.get('ultimoMovimiento', '')
+        && getAfter(/databases/$(database)/documents/brilloSaldoMovimientos/$(request.resource.data.ultimoMovimiento)).data.tipo == 'uso'
+        && getAfter(/databases/$(database)/documents/brilloSaldoMovimientos/$(request.resource.data.ultimoMovimiento)).data.personaId == personaId
+        && request.resource.data.saldo >= resource.data.get('saldo', 0) - getAfter(/databases/$(database)/documents/brilloSaldoMovimientos/$(request.resource.data.ultimoMovimiento)).data.monto - 0.01;
+    }
+    // tarjetasRegalo/{codigo} — Tarjetas de regalo digitales (BRILLO → Ventas).
+    // Cualquiera puede leer UNA tarjeta si conoce su código (su página
+    // pública con QR y balance), pero nadie puede listarlas. Administración
+    // las crea y ajusta; el equipo descuenta el balance al cobrar con ella
+    // (solo puede bajar, y solo esos campos) y Admin lo devuelve al cancelar.
+    match /tarjetasRegalo/{codigo} {
+      allow get: if true;
+      allow list: if esInterno();
+      allow create, delete: if esAdmin();
+      allow update: if esAdmin()
+        || (esInterno()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saldo', 'actualizadoEn'])
+            && request.resource.data.saldo is number
+            && request.resource.data.saldo >= 0
+            && request.resource.data.saldo < resource.data.saldo);
+    }
+    match /tarjetasRegaloMovimientos/{id} {
+      allow read: if esInterno();
+      allow create: if esInterno();
+      allow update, delete: if esAdmin();
+    }
+
+    match /brilloSaldoMovimientos/{id} {
+      allow read: if esInterno() || (estaAutenticado() && resource.data.personaId == miPerfil().personaId);
+      // Admin edita o borra cualquier movimiento (historial editable; el saldo se recalcula en BRILLO).
+      allow update, delete: if esAdmin();
+      allow create: if miRol() in ['encargado', 'admin'];
+      allow create: if miRol() == 'staff'
+        && miPerfil().get('permisosBrillo', {}).get('acciones', {}).get('abonarSaldo', true) != false
+        && request.resource.data.tipo == 'abono'
+        && request.resource.data.monto is number && request.resource.data.monto > 0;
+      // Staff: el movimiento de uso que acompaña a la baja del saldo (ver brilloSaldos).
+      allow create: if miRol() == 'staff'
+        && request.resource.data.tipo == 'uso'
+        && request.resource.data.monto is number && request.resource.data.monto > 0
+        && getAfter(/databases/$(database)/documents/brilloSaldos/$(request.resource.data.personaId)).data.get('ultimoMovimiento', '') == id;
+      // Admin: al fusionar dos cuentas el movimiento pasa a la cuenta nueva (solo personaId).
+      allow update: if esAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['personaId']);
+      allow delete: if false;
+    }
+    // Configuración de BRILLO: tipos de pago (solo Administración) y mínimo
+    // de poco stock (también Encargado).
+    match /brilloConfig/{id} {
+      allow read: if esInterno();
+      allow write: if miRol() == 'admin' || (id == 'stock' && miRol() == 'encargado');
+    }
+    // Historial de Stock (BRILLO → Stock): inmutable. Lo escribe el equipo
+    // (ventas, entradas, ajustes, apartados) y, al apartar o cancelar desde
+    // su portal, la Emprendedora/Líder solo su movimiento de una pieza.
+    match /brilloMovimientosStock/{id} {
+      allow read: if esInterno();
+      allow create: if esInterno()
+        || (estaAutenticado()
+            && request.resource.data.tipo in ['apartado', 'cancelacion_apartado']
+            && request.resource.data.cantidad in [-1, 1]);
+      allow update, delete: if false;
+    }
+    // Cambios físicos abiertos y garantías: los registra quien cobra.
+    match /brilloCambiosFisicos/{id} {
+      allow read: if esInterno();
+      allow write: if miRol() in ['encargado', 'admin'];
+    }
+    match /brilloGarantias/{folio} {
+      allow read: if esInterno();
+      allow create, update: if miRol() in ['encargado', 'admin'];
+      allow delete: if esAdmin();
+    }
+
+    // El resto de las colecciones de BRILLO: personal interno.
+    match /{coleccion}/{id} {
+      allow read, write: if coleccion.matches('brillo[A-Z].*')
+        && !(coleccion in ['brilloVentas', 'brilloTicketsPersona', 'brilloSaldos', 'brilloSaldoMovimientos', 'brilloCambiosFisicos', 'brilloGarantias', 'brilloMovimientosStock', 'brilloConfig', 'brilloArbol'])
+        && esInterno();
+    }
+
+    // brilloArbol/{arbol|meta} — árbol de equipo de mi-equipo dentro de la
+    // Firebase de MW (ver src/arbol/fuente.ts en BRILLO):
+    //   arbol { value: JSON de la lista de personas, updatedAt }
+    //   meta  { value: JSON { lastTreeUpdate, lastPointsUpdate }, updatedAt }
+    // Leer: personal con cuenta activa. Crear (la mudanza, una vez): Admin.
+    // Actualizar: Admin, Encargado y Staff (cada compra en caja actualiza los
+    // puntos). Borrar: nadie (sin arbol, BRILLO volvería a mi-equipo con datos
+    // viejos). Solo `value` (texto, máx. 900 KB, sin contraseñas) y `updatedAt`
+    // (hora del servidor). Está fuera de la regla general de "brillo…" de arriba.
+    match /brilloArbol/{docId} {
+      function perfilArbol() {
+        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      }
+      function personalArbol(roles) {
+        return request.auth != null
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && perfilArbol().rol in roles
+          && perfilArbol().get('activa', true) != false;
+      }
+      function formaArbol() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['value', 'updatedAt'])
+          && d.value is string
+          && d.value.size() <= 900000
+          && d.updatedAt == request.time
+          // Nunca contraseñas (BRILLO guarda el JSON en una sola línea).
+          && !d.value.matches('.*"(viewPassword|password|contrasena|contraseña)":.*');
+      }
+
+      allow read: if docId in ['arbol', 'meta'] && personalArbol(['admin', 'encargado', 'staff']);
+      allow create: if docId in ['arbol', 'meta'] && personalArbol(['admin']) && formaArbol();
+      allow update: if docId in ['arbol', 'meta'] && personalArbol(['admin', 'encargado', 'staff']) && formaArbol();
+      allow delete: if false;
+    }
+
+    // Copia congelada del árbol de mi-equipo (fuente oficial hasta nov 2026).
+    // Solo Administración; nunca se borra.
+    match /historialMiEquipo/{id} {
+      allow read, create, update: if esAdmin();
+      allow delete: if false;
+    }
+    match /historialMiEquipoMiembros/{id} {
+      allow read, create, update: if esAdmin();
+      allow delete: if false;
+    }
+
+    // Todo lo que no esté arriba sigue en localStorage — se deniega por
+    // defecto hasta que tenga su propia migración y sus propias reglas.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+  }
+}

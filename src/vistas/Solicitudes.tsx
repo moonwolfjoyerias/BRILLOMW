@@ -2,6 +2,7 @@
 // página. Inscripciones (de Emprendedoras/Líderes o de quien se registra en
 // el sitio) y eventos propuestos; ver detalle, aprobar o rechazar.
 import { useEffect, useState } from 'react';
+import { getDownloadURL, getStorage, ref } from 'firebase/storage';
 import { app, db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -104,8 +105,7 @@ function FotoIne({ ruta, titulo }: { ruta: string; titulo: string }) {
   const [src, setSrc] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let vivo = true;
-    import('firebase/storage')
-      .then(({ getStorage, getDownloadURL, ref }) => getDownloadURL(ref(getStorage(app), ruta)))
+    getDownloadURL(ref(getStorage(app), ruta))
       .then(url => vivo && setSrc(url), () => vivo && setSrc(null));
     return () => { vivo = false; };
   }, [ruta]);
