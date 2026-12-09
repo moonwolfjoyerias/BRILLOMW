@@ -10,6 +10,7 @@
 // a Firebase no llega nada. Al recargar la página se borra.
 import * as F from 'firebase/firestore';
 import { PILOTO } from '../piloto';
+import { datosDe, quienEscribe } from './identidad';
 
 export type {
   CollectionReference,
@@ -270,14 +271,14 @@ const opSet = (ref: Ref, datos: unknown, o?: F.SetOptions): Operacion => ({
   soloCampos: o && 'mergeFields' in o && Array.isArray(o.mergeFields) ? o.mergeFields.map(String) : undefined
 });
 
-export const setDoc: typeof F.setDoc = PILOTO
+const setDocBase: typeof F.setDoc = PILOTO
   ? (((ref: Ref, datos: unknown, o?: F.SetOptions) => aplicarOperaciones([opSet(ref, datos, o)])) as typeof F.setDoc)
   : F.setDoc;
-export const updateDoc: typeof F.updateDoc = PILOTO
+const updateDocBase: typeof F.updateDoc = PILOTO
   ? (((ref: Ref, datos: Datos) => aplicarOperaciones([{ tipo: 'update', ref, datos }])) as unknown as typeof F.updateDoc)
   : F.updateDoc;
-export const deleteDoc: typeof F.deleteDoc = PILOTO ? (((ref: Ref) => aplicarOperaciones([{ tipo: 'delete', ref }])) as typeof F.deleteDoc) : F.deleteDoc;
-export const addDoc: typeof F.addDoc = PILOTO
+const deleteDocBase: typeof F.deleteDoc = PILOTO ? (((ref: Ref) => aplicarOperaciones([{ tipo: 'delete', ref }])) as typeof F.deleteDoc) : F.deleteDoc;
+const addDocBase: typeof F.addDoc = PILOTO
   ? ((async (c: F.CollectionReference, datos: unknown) => {
       const ref = F.doc(c);
       await aplicarOperaciones([opSet(ref, datos)]);
@@ -285,7 +286,7 @@ export const addDoc: typeof F.addDoc = PILOTO
     }) as typeof F.addDoc)
   : F.addDoc;
 
-export const runTransaction: typeof F.runTransaction = PILOTO
+const runTransactionBase: typeof F.runTransaction = PILOTO
   ? ((async <T,>(_db: F.Firestore, fn: (tx: F.Transaction) => Promise<T>) => {
       const ops: Operacion[] = [];
       const tx = {
@@ -300,7 +301,7 @@ export const runTransaction: typeof F.runTransaction = PILOTO
     }) as typeof F.runTransaction)
   : F.runTransaction;
 
-export const writeBatch: typeof F.writeBatch = PILOTO
+const writeBatchBase: typeof F.writeBatch = PILOTO
   ? (((_db: F.Firestore) => {
       const ops: Operacion[] = [];
       const lote = {
@@ -312,3 +313,59 @@ export const writeBatch: typeof F.writeBatch = PILOTO
       return lote;
     }) as unknown as typeof F.writeBatch)
   : F.writeBatch;
+
+// ------------------------------------------------------------ ¿quién hace esto? (cuenta compartida de Staff)
+// Cada escritura pasa por aquí: con la cuenta compartida en sesión se pide
+// quién la hace (datos/identidad.ts) y lo guardado queda a su nombre. Con
+// Admin o Encargado, quienEscribe() regresa null y todo sigue igual.
+
+export const setDoc = (async (ref: Ref, datos: unknown, o?: F.SetOptions) => {
+  const a = await quienEscribe();
+  return o ? setDocBase(ref, datosDe(ref.path, datos, a) as never, o) : setDocBase(ref, datosDe(ref.path, datos, a) as never);
+}) as typeof F.setDoc;
+
+export const updateDoc = (async (ref: Ref, datos: Datos) => {
+  const a = await quienEscribe();
+  return (updateDocBase as unknown as (r: Ref, d: Datos) => Promise<void>)(ref, datosDe(ref.path, datos, a));
+}) as unknown as typeof F.updateDoc;
+
+export const deleteDoc = (async (ref: Ref) => {
+  await quienEscribe();
+  return deleteDocBase(ref);
+}) as typeof F.deleteDoc;
+
+export const addDoc = (async (c: F.CollectionReference, datos: unknown) => {
+  const a = await quienEscribe();
+  return addDocBase(c, datosDe(`${c.path}/`, datos, a) as never);
+}) as typeof F.addDoc;
+
+export const runTransaction = (async <T,>(db: F.Firestore, fn: (tx: F.Transaction) => Promise<T>, o?: F.TransactionOptions) => {
+  const a = await quienEscribe();
+  if (!a) return runTransactionBase(db, fn, o);
+  return runTransactionBase(db, tx => {
+    const envuelta = {
+      get: (r: Ref) => tx.get(r),
+      set(r: Ref, d: unknown, op?: F.SetOptions) { if (op) tx.set(r, datosDe(r.path, d, a) as never, op); else tx.set(r, datosDe(r.path, d, a) as never); return envuelta; },
+      update(r: Ref, d: Datos) { (tx.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a)); return envuelta; },
+      delete(r: Ref) { tx.delete(r); return envuelta; }
+    };
+    return fn(envuelta as unknown as F.Transaction);
+  }, o);
+}) as typeof F.runTransaction;
+
+export const writeBatch = ((db: F.Firestore) => {
+  // Se juntan las operaciones y al confirmar se pregunta quién (una vez por lote).
+  const ops: ((b: F.WriteBatch, a: Awaited<ReturnType<typeof quienEscribe>>) => void)[] = [];
+  const lote = {
+    set(r: Ref, d: unknown, op?: F.SetOptions) { ops.push((b, a) => (op ? b.set(r, datosDe(r.path, d, a) as never, op) : b.set(r, datosDe(r.path, d, a) as never))); return lote; },
+    update(r: Ref, d: Datos) { ops.push((b, a) => (b.update as unknown as (r: Ref, d: Datos) => void)(r, datosDe(r.path, d, a))); return lote; },
+    delete(r: Ref) { ops.push(b => b.delete(r)); return lote; },
+    async commit() {
+      const a = await quienEscribe();
+      const b = writeBatchBase(db);
+      ops.forEach(f => f(b, a));
+      return b.commit();
+    }
+  };
+  return lote;
+}) as unknown as typeof F.writeBatch;

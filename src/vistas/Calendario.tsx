@@ -1,6 +1,7 @@
 // Calendario: el mismo de Staff, Encargado y Admin en la página (ver,
 // buscar, filtrar, agregar, editar, eliminar y lista de asistencia),
 // sobre la misma colección `eventos`. Se actualiza solo.
+import { esCuentaCompartida } from '../sesion/actor';
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -233,7 +234,7 @@ function FormEvento({ evento, perfil, onListo, onCerrar }: { evento?: Evento; pe
           </>
         )}
       </fieldset>
-      <p className="muted small">Queda registrado a nombre de {perfil.nombre} en el evento y en Actividad.</p>
+      <p className="muted small">Queda registrado a nombre de {esCuentaCompartida(perfil) ? 'quien se identifique al guardar' : perfil.nombre} en el evento y en Actividad.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando || procesando}>{enviando ? 'Guardando…' : evento ? 'Guardar cambios' : 'Agregar al calendario'}</button>

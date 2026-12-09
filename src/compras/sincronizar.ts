@@ -8,6 +8,7 @@
 //   haya confirmado desde la página o sin conexión.
 // Los puntos se escriben en el árbol por arbol/fuente.ts (Firebase de MW),
 // así que la página y BRILLO ven lo mismo.
+import { comoSistema } from '../datos/identidad';
 import { collection, doc, getDoc, getDocs, query, updateDoc, where, type Firestore } from '../datos/firestore';
 import { COL_COMPRAS } from './modelo';
 import { cuentaConBrillo, puntosDelMesPorPersona, quincenaDe, quincenaEmpezo, rangoConsultaMes, type CompraParaPuntos, type PuntosPersona } from './puntos';
@@ -121,7 +122,8 @@ export function alRegistrarCompra(db: Firestore, personaId: string | null | unde
   if (!personaId) return;
   const mk = quincenaDe(fechaCuenta ?? new Date().toISOString())?.mk;
   if (!mk || !cuentaConBrillo(mk)) return;
-  void sincronizarPuntos(db, mk, { personaId }).catch(() => undefined);
+  // Recálculo automático después de una compra: no pide identificarse (cuenta compartida).
+  void comoSistema(() => sincronizarPuntos(db, mk, { personaId })).catch(() => undefined);
 }
 
 const CLAVE_ULTIMA = 'brillo.puntosSincronizados';

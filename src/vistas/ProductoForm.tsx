@@ -1,4 +1,5 @@
 import { useGaleria } from '../pagina/fotosProducto';
+import { esCuentaCompartida } from '../sesion/actor';
 import { AccionesModal } from './Modal';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { db } from '../firebase';
@@ -414,7 +415,7 @@ export function ProductoForm({
             {guardando ? 'Guardando…' : producto ? 'Guardar cambios y cerrar' : 'Agregar al catálogo y cerrar'}
           </button>
         </AccionesModal>
-        <p className="muted small">Se registrará en Actividad a nombre de {perfil.nombre}, desde BRILLO.</p>
+        <p className="muted small">Se registrará en Actividad a nombre de {esCuentaCompartida(perfil) ? 'quien se identifique al guardar' : perfil.nombre}, desde BRILLO.</p>
       </form>
     </div>
   );

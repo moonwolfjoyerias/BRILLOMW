@@ -6,6 +6,7 @@
 // verlos. En las ventanas donde se captura algo (con formulario), "Cerrar"
 // dice "Cerrar sin guardar" (pregunta si hubo cambios) y guardar también
 // pide confirmación, salvo que la ventana diga sinConfirmarGuardar.
+import { accionCancelada, enAccion, SinIdentificar } from '../datos/identidad';
 import {
   Children, cloneElement, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState,
   type FormEvent, type ReactElement, type ReactNode, type SyntheticEvent
@@ -160,9 +161,11 @@ export function useEnvio() {
   async function enviar(f: () => Promise<string | null>) {
     setError(null);
     setEnviando(true);
-    const err = await f();
+    // Una acción: con la cuenta compartida de Staff se pregunta quién la hace
+    // una sola vez, en la primera escritura (datos/identidad.ts).
+    const err = await enAccion(f).catch((e: unknown) => (e instanceof SinIdentificar ? null : String((e as Error)?.message ?? e)));
     setEnviando(false);
-    if (err) setError(err);
+    if (err && !accionCancelada()) setError(err);
   }
   return { enviando, error, setError, enviar };
 }

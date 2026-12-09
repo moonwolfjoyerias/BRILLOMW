@@ -6,6 +6,7 @@
 // - Encargado: 'staff' y 'encargado'.
 // - Administración: 'staff', 'encargado' y 'admin'.
 // "Leído" es del aviso (no de cada persona), igual que en la página.
+import { comoSistema } from '../datos/identidad';
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, updateDoc, where, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -90,7 +91,8 @@ export function useAvisosInternos(db: Firestore, perfil: PerfilUsuario): AvisoIn
 
 export async function marcarLeido(db: Firestore, id: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'notificaciones', id), { leida: true, leidaEn: new Date().toISOString() });
+    // Marcar como leído no es una acción de nadie: no pide identificarse (cuenta compartida).
+    await comoSistema(() => updateDoc(doc(db, 'notificaciones', id), { leida: true, leidaEn: new Date().toISOString() }));
   } catch {
     // Si no se pudo, sigue sin leer; no detiene a nadie.
   }
@@ -103,7 +105,7 @@ export async function marcarTodosLeidos(db: Firestore, ids: string[]): Promise<s
     for (let i = 0; i < ids.length; i += 400) {
       const b = writeBatch(db);
       ids.slice(i, i + 400).forEach(id => b.update(doc(db, 'notificaciones', id), { leida: true, leidaEn: ahora }));
-      await b.commit();
+      await comoSistema(() => b.commit());
     }
     return null;
   } catch {

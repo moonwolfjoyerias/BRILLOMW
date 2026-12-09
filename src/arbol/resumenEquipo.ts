@@ -8,6 +8,7 @@
 //  - programarResumenes: después de guardar el árbol en MW, en segundo plano
 //    y juntando los guardados seguidos (5 s). Si falla, solo console.warn.
 // Nunca lleva viewPassword, correo ni otros datos de la cuenta.
+import { comoSistema } from '../datos/identidad';
 import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch, type Firestore } from '../datos/firestore';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { equipoActual } from '../plataforma';
@@ -388,7 +389,7 @@ export function programarResumenes(db: Firestore, textoArbol: string, trabajo: T
       pendientes.delete(db);
       if (!p) return;
       Promise.resolve()
-        .then(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar)))
+        .then(() => comoSistema(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar))))
         .catch(e => console.warn('No se pudieron actualizar los resúmenes de equipo', e));
     }, espera);
     // Quien registra ahora (o, si en este momento no hay nadie, quien ya estaba guardado).

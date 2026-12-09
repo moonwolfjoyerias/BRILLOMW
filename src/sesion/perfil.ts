@@ -18,6 +18,8 @@ export interface PerfilUsuario {
   permisoNomina?: boolean;
   /** Permisos por persona (Usuarios y seguridad); sin esto, los de su rol. */
   permisosBrillo?: PermisosBrillo;
+  /** Usuario de la cuenta compartida de Staff desde la que se hizo (ver sesion/actor.ts). */
+  cuentaCompartida?: string;
 }
 
 /** Roles que trabajan en BRILLO (caja y tablets). Emprendedoras y líderes siguen en la página. */
