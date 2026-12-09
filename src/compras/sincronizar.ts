@@ -8,7 +8,7 @@
 //   haya confirmado desde la página o sin conexión.
 // Los puntos se escriben en el árbol por arbol/fuente.ts (Firebase de MW),
 // así que la página y BRILLO ven lo mismo.
-import { collection, doc, getDoc, getDocs, query, updateDoc, where, type Firestore } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, query, sistema, where, type Firestore } from '../datos/firestore';
 import { COL_COMPRAS } from './modelo';
 import { cuentaConBrillo, puntosDelMesPorPersona, quincenaDe, quincenaEmpezo, rangoConsultaMes, type CompraParaPuntos, type PuntosPersona } from './puntos';
 import { buscarPersonaEnArbol, pisoPuntos, type Miembro } from '../arbol/modelo';
@@ -100,7 +100,8 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
       const monto = mapa.get(s.id)?.mes ?? 0;
       if (antes && antes.monto === monto && antes.origen === 'BRILLO') continue;
       if (!antes && monto === 0) continue;
-      await updateDoc(doc(db, COL_PLAN, s.id), {
+      // Puntos calculados desde las compras: nunca piden identificarse (cuenta compartida).
+      await sistema.updateDoc(doc(db, COL_PLAN, s.id), {
         [`meses.${mk}`]: { ...(antes ?? {}), monto, sinCompra: false, origen: 'BRILLO', cargadoEn: ahoraIso },
         actualizadoEn: ahoraIso
       });
@@ -121,6 +122,7 @@ export function alRegistrarCompra(db: Firestore, personaId: string | null | unde
   if (!personaId) return;
   const mk = quincenaDe(fechaCuenta ?? new Date().toISOString())?.mk;
   if (!mk || !cuentaConBrillo(mk)) return;
+  // Recálculo automático después de una compra: no pide identificarse (cuenta compartida).
   void sincronizarPuntos(db, mk, { personaId }).catch(() => undefined);
 }
 

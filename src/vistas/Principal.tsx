@@ -1,4 +1,6 @@
 import { BotonRegresarInventario } from './RegresarInventario';
+import { PantallaPersonal, QuienHace } from './QuienHace';
+import { esCuentaCompartida } from '../sesion/actor';
 import { TarjetasRegalo } from './TarjetasRegalo';
 import { escucharSaldoCuenta } from '../venta/saldoCuenta';
 import { BotonImportarAronium } from './ImportarAronium';
@@ -177,7 +179,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useRevisionDiaria(perfil);
   // Resúmenes de equipo (segundo plano): si alguno se recorta, se anota en Actividad a su nombre.
   useEffect(() => {
-    fijarRegistroResumenes(registroConPerfil(db, perfil));
+    fijarRegistroResumenes(registroConPerfil(db, perfil, true));
     return () => fijarRegistroResumenes(undefined);
   }, [perfil]);
   // Si cambia una cuenta de personas/ (nueva, borrada, nombre o teléfono; desde
@@ -239,10 +241,10 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
         <span className="barra-seccion">{actual?.nombre}</span>
         <div className="barra-usuario">
           <div className="quien">
-            <strong>{perfil.nombre}</strong>
+            <strong>{esCuentaCompartida(perfil) ? 'Cuenta compartida' : perfil.nombre}</strong>
             <span>{ETIQUETA_ROL[perfil.rol]}</span>
           </div>
-          {miFoto && <img className="barra-foto" src={miFoto} alt="" />}
+          {miFoto && !esCuentaCompartida(perfil) && <img className="barra-foto" src={miFoto} alt="" />}
           <Campana perfil={perfil} onIr={s => { if (disponibles.has(s)) ir(s); }} />
           <button
             className="btn boton-tema"
@@ -276,10 +278,11 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           <div className="menu-grupo menu-pie">{boton({ id: 'cuenta', nombre: 'Mi cuenta' })}</div>
         </nav>
         <main className="contenido">
+          <QuienHace perfil={perfil} />
           <AvisoIndice perfil={perfil} />
           {seccion === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
           {seccion === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
-          {seccion === 'cuenta' && <MiCuenta perfil={perfil} />}
+          {seccion === 'cuenta' && <PantallaPersonal perfil={perfil} titulo="Mi cuenta">{p => <MiCuenta perfil={p} />}</PantallaPersonal>}
           {seccion === 'catalogo' && <Catalogo perfil={perfil} />}
           {seccion === 'inventario' && <Inventario perfil={perfil} />}
           {seccion === 'documentos' && <Documentos perfil={perfil} />}
@@ -291,7 +294,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           {seccion === 'compras' && <ConfirmarCompras perfil={perfil} />}
           {seccion === 'tarjetas' && <TarjetasRegalo perfil={perfil} />}
           {seccion === 'deseos' && <ListaDeseos perfil={perfil} />}
-          {seccion === 'actividadesStaff' && <ActividadesStaff perfil={perfil} />}
+          {seccion === 'actividadesStaff' && (esCuentaCompartida(perfil) ? <PantallaPersonal perfil={perfil} titulo="Mis actividades">{p => <ActividadesStaff perfil={p} />}</PantallaPersonal> : <ActividadesStaff perfil={perfil} />)}
           {seccion === 'calendario' && <Calendario perfil={perfil} />}
           {seccion === 'actividad' && <Actividad perfil={perfil} />}
           {seccion === 'nomina' && <Nomina perfil={perfil} />}

@@ -6,6 +6,9 @@
 // verlos. En las ventanas donde se captura algo (con formulario), "Cerrar"
 // dice "Cerrar sin guardar" (pregunta si hubo cambios) y guardar también
 // pide confirmación, salvo que la ventana diga sinConfirmarGuardar.
+import { accionCancelada, conIdentidad, enAccion, SinIdentificar } from '../datos/identidad';
+import { PersonaIdentificada } from './personaIdentificada';
+import type { Actor } from '../sesion/actor';
 import {
   Children, cloneElement, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState,
   type FormEvent, type ReactElement, type ReactNode, type SyntheticEvent
@@ -154,13 +157,28 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
   );
 }
 
+/**
+ * Corre lo que guarda un botón. Con la persona de una pantalla personal, a su
+ * nombre sin preguntar; si no, como una acción (pregunta una vez). Regresa el
+ * error para mostrar (null si salió bien o si se canceló "¿Quién hace esto?").
+ */
+export async function correrEnvio(persona: Actor | null, f: () => Promise<string | null>): Promise<string | null> {
+  const correr = persona ? conIdentidad(persona, f) : enAccion(f);
+  const err = await correr.catch((e: unknown) => (e instanceof SinIdentificar ? null : String((e as Error)?.message ?? e)));
+  return err && (persona || !accionCancelada()) ? err : null;
+}
+
 export function useEnvio() {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const persona = useContext(PersonaIdentificada);
   async function enviar(f: () => Promise<string | null>) {
     setError(null);
     setEnviando(true);
-    const err = await f();
+    // Una acción: con la cuenta compartida de Staff se pregunta quién la hace
+    // una sola vez, en la primera escritura (datos/identidad.ts). En una
+    // pantalla personal ya se sabe quién es: va a su nombre sin preguntar.
+    const err = await correrEnvio(persona, f);
     setEnviando(false);
     if (err) setError(err);
   }

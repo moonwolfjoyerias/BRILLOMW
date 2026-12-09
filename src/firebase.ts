@@ -4,8 +4,9 @@ import { connectStorageEmulator, getStorage } from 'firebase/storage';
 // Valores copiados de js/firebase-config.js de la página. La configuración web
 // de Firebase no es secreta; la seguridad la dan las reglas de Firestore.
 import { initializeApp } from 'firebase/app';
-import { connectAuthEmulator, getAuth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth, inMemoryPersistence, initializeAuth, type Auth } from 'firebase/auth';
 import {
+  type Firestore,
   connectFirestoreEmulator,
   initializeFirestore,
   memoryLocalCache,
@@ -66,3 +67,24 @@ if (import.meta.env.DEV && import.meta.env.VITE_EMULADOR) {
 /** Archivos (PDF de tickets). Con el emulador, también va al emulador de Storage. */
 export const storage = getStorage(app);
 if (import.meta.env.DEV && import.meta.env.VITE_EMULADOR) connectStorageEmulator(storage, '127.0.0.1', 9199);
+
+/**
+ * Segunda conexión, SOLO para comprobar usuario y contraseña de quien hace
+ * una acción con la cuenta compartida de Staff (sesion/verificarStaff.ts):
+ * su propio Auth en memoria (no guarda nada en el equipo) y nunca toca la
+ * sesión de la caja. Se crea la primera vez que se usa.
+ */
+let verificacion: { auth: Auth; db: Firestore } | null = null;
+export function conexionVerificar(): { auth: Auth; db: Firestore } {
+  if (!verificacion) {
+    const a = initializeApp(FIREBASE_CONFIG, 'verificar');
+    const au = initializeAuth(a, { persistence: inMemoryPersistence });
+    const d = initializeFirestore(a, { localCache: memoryLocalCache() });
+    if (import.meta.env.DEV && import.meta.env.VITE_EMULADOR) {
+      connectAuthEmulator(au, 'http://127.0.0.1:9099', { disableWarnings: true });
+      connectFirestoreEmulator(d, '127.0.0.1', Number(import.meta.env.VITE_EMULADOR));
+    }
+    verificacion = { auth: au, db: d };
+  }
+  return verificacion;
+}

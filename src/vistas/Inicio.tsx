@@ -2,6 +2,7 @@ import { AvisoCajasSinCerrar } from './CajasSinCerrar';
 // Inicio: el resumen de cada portal de la página (Staff, Encargado y
 // Admin), con los mismos números, más lo propio de BRILLO (cajas y
 // ventas del día). Cada tarjeta lleva a su pestaña.
+import { esCuentaCompartida } from '../sesion/actor';
 import { puede } from '../sesion/permisos';
 import { useEffect, useState } from 'react';
 import { collection, limit, onSnapshot, orderBy, query, where } from '../datos/firestore';
@@ -39,14 +40,18 @@ function Dato({ titulo, valor, detalle, onClick }: { titulo: string; valor: stri
   return onClick ? <button className="dato dato-boton" onClick={onClick}>{cuerpo}</button> : <div className="dato">{cuerpo}</div>;
 }
 
-export function Inicio({ perfil, onIr }: { perfil: PerfilUsuario; onIr: Ir }) {
-  const hora = new Date().getHours();
+/** Saludo de Inicio. La cuenta compartida de Staff no lleva nombre (la usa cualquiera de la tienda). */
+export function saludoInicio(perfil: Pick<PerfilUsuario, 'rol' | 'nombre'>, hora = new Date().getHours()): string {
   const saludo = hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches';
+  return esCuentaCompartida(perfil) ? saludo : `${saludo}, ${perfil.nombre.split(' ')[0]}`;
+}
+
+export function Inicio({ perfil, onIr }: { perfil: PerfilUsuario; onIr: Ir }) {
   return (
     <section className="inicio">
       {perfil.rol !== 'staff' && <AvisoCajasSinCerrar hoy={fechaLocal()} perfil={perfil} />}
       <div className="encabezado-seccion">
-        <h1>{saludo}, {perfil.nombre.split(' ')[0]}</h1>
+        <h1>{saludoInicio(perfil)}</h1>
         <p className="muted">{new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       </div>
       {puede(perfil, 'cobrar') && <ResumenCaja onIr={onIr} />}

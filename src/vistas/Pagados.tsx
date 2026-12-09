@@ -97,6 +97,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
     for (const p of pedidos) {
       if (!rechazoVencido(p) || vencidosRevisados.current.has(p.id)) continue;
       vencidosRevisados.current.add(p.id);
+      // Automático (se venció el plazo): no pide identificarse con la cuenta compartida.
       void vencerPedido(db, p);
     }
   }, [pedidos]);

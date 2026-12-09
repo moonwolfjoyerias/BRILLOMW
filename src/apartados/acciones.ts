@@ -15,7 +15,8 @@ import {
   runTransaction,
   serverTimestamp,
   type DocumentReference,
-  type Firestore
+  type Firestore,
+  sistema
 } from '../datos/firestore';
 import { useEffect, useState } from 'react';
 import { anotarMovimiento } from '../stock/acciones';
@@ -235,7 +236,9 @@ export async function guardarSinActividad(
   ventanaId: string,
   cambiar: (actual: Ventana) => { ventana: Ventana; avisos?: Aviso[] } | null
 ): Promise<void> {
-  await runTransaction(db, async tx => {
+  // Mantenimiento automático (avisos de vencimiento, "revisado"): no lo hace
+  // nadie, así que con la cuenta compartida de Staff no pide identificarse.
+  await sistema.runTransaction(db, async tx => {
     const ref = doc(db, COL_VENTANAS, ventanaId);
     const s = await tx.get(ref);
     if (!s.exists()) return;

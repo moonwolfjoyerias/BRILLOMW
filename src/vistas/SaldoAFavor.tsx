@@ -1,6 +1,7 @@
 // Saldo a favor de una e/l en la caja: cuánto tiene, de dónde salió,
 // imprimir su ticket y (Encargado/Admin) agregar saldo que no viene de una
 // venta, por ejemplo una transferencia.
+import { esCuentaCompartida } from '../sesion/actor';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { db } from '../firebase';
 import { doc, onSnapshot } from '../datos/firestore';
@@ -198,7 +199,7 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
           <button
             className="btn primario"
             disabled={!movs}
-            onClick={() => onImprimir(<TicketSaldoAFavor cliente={cliente} saldo={saldo} movimientos={movs ?? []} confirmo={perfil.nombre} ancho={anchoGuardado()} />)}
+            onClick={() => onImprimir(<TicketSaldoAFavor cliente={cliente} saldo={saldo} movimientos={movs ?? []} confirmo={esCuentaCompartida(perfil) ? 'Staff' : perfil.nombre} ancho={anchoGuardado()} />)}
           >
             Imprimir ticket de saldo a favor
           </button>
