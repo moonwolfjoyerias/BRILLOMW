@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diasEntre, filtrarVentas, resumenVentas } from './modelo';
+import { buscarReferencias, diasEntre, filtrarVentas, resumenVentas } from './modelo';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 
 const venta = (folio: string, extra: Partial<VentaRegistrada> = {}) => ({
@@ -27,5 +27,21 @@ describe('Documentos', () => {
   it('resumen sin canceladas; días del rango', () => {
     expect(resumenVentas(vs)).toEqual({ tickets: 2, canceladas: 1, total: 200 });
     expect(diasEntre('2026-11-01', '2026-11-30')).toBe(30);
+  });
+});
+
+describe('buscador de referencias de pago', () => {
+  const v1 = venta('F1', { pagos: [{ metodo: 'transferencia', monto: 850, referencia: '0098 7654 4821' }, { metodo: 'efectivo', monto: 50, referencia: null }] } as never);
+  const v2 = venta('F2', { estado: 'cancelada', pagos: [{ metodo: 'tarjeta', monto: 300, referencia: 'AB-4821' }] } as never);
+  const v3 = venta('F3', { pagos: [{ metodo: 'tarjeta', monto: 120, referencia: '111222' }] } as never);
+  it('encuentra con el número completo o con una parte, sin importar espacios o guiones', () => {
+    expect(buscarReferencias([v1, v2, v3] as never, '4821').map(r => r.venta.folio)).toEqual(['F2', 'F1']);
+    expect(buscarReferencias([v1, v2, v3] as never, '0098 7654 4821').map(r => [r.venta.folio, r.monto, r.metodo])).toEqual([['F1', 850, 'transferencia']]);
+    expect(buscarReferencias([v1, v2, v3] as never, 'ab4821').map(r => r.venta.folio)).toEqual(['F2']);
+  });
+  it('incluye canceladas y no encuentra nada con texto vacío o sin coincidencias', () => {
+    expect(buscarReferencias([v2] as never, '4821')[0].venta.estado).toBe('cancelada');
+    expect(buscarReferencias([v1, v2, v3] as never, '  ')).toEqual([]);
+    expect(buscarReferencias([v1, v2, v3] as never, '9999')).toEqual([]);
   });
 });

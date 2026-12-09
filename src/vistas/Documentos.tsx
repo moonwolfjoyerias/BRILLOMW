@@ -23,7 +23,9 @@ import {
   filtrarCambios,
   filtrarGarantias,
   filtrarVentas,
+  buscarReferencias,
   resumenVentas,
+  SOLO_ADMIN,
   TIPOS_DOCUMENTO,
   type TipoDocumento
 } from '../documentos/modelo';
@@ -37,7 +39,8 @@ type Resultado =
   | { tipo: 'cambios'; datos: CambioFisico[] }
   | { tipo: 'garantias'; datos: Garantia[] }
   | { tipo: 'cortes'; datos: TurnoCaja[] }
-  | { tipo: 'reportes'; ventas: VentaRegistrada[]; turnos: TurnoCaja[] };
+  | { tipo: 'reportes'; ventas: VentaRegistrada[]; turnos: TurnoCaja[] }
+  | { tipo: 'referencias'; datos: VentaRegistrada[] };
 
 export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
   const hoy = fechaLocal();
@@ -52,15 +55,22 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
   const [error, setError] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
   const [abierta, setAbierta] = useState<VentaRegistrada | null>(null);
+  const [referencia, setReferencia] = useState('');
+  const admin = perfil.rol === 'admin';
 
   async function buscar(e?: FormEvent) {
     e?.preventDefault();
     if (desde > hasta) return setError('"Desde" debe ser antes de "Hasta".');
+    if (tipo === 'referencias' && !referencia.trim()) return setError('Escribe el número de referencia (completo o una parte).');
     if (diasEntre(desde, hasta) > DIAS_MAXIMOS) return setError(`Busca máximo ${DIAS_MAXIMOS} días a la vez.`);
     setError(null);
     setBuscando(true);
     try {
-      if (tipo === 'ventas') {
+      if (tipo === 'referencias') {
+        if (!admin) return;
+        const s = await getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '>=', desde), where('fechaDia', '<=', hasta), limit(MAX_LECTURAS)));
+        setRes({ tipo, datos: s.docs.map(d => d.data() as VentaRegistrada) });
+      } else if (tipo === 'ventas') {
         const s = await getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '>=', desde), where('fechaDia', '<=', hasta), limit(MAX_LECTURAS)));
         setRes({ tipo, datos: s.docs.map(d => d.data() as VentaRegistrada) });
       } else if (tipo === 'cambios') {
@@ -100,7 +110,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
       </div>
       {perfil.rol === 'admin' && <AvisoDobles perfil={perfil} />}
       <nav className="pestanas" aria-label="Tipo de documento">
-        {(Object.keys(TIPOS_DOCUMENTO) as TipoDocumento[]).map(t => (
+        {(Object.keys(TIPOS_DOCUMENTO) as TipoDocumento[]).filter(t => admin || !SOLO_ADMIN.includes(t)).map(t => (
           <button key={t} className={tipo === t ? 'nav-boton activo' : 'nav-boton'} onClick={() => { setTipo(t); setRes(null); }}>{TIPOS_DOCUMENTO[t]}</button>
         ))}
       </nav>
@@ -108,11 +118,14 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
       {tipo !== 'saldos' && <form className="filtros-estadisticas" onSubmit={buscar}>
         <label className="campo"><span>Desde</span><input type="date" value={desde} max={hasta} onChange={e => setDesde(e.target.value)} /></label>
         <label className="campo"><span>Hasta</span><input type="date" value={hasta} max={hoy} onChange={e => setHasta(e.target.value)} /></label>
+        {tipo === 'referencias' && (
+          <label className="campo"><span>Número de referencia</span><input type="search" inputMode="numeric" value={referencia} onChange={e => setReferencia(e.target.value)} placeholder="Completo o una parte (ej. 4821)" autoFocus /></label>
+        )}
         <button className="btn primario" type="submit" disabled={buscando}>{buscando ? 'Buscando…' : 'Buscar'}</button>
       </form>}
       {error && <p className="error">{error}</p>}
       {res?.tipo === 'reportes' && <Reportes ventas={res.ventas} turnos={res.turnos} desde={desde} hasta={hasta} />}
-      {res && res.tipo !== 'reportes' && (
+      {res && res.tipo !== 'reportes' && res.tipo !== 'referencias' && (
         <div className="filtros-documentos">
           <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />
           {tipo === 'ventas' && (
@@ -160,6 +173,36 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
           )}
         </>
       )}
+
+      {res?.tipo === 'referencias' && admin && (() => {
+        const lista = buscarReferencias(res.datos, referencia);
+        return (
+          <>
+            <p className="muted">{lista.length === 1 ? '1 pago encontrado' : `${lista.length} pagos encontrados`} con «{referencia.trim()}» del {desde} al {hasta}. Toca uno para abrir el ticket.</p>
+            {!lista.length ? <p className="muted vacio">Ningún pago lleva esa referencia en esas fechas.</p> : (
+              <div className="tabla-scroll">
+                <table className="tabla">
+                  <thead><tr><th>Referencia</th><th>Forma de pago</th><th className="num">Monto</th><th>Folio</th><th>Fecha</th><th>Caja</th><th>Cliente</th><th>Cobró</th></tr></thead>
+                  <tbody>
+                    {lista.map((x, i) => (
+                      <tr key={`${x.venta.folio}-${i}`} className="fila-clic" tabIndex={0} onClick={() => setAbierta(x.venta)} onKeyDown={e => { if (e.key === 'Enter') setAbierta(x.venta); }}>
+                        <td className="mono"><strong>{x.referencia}</strong></td>
+                        <td>{nombreMetodo(x.metodo)}</td>
+                        <td className="num"><strong>{dinero(x.monto)}</strong></td>
+                        <td className="mono">{x.venta.folio}{x.venta.estado === 'cancelada' && <span className="chip agotado bloque-izq">Cancelada</span>}</td>
+                        <td>{fechaTicket(x.venta.fechaLocal)}</td>
+                        <td>{nombreCaja(x.venta.caja)}</td>
+                        <td>{x.venta.cliente.nombre}</td>
+                        <td className="small">{x.venta.cobradoPor?.nombre}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {res?.tipo === 'cambios' && (() => {
         const lista = filtrarCambios(res.datos, texto);
@@ -231,7 +274,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
           venta={abierta}
           perfil={perfil}
           hoy={hoy}
-          onCambio={v => { setAbierta(v); setRes(r => (r?.tipo === 'ventas' ? { ...r, datos: r.datos.map(x => (x.folio === v.folio ? v : x)) } : r)); }}
+          onCambio={v => { setAbierta(v); setRes(r => (r?.tipo === 'ventas' || r?.tipo === 'referencias' ? { ...r, datos: r.datos.map(x => (x.folio === v.folio ? v : x)) } : r)); }}
           onCerrar={() => setAbierta(null)}
         />
       )}
