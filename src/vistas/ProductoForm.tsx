@@ -165,7 +165,7 @@ export function ProductoForm({
         return;
       }
     }
-    const r = validarBorrador(b, catalogo, producto?.id);
+    const r = validarBorrador(b, catalogo, producto?.id, producto?.codigo);
     // Al pasar a "Mostrar en catálogo" (algo que era solo de tienda o es nuevo) se pide al menos una foto.
     if (r.ok && b.mostrarEnCatalogo && !producto?.mostrarEnCatalogo && !b.galeria.length) {
       setError('Para mostrarlo en el catálogo sube al menos una foto.');

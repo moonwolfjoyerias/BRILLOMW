@@ -1966,3 +1966,17 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .borrar-sin-cuenta .texto-peligro { color: var(--danger); font-weight: 600; }
 .modal .lista-borrar { max-height: 220px; overflow: auto; margin: 6px 0 12px; padding-left: 20px; }
 .vista-arbol .aviso-ocultas { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* Índice del catálogo y productos duplicados (Admin) */
+.aviso-indice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; background: rgba(46, 160, 90, .12); }
+.aviso-indice.error-indice { background: rgba(200, 60, 60, .14); color: var(--mw-danger, #a8322d); font-weight: 500; }
+.grupo-duplicado { border-top: 1px solid var(--mw-border); padding: 12px 0; }
+.grupo-duplicado h3 { margin: 0 0 8px; }
+.duplicados-lado { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.duplicado-ficha { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--mw-border); border-radius: 12px; padding: 10px 12px; cursor: pointer; min-width: 0; }
+.duplicado-ficha.queda { border-color: rgba(46, 160, 90, .7); background: rgba(46, 160, 90, .06); }
+.duplicado-ficha .datos { margin: 0; }
+.duplicado-ficha dd { overflow-wrap: anywhere; }
+.duplicado-elegir { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.duplicado-final { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 10px 0 4px; }
+.campo-mini { margin: 0; max-width: 140px; }

@@ -19,7 +19,7 @@ import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { fechaTicket, renglonPieza, alfabetico } from '../venta/ticketFormato';
 import { doc, getDoc } from '../datos/firestore';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo, normalCodigo } from '../pagina/codigoProducto';
 import type { ResultadoPromos } from '../promociones/modelo';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -28,8 +28,8 @@ const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLower
 
 /** Productos con ese código exacto (lo que lleva el QR). Normalmente uno; si se repite, se pregunta cuál. */
 export const porCodigo = (productos: Producto[], codigo: string) => {
-  const c = normal(codigo);
-  return c ? productos.filter(p => codigosDe(p).some(x => normal(x) === c)) : [];
+  const c = normalCodigo(codigo);
+  return c ? productos.filter(p => codigosDe(p).some(x => normalCodigo(x) === c)) : [];
 };
 
 /** Productos cuyo nombre (o código) tiene todas las palabras escritas. Máximo `limite`. */

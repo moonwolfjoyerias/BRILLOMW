@@ -102,7 +102,7 @@ async function escribirCarga(
     ahora: Date; fecha: string; perfil: PerfilUsuario; equipo: string; alAvanzar: (a: Avance) => void; accion: string;
   }
 ): Promise<ResultadoCarga> {
-  const { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar } = ctx;
+  const { partes, resumen, bytesParte, ahora, perfil, equipo, alAvanzar } = ctx;
 
   if (partes) {
     const crece = new Map(bytesParte);
@@ -173,9 +173,10 @@ async function escribirCarga(
 
   const nuevos = okEscrituras.filter(e => e.nuevo).length;
   const actualizados = okEscrituras.length - nuevos;
-  // Todo lo importado ya está en el resumen: la página no necesita volver a
-  // leer estos productos uno por uno (solo lo cambiado DESPUÉS de esta hora).
-  if (partes) await setDoc(doc(db, 'catalogoMeta', 'resumen'), { generadoEn: fecha }, { merge: true }).catch(() => {});
+  // generadoEn NO se mueve aquí: lo que el resumen no tenga (por ejemplo,
+  // productos dados de alta desde el portal) solo se ve por la consulta de
+  // "lo nuevo desde generadoEn". Solo la revisión completa del índice
+  // (pagina/revisarIndice.ts) lo mueve, y solo si terminó sin errores.
   const reg = nuevoRegistroActividad(perfil, 'stock', ctx.accion, conOrigen(`Carga masiva de inventario${ctx.accion === 'importar_machote' ? ' (machote con variantes)' : ''}: ${nuevos} productos nuevos, ${actualizados} actualizados`, equipo), equipo, ahora);
   await setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
   return { ok: true, nuevos, actualizados, fallidos };

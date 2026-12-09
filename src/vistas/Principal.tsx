@@ -2,6 +2,7 @@ import { BotonRegresarInventario } from './RegresarInventario';
 import { TarjetasRegalo } from './TarjetasRegalo';
 import { escucharSaldoCuenta } from '../venta/saldoCuenta';
 import { BotonImportarAronium } from './ImportarAronium';
+import { AvisoIndice, BotonesIndice, useRevisionDiaria } from './IndiceCatalogo';
 import { puedeMoverStock } from '../stock/acciones';
 import { claveFotoInterna, useFotoPerfil } from '../personas/fotos';
 import { Campana } from './Campana';
@@ -136,6 +137,7 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
         <div className="acciones-encabezado">
           {puedeMoverStock(perfil) && <BotonImportarAronium perfil={perfil} />}
           {perfil.rol !== 'staff' && <BotonRegresarInventario perfil={perfil} />}
+          <BotonesIndice perfil={perfil} />
         </div>
       </div>
       {opciones.length > 1 && (
@@ -171,6 +173,8 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useEffect(() => escucharSaldoCuenta(db), []);
   // Compras de BRILLO → puntos del árbol y constancia (desde la quincena del 1 de diciembre).
   usePuntosBrillo(perfil);
+  // Índice del catálogo: revisión completa una vez al día al abrir (solo Admin).
+  useRevisionDiaria(perfil);
   // Resúmenes de equipo (segundo plano): si alguno se recorta, se anota en Actividad a su nombre.
   useEffect(() => {
     fijarRegistroResumenes(registroConPerfil(db, perfil));
@@ -272,6 +276,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           <div className="menu-grupo menu-pie">{boton({ id: 'cuenta', nombre: 'Mi cuenta' })}</div>
         </nav>
         <main className="contenido">
+          <AvisoIndice perfil={perfil} />
           {seccion === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
           {seccion === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
           {seccion === 'cuenta' && <MiCuenta perfil={perfil} />}

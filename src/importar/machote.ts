@@ -21,6 +21,7 @@ import type { Celda, Hoja } from '../exportar/xlsx';
 import type { ValorLeido } from '../exportar/leerXlsx';
 import { CATEGORIAS, COLORES_ORO, MATERIALES, descuentoSugerido } from '../pagina/opciones';
 import type { Material, Producto, VarianteProducto } from '../pagina/producto';
+import { quitarPrefijoAim } from '../pagina/codigoProducto';
 
 /** Columnas del machote, en orden. `*` = obligatoria. */
 export const COLUMNAS_MACHOTE = [
@@ -178,7 +179,7 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     const dato = (c: Clave) => { const i = col.get(c); return i === undefined ? '' : txt(f[i]); };
     if (COLUMNAS_MACHOTE.every(c => !dato(c.clave))) return; // renglón vacío
     const r = `Renglón ${renglon}`;
-    const codigo = dato('codigo');
+    const codigo = quitarPrefijoAim(dato('codigo'));
     if (!codigo) { errores.push(`${r}: falta el código del producto.`); return; }
     if (/^EJEMPLO/i.test(codigo)) { errores.push(`${r}: es un renglón de ejemplo. Bórralo antes de subir el archivo.`); return; }
     if (/^\d+(\.\d+)?E[+-]?\d+$/i.test(codigo)) { errores.push(`${r}: el código "${codigo}" lo dañó Excel. Escríbelo otra vez como texto.`); return; }
@@ -199,7 +200,7 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     if (existencia === null) errores.push(`${r}: falta la existencia.`);
     else if (!(Number.isInteger(existencia) && existencia >= 0)) errores.push(`${r}: la existencia "${dato('existencia')}" debe ser un número entero, 0 o más.`);
 
-    const variante: VarianteMachote = { renglon, color: dato('color'), talla: dato('talla'), existencia: existencia && existencia > 0 ? existencia : 0, codigo: dato('codigoVariante') };
+    const variante: VarianteMachote = { renglon, color: dato('color'), talla: dato('talla'), existencia: existencia && existencia > 0 ? existencia : 0, codigo: quitarPrefijoAim(dato('codigoVariante')) };
     if (variante.codigo) {
       const antes = codigosVariante.get(clave(variante.codigo));
       if (antes) errores.push(`${r}: el código de variante "${variante.codigo}" ya está en el renglón ${antes}.`);

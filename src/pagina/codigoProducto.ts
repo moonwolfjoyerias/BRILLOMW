@@ -28,12 +28,25 @@ const MATERIAL_FINAL: [string, Material][] = [
   ['CM', 'oro-laminado']
 ];
 
-/** El código como se guarda: sin espacios y en mayúsculas. Si el QR trae una liga, su última parte. */
+/**
+ * Prefijo de símbolo AIM que algunos lectores ponen antes del código
+ * ("]C1" = Code 128, "]Q1" = QR…): no es parte del código.
+ */
+const PREFIJO_AIM = /^\][A-Za-z][0-9]/;
+export const quitarPrefijoAim = (texto: string) => texto.trim().replace(PREFIJO_AIM, '');
+
+/** El código como se guarda: sin prefijo del lector, sin espacios y en mayúsculas. Si el QR trae una liga, su última parte. */
 export function limpiarCodigo(texto: string): string {
-  let t = texto.trim();
+  let t = quitarPrefijoAim(texto);
   if (/^https?:\/\//i.test(t)) t = t.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() ?? '';
   return t.replace(/\s+/g, '').toUpperCase();
 }
+
+/** Para comparar códigos: sin prefijo del lector, sin espacios y sin distinguir mayúsculas. */
+export const normalCodigo = (c: string) => quitarPrefijoAim(c).toLowerCase().replace(/\s+/g, '');
+
+/** ¿El código guardado trae el prefijo del lector? */
+export const tienePrefijoAim = (c: string) => PREFIJO_AIM.test(c.trim());
 
 export interface DatosCodigo {
   codigo: string;

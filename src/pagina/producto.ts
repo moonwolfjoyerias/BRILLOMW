@@ -4,6 +4,8 @@
 // si la página cambia su forma, este archivo se ajusta a ella, nunca al revés.
 
 /** Mismas claves que DESCUENTOS_POR_MATERIAL en js/catalogo-modelo.js. */
+import { normalCodigo } from './codigoProducto';
+
 export type Material =
   | 'oro-laminado'
   | 'acero-inoxidable'
@@ -170,7 +172,6 @@ export function etiquetaVariante(v: Pick<VarianteProducto, 'color' | 'talla'>): 
   return [v.color, v.talla].filter(Boolean).join(' · ') || 'Única';
 }
 
-const normalCodigo = (c: string) => c.trim().toLowerCase().replace(/\s+/g, '');
 
 /** Todos los códigos del artículo: principal, adicionales y de sus variantes. */
 export function codigosDe(p: Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>): string[] {

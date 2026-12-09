@@ -14,6 +14,7 @@
 //   acero, "NO COMISIONABLE" no cuenta para comisiones, "reparaciones" =
 //   servicio, "otro" = otros.
 import type { Material, Producto } from '../pagina/producto';
+import { quitarPrefijoAim } from '../pagina/codigoProducto';
 
 export interface FilaAronium {
   /** Renglón del archivo (1 = primer producto), para los avisos. */
@@ -95,7 +96,7 @@ export function leerInventario(texto: string): { filas: FilaAronium[] } | { erro
   tabla.slice(1).forEach((f, i) => {
     const nombre = dato(f, 'Name');
     if (!nombre) return;
-    const crudo = dato(f, 'SKU') || dato(f, 'Barcode');
+    const crudo = quitarPrefijoAim(dato(f, 'SKU') || dato(f, 'Barcode'));
     const danado = crudo && codigoInservible(crudo) ? crudo : '';
     const codigo = danado ? '' : crudo;
     const cantidadOriginal = numero(dato(f, 'Quantity'));

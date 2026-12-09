@@ -4,6 +4,7 @@
 // tocan Firebase, para poder probarlas.
 import type { FotoProducto, Material, Producto, VarianteProducto } from './producto';
 import { subcategoriaParaGuardar } from './subcategoria';
+import { normalCodigo, quitarPrefijoAim } from './codigoProducto';
 
 /** Lo que se captura en el formulario. */
 export interface BorradorProducto {
@@ -105,7 +106,6 @@ export type ResultadoValidacion = { ok: true; datos: DatosProducto } | { ok: fal
 /** Separa los códigos adicionales escritos (coma, punto y coma, espacio o renglón). */
 export const separarCodigos = (texto: string) => [...new Set(texto.split(/[\s,;]+/).map(c => c.trim()).filter(Boolean))];
 
-const normalCodigo = (c: string) => c.trim().toLowerCase().replace(/\s+/g, '');
 type ConCodigos = { id: string; codigo: string; codigosExtra?: string[]; variantes?: { codigo?: string }[] };
 
 /**
@@ -125,7 +125,9 @@ export function productoConCodigo<T extends ConCodigos>(catalogo: T[], codigo: s
 export function validarBorrador(
   b: BorradorProducto,
   catalogo: (ConCodigos & { nombre: string })[] = [],
-  idEditando?: string
+  idEditando?: string,
+  /** Código guardado del producto que se edita: si no se cambió, se deja tal cual (no se limpia solo). */
+  codigoGuardado?: string
 ): ResultadoValidacion {
   const nombre = b.nombre.trim();
   const descripcion = b.descripcion.trim();
@@ -166,13 +168,16 @@ export function validarBorrador(
     // Si se quitó la foto que tenía asignada, la variante vuelve a usar la principal.
     // 'propia' = la variante tiene su propia foto (productosFotosVariantes), aparte de la galería.
     fotoId: v.fotoId === 'propia' ? 'propia' : v.fotoId && idsFotos.has(v.fotoId) ? v.fotoId : null,
-    ...((v.codigo ?? '').trim() ? { codigo: (v.codigo ?? '').trim() } : {})
+    ...(quitarPrefijoAim(v.codigo ?? '') ? { codigo: quitarPrefijoAim(v.codigo ?? '') } : {})
   }));
+  // Lo escrito o escaneado se guarda sin el prefijo del lector ("]C1"); el
+  // código ya guardado que no se tocó se queda como está.
+  const codigo = codigoGuardado !== undefined && b.codigo.trim() === codigoGuardado.trim() ? b.codigo.trim() : quitarPrefijoAim(b.codigo);
 
   return {
     ok: true,
     datos: {
-      codigosExtra: separarCodigos(b.codigosExtra ?? ''),
+      codigosExtra: separarCodigos(b.codigosExtra ?? '').map(quitarPrefijoAim).filter(Boolean),
       nombre,
       nombreNoem: b.nombreNoem.trim(),
       // Al guardar desde el formulario ya se revisó el nombre público.
@@ -182,7 +187,7 @@ export function validarBorrador(
       categoria: b.categoria,
       subcategoria: subcategoriaParaGuardar(b.categoria, b.subcategoria),
       calidad: 'premium',
-      codigo: b.codigo.trim(),
+      codigo,
       // Exhibidores no llevan color de oro (igual que la página).
       colorOro: b.material === 'exhibidores' ? '' : b.colorOro,
       variantes,
