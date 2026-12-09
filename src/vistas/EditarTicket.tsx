@@ -113,9 +113,11 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
 
           <fieldset className="editar-seccion">
             <legend>Cliente</legend>
-            <p className="muted small">¿El ticket quedó a nombre de otra persona? Cámbialo aquí: busca a la emprendedora o líder, o pásalo a público general. Los precios se recalculan con su descuento.</p>
+            <p className="muted small">{cambioFisico
+              ? '¿El ticket quedó a nombre de otra persona? Elige a la emprendedora o líder correcta: se conservarán las piezas del cambio físico.'
+              : '¿El ticket quedó a nombre de otra persona? Cámbialo aquí: busca a la emprendedora o líder, o pásalo a público general. Los precios se recalculan con su descuento.'}</p>
             <p><strong>{cliente.nombre}</strong> <span className="muted small">{cliente.tipo === 'publico' ? 'Público general' : cliente.sinAlta ? 'Mayoreo sin alta' : cliente.tipo === 'lider' ? 'Líder' : 'Emprendedora'}</span>
-              {cliente.tipo !== 'publico' && <button type="button" className="btn mini" onClick={() => setCliente(PUBLICO_GENERAL)}>Cambiar a público general</button>}
+              {cliente.tipo !== 'publico' && !cambioFisico && <button type="button" className="btn mini" onClick={() => setCliente(PUBLICO_GENERAL)}>Cambiar a público general</button>}
             </p>
             <input value={buscaCliente} onChange={e => setBuscaCliente(e.target.value)} placeholder="Cambiar cliente: escribe el nombre o la membresía (MW0001)" aria-label="Buscar emprendedora o líder" />
             {clientes.length > 0 && (
@@ -132,7 +134,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
           {cambioFisico && (
             <fieldset className="editar-seccion">
               <legend>Cambio físico</legend>
-              <p className="muted small">Quita las piezas que se registraron de más. Si alguna ya regresó al inventario, también se corregirá esa existencia.</p>
+              <p className="muted small">Puedes cambiar a otra emprendedora o líder y conservar este cambio físico. Quita solo las piezas que se registraron de más; si alguna ya regresó al inventario, también se corregirá esa existencia.</p>
               <ul className="lista-editar">
                 {cambioFisico.piezas.map(p => {
                   const yaRegresada = piezasYaRegresadas(venta.cambioFisico!).some(r => r.clave === p.clave);

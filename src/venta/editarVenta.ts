@@ -18,7 +18,7 @@ import { avisarCompra } from '../compras/avisoCompra';
 import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
 import { calcularTotales, llevaReferencia, nombreMetodo, normalizarReferencia, type ClienteVenta, type LineaCarrito, type PagoRegistrado } from './carrito';
 import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte } from '../caja/turno';
-import { COL_CAMBIOS, COL_SALDOS, COL_SALDO_MOVIMIENTOS, piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta } from './cambios';
+import { COL_CAMBIOS, COL_SALDOS, COL_SALDO_MOVIMIENTOS, piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta, type CambioFisico } from './cambios';
 import { COL_GARANTIAS, type Garantia } from './garantias';
 import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket, type ResumenTicket } from './historial';
 import { COLECCION_REFERENCIAS, COLECCION_VENTAS, lineasVendidas, type LineaVendida, type VentaRegistrada } from './registrarVenta';
@@ -85,6 +85,20 @@ export function saldoDeTicket(pagos: Pick<PagoRegistrado, 'metodo' | 'monto'>[],
   const usado = Math.round(pagos.filter(p => p.metodo === 'saldo_favor').reduce((t, p) => t + p.monto, 0) * 100) / 100;
   const guardado = Math.round(((Number(cambioFisico?.aSaldo) || 0) + (Number(excedente) || 0)) * 100) / 100;
   return { usado, guardado };
+}
+
+export function datosCambioFisicoEditado(
+  cliente: ClienteVenta,
+  cambioFisico: CambioEnVenta,
+  actualizadoEn: string
+): Pick<CambioFisico, 'personaId' | 'cliente' | 'piezas' | 'actualizadoEn'> {
+  if (cliente.tipo === 'publico' || !cliente.personaId) throw new Error('El cambio físico debe quedar ligado a una emprendedora o líder.');
+  return {
+    personaId: cliente.personaId,
+    cliente,
+    piezas: cambioFisico.piezas,
+    actualizadoEn
+  };
 }
 
 /** Piezas que regresan (+) o salen (−) del inventario por la edición, por producto|variante. */
@@ -209,6 +223,9 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       let cambioFisico = bloqueo ? v.cambioFisico : ('cambioFisico' in e ? e.cambioFisico ?? undefined : v.cambioFisico);
       if (!bloqueo && v.cambioFisico && !cambioFisico) throw new ErrorEdicion('El cambio físico debe conservarse; puedes quitar piezas que se registraron de más.');
       if (!bloqueo && !v.cambioFisico && cambioFisico) throw new ErrorEdicion('No se puede agregar un cambio físico a un ticket ya cobrado.');
+      if (!bloqueo && cambioFisico && (cliente.tipo === 'publico' || !cliente.personaId)) {
+        throw new ErrorEdicion('El ticket tiene un cambio físico; debe quedar a nombre de una emprendedora o líder.');
+      }
       if (!bloqueo && v.cambioFisico && cambioFisico) {
         const originales = new Set(v.cambioFisico.piezas.map(p => p.clave));
         const claves = cambioFisico.piezas.map(p => p.clave);
@@ -279,7 +296,12 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       const ahora = new Date();
       const piezasCambioCambio = !!v.cambioFisico && !!cambioFisico &&
         JSON.stringify(v.cambioFisico.piezas.map(p => p.clave)) !== JSON.stringify(cambioFisico.piezas.map(p => p.clave));
-      const cambioRef = piezasCambioCambio && v.cambioFisico ? doc(db, COL_CAMBIOS, v.cambioFisico.id) : null;
+      const personaAntes = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
+      const personaDespues = cliente.tipo !== 'publico' ? cliente.personaId : null;
+      const cambiaPersonaCambio = personaAntes !== personaDespues;
+      const cambioRef = v.cambioFisico && cambioFisico && (piezasCambioCambio || cambiaPersonaCambio)
+        ? doc(db, COL_CAMBIOS, v.cambioFisico.id)
+        : null;
       const cambioSnap = cambioRef ? await tx.get(cambioRef) : null;
       if (cambioSnap && (!cambioSnap.exists() || cambioSnap.data().estado !== 'cerrado' || cambioSnap.data().folioVenta !== folio)) {
         throw new ErrorEdicion('No se pudo actualizar el registro del cambio físico. Revisa su estado e inténtalo de nuevo.');
@@ -290,8 +312,6 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         const r = await tx.get(doc(db, COLECCION_REFERENCIAS, clavePago(p)));
         if (r.exists()) throw new ErrorEdicion(`La referencia ${p.referencia} ya se registró antes (folio ${String(r.data().folio ?? '?')}).`);
       }
-      const personaAntes = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
-      const personaDespues = cliente.tipo !== 'publico' ? cliente.personaId : null;
       const refIndice = (pid: string) => doc(db, COL_TICKETS_PERSONA, idIndicePersona(pid, v.fechaDia));
       const indices = new Map<string, ResumenTicket[]>();
       for (const pid of new Set([personaAntes, personaDespues].filter(Boolean) as string[])) {
@@ -395,7 +415,7 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
         else tx.set(doc(db, COL_GARANTIAS, g.folio), { ...actual, cambios, estado: cambios.length >= 2 ? 'terminada' : 'abierta' });
       }
       if (cambioRef && cambioSnap?.exists() && cambioFisico) {
-        tx.update(cambioRef, { piezas: cambioFisico.piezas, actualizadoEn: ahora.toISOString() });
+        tx.update(cambioRef, datosCambioFisicoEditado(cliente, cambioFisico, ahora.toISOString()));
       }
       if (turnoRef && turnoSnap?.exists()) {
         tx.update(turnoRef, { numAjustesVenta: (Number(turnoSnap.data().numAjustesVenta) || 0) + 1 });

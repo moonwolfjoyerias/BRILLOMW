@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { diferenciaCorteVenta, diferenciaPiezas, promosEdicion, saldoDeTicket, soloComentarios } from './editarVenta';
+import { datosCambioFisicoEditado, diferenciaCorteVenta, diferenciaPiezas, promosEdicion, saldoDeTicket, soloComentarios } from './editarVenta';
+import type { ClienteVenta } from './carrito';
+import type { PiezaCambio } from './cambios';
 import type { LineaVendida, VentaRegistrada } from './registrarVenta';
 
 const l = (productoId: string, varianteId: string, cantidad: number, esServicio = false) => ({ productoId, varianteId, cantidad, esServicio }) as LineaVendida;
@@ -41,6 +43,25 @@ describe('promosEdicion y saldoDeTicket', () => {
   });
   it('saldo usado y guardado del ticket', () => {
     expect(saldoDeTicket([{ metodo: 'saldo_favor', monto: 30 }, { metodo: 'efectivo', monto: 10 }], { aSaldo: 5 }, 2.5)).toEqual({ usado: 30, guardado: 7.5 });
+  });
+});
+
+describe('datosCambioFisicoEditado', () => {
+  it('reasigna el cambio a otra e/l sin quitar las piezas físicas', () => {
+    const cliente: ClienteVenta = { tipo: 'lider', personaId: 'nueva', nombre: 'Luz', membresia: null };
+    const piezas: PiezaCambio[] = [{
+      clave: 'anillo|7|1', productoId: 'anillo', varianteId: '7', codigo: 'AN-1',
+      nombre: 'Anillo', categoria: 'anillos', colorOro: 'Dorado', variante: '7',
+      precioEtiqueta: 250, descuento: 0, valor: 250
+    }];
+    expect(datosCambioFisicoEditado(cliente, {
+      id: 'cambio-1', piezas, valor: 250, usado: 200, aSaldo: 50, regresado: null
+    }, 'ahora')).toEqual({
+      personaId: 'nueva',
+      cliente,
+      piezas,
+      actualizadoEn: 'ahora'
+    });
   });
 });
 
