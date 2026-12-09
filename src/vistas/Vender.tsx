@@ -103,6 +103,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const setCambio = cambiarVenta('cambio');
   const setCupones = cambiarVenta('cupones');
   const [aviso, setAviso] = useState<string | null>(null);
+  const [reasignandoCambio, setReasignandoCambio] = useState(false);
+  const reasignacionEnCurso = useRef(false);
   const [cobrando, setCobrando] = useState(false);
   const [revisionPrecios, setRevisionPrecios] = useState<PrecioDesactualizado[] | null>(null);
   const [ticket, setTicket] = useState<VentaRegistrada | null>(null);
@@ -163,29 +165,42 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const aFavor = cambio ? valorCambio(cambio.piezas) : 0;
   const hayVenta = carrito.length > 0 || !!cambio;
 
-  /**
-   * El cambio físico es de una persona: si cambia la clienta, se suelta (sigue
-   * abierto, se retoma después). Si se armó ANTES de elegir a la e/l (sin
-   * guardar todavía), se queda en la venta y se guarda a nombre de la e/l que se elija.
-   */
-  function cambiarCliente(c: ClienteVenta) {
-    if (cambio && !cambio.id) {
-      if (c.personaId && c.tipo !== 'publico') {
-        const piezas = cambio.piezas;
-        void guardarCambio(db, { id: null, cliente: c, piezas }, perfil, equipoActual()).then(r => {
-          if (r.error) setAviso(`No se pudo guardar el cambio físico a nombre de ${c.nombre}: ${r.error}`);
-          else setCambio({ id: r.id, piezas });
-        });
-      }
-    } else if (cambio && c.personaId !== cliente.personaId) setCambio(null);
+  async function cambiarCliente(c: ClienteVenta): Promise<boolean> {
+    if (reasignacionEnCurso.current) {
+      setAviso('Espera a que termine de reasignarse el cambio físico.');
+      return false;
+    }
     // Un segundo cambio es de la clienta del certificado; un primer cambio
     // toma los precios del cliente que se elija (con su descuento si es e/l).
     if (carrito.some(l => l.garantia?.numero === 2) && c.personaId !== cliente.personaId) {
       setAviso('Hay un segundo cambio de garantía en la venta: es de la clienta del certificado. Quítalo antes de cambiar de cliente.');
-      return;
+      return false;
+    }
+    if (cambio && c.personaId !== cliente.personaId) {
+      if (c.personaId && c.tipo !== 'publico') {
+        reasignacionEnCurso.current = true;
+        setReasignandoCambio(true);
+        setAviso(`Reasignando el cambio físico a ${c.nombre}; se conservarán sus piezas…`);
+        try {
+          const r = await guardarCambio(db, { id: cambio.id, cliente: c, piezas: cambio.piezas }, perfil, equipoActual());
+          if (r.error) {
+            setAviso(`No se pudo reasignar el cambio físico a ${c.nombre}: ${r.error}`);
+            return false;
+          }
+          setCambio({ id: r.id, piezas: cambio.piezas });
+          setAviso(`Cambio físico reasignado a ${c.nombre}; se conservaron sus ${cambio.piezas.length} pieza(s).`);
+        } finally {
+          reasignacionEnCurso.current = false;
+          setReasignandoCambio(false);
+        }
+      } else if (cambio.id) {
+        setCambio(null);
+        setAviso(`El cambio físico sigue abierto para ${cliente.nombre}; puedes retomarlo desde “Cambios abiertos”.`);
+      }
     }
     setCliente(c);
     if (carrito.some(l => l.garantia)) setCarrito(cs => repartirGarantias(cs.map(l => garantiaParaCliente(l, c, productos))));
+    return true;
   }
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const personasCaja = usePersonas();
@@ -195,8 +210,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
     const r = personaDeTarjeta(personasCaja.personas, texto);
     if (!r) return;
     if ('error' in r) { setAviso(r.error); return; }
-    cambiarCliente(clienteDesdePersona(r.persona, nombreCompleto(r.persona)));
-    setAviso(`Clienta: ${nombreCompleto(r.persona)} (${r.persona.usuario}) — precio de ${r.persona.tipo === 'lider' ? 'líder' : 'emprendedora'}.`);
+    void cambiarCliente(clienteDesdePersona(r.persona, nombreCompleto(r.persona))).then(cambioCliente => {
+      if (cambioCliente) setAviso(`Clienta: ${nombreCompleto(r.persona)} (${r.persona.usuario}) — precio de ${r.persona.tipo === 'lider' ? 'líder' : 'emprendedora'}.`);
+    });
   }
 
   function elegirCaja(c: IdCaja) {
@@ -248,7 +264,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         const piezas = v.carrito.reduce((s, l) => s + l.cantidad, 0);
         return (
           <span key={v.id} className={v.id === ventas.activaId ? 'pestana-venta activa' : 'pestana-venta'}>
-            <button className="pestana-elegir" onClick={() => { ventas.elegir(v.id); setAviso(null); }} aria-current={v.id === ventas.activaId ? 'page' : undefined}>
+            <button className="pestana-elegir" disabled={reasignandoCambio} onClick={() => { ventas.elegir(v.id); setAviso(null); }} aria-current={v.id === ventas.activaId ? 'page' : undefined}>
               <span className="pestana-nombre">{nombrePestana(v, i)}</span>
               {(piezas > 0 || v.cambio) && <span className="pestana-cuenta">{piezas}{v.cambio ? ' + cambio' : ''}</span>}
             </button>
@@ -256,6 +272,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <button
                 className="pestana-cerrar"
                 aria-label={`Cerrar ${nombrePestana(v, i)}`}
+                disabled={reasignandoCambio}
                 onClick={() => {
                   if (tieneAlgo(v) && !window.confirm(`¿Cerrar "${nombrePestana(v, i)}"? Se quitan sus artículos${v.cambio?.id ? ' (su cambio físico sigue guardado en "Cambios abiertos")' : ''}.`)) return;
                   ventas.cerrar(v.id);
@@ -267,7 +284,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           </span>
         );
       })}
-      <button className="btn mini pestana-nueva" onClick={() => { ventas.nueva(); setAviso(null); }}>+ Nueva venta</button>
+      <button className="btn mini pestana-nueva" disabled={reasignandoCambio} onClick={() => { ventas.nueva(); setAviso(null); }}>+ Nueva venta</button>
     </nav>
   );
 
@@ -330,7 +347,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
             </section>
           </div>
           <div className="panel-venta">
-            <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} />
+            <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} deshabilitado={reasignandoCambio} />
             {aviso && <p className="error" role="alert">{aviso}</p>}
             {cambio && (
               <p className="nota-apartado small">
@@ -384,22 +401,22 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               )}
             </dl>
             <AccionesModal>
-              <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta}>
+              <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta || reasignandoCambio}>
                 Vaciar
               </button>
-              <button className="btn primario cobrar" onClick={() => (cambio && !cambio.id ? setAviso('El cambio físico todavía no tiene dueña: elige a la emprendedora o líder antes de cobrar.') : setCobrando(true))} disabled={!hayVenta}>
+              <button className="btn primario cobrar" onClick={() => (cambio && !cambio.id ? setAviso('El cambio físico todavía no tiene dueña: elige a la emprendedora o líder antes de cobrar.') : setCobrando(true))} disabled={!hayVenta || reasignandoCambio}>
                 Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
               </button>
             </AccionesModal>
             <div className="acciones-caja-mosaico">
               <span className="titulo-grupo">Cambios y garantías</span>
-              <button className="btn-mosaico" title={!cliente.personaId ? 'Puedes armarlo antes y elegir después a la emprendedora o líder' : undefined} onClick={() => setExtra('cambio')}>
+              <button className="btn-mosaico" disabled={reasignandoCambio} title={!cliente.personaId ? 'Puedes armarlo antes y elegir después a la emprendedora o líder' : undefined} onClick={() => setExtra('cambio')}>
                 <Icono d="M4 7h11l-3-3M20 17H9l3 3" /> <span>Cambio físico</span>{cambio && <small>{dinero(aFavor)}</small>}
               </button>
-              <button className="btn-mosaico" onClick={() => setExtra('abiertos')}>
+              <button className="btn-mosaico" disabled={reasignandoCambio} onClick={() => setExtra('abiertos')}>
                 <Icono d="M4 6h16M4 12h16M4 18h10" /> <span>Cambios abiertos</span>{cambiosAbiertos?.length ? <small>{cambiosAbiertos.length}</small> : null}
               </button>
-              <button className="btn-mosaico" onClick={() => setExtra('garantia')}>
+              <button className="btn-mosaico" disabled={reasignandoCambio} onClick={() => setExtra('garantia')}>
                 <Icono d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z" /> <span>Garantía</span>
               </button>
               <button className="btn-mosaico" onClick={() => setExtra('regresar')}>
@@ -475,7 +492,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         </nav>
         <label className="campo-en-linea">
           <span>Este equipo es</span>
-          <select value={caja} onChange={e => elegirCaja(e.target.value as IdCaja)}>
+          <select value={caja} disabled={reasignandoCambio} onChange={e => elegirCaja(e.target.value as IdCaja)}>
             {CAJAS.map(c => (
               <option key={c.id} value={c.id}>{c.nombre}</option>
             ))}
@@ -943,7 +960,7 @@ function FormServicio({ onCancelar, onAgregar }: { onCancelar: () => void; onAgr
 
 // ------------------------------------------------------------ cliente
 
-function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCambiar: (c: ClienteVenta) => void }) {
+function SelectorCliente({ cliente, onCambiar, deshabilitado = false }: { cliente: ClienteVenta; onCambiar: (c: ClienteVenta) => void; deshabilitado?: boolean }) {
   const [buscando, setBuscando] = useState(false);
   const [q, setQ] = useState('');
   const [errorTarjeta, setErrorTarjeta] = useState<string | null>(null);
@@ -963,7 +980,7 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
     setQ('');
     return true;
   }
-  const camara = <BotonCamara conEntrada titulo="Escanear tarjeta de la emprendedora" etiqueta="Escanear tarjeta" className="btn mini" onCodigo={t => { if (!porTarjeta(t)) setErrorTarjeta('Ese QR no es una tarjeta de emprendedora o líder.'); }} />;
+  const camara = deshabilitado ? null : <BotonCamara conEntrada titulo="Escanear tarjeta de la emprendedora" etiqueta="Escanear tarjeta" className="btn mini" onCodigo={t => { if (!porTarjeta(t)) setErrorTarjeta('Ese QR no es una tarjeta de emprendedora o líder.'); }} />;
 
   if (!buscando) {
     return (
@@ -978,11 +995,11 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
           {cliente.tipo !== 'publico' && <span className="chip ok">{cliente.sinAlta ? 'Emprendedora sin alta' : cliente.tipo === 'lider' ? 'Líder' : 'Emprendedora'} · precio mayoreo</span>}
         </div>
         <div className="selector-tipo-cliente" role="group" aria-label="Tipo de cliente">
-          <button type="button" className={cliente.tipo === 'publico' ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo === 'publico'} onClick={() => onCambiar(PUBLICO_GENERAL)}>Público general</button>
-          <button type="button" className={cliente.tipo !== 'publico' && !cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo !== 'publico' && !cliente.sinAlta} onClick={() => setBuscando(true)}>
+          <button type="button" className={cliente.tipo === 'publico' ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo === 'publico'} disabled={deshabilitado} onClick={() => onCambiar(PUBLICO_GENERAL)}>Público general</button>
+          <button type="button" className={cliente.tipo !== 'publico' && !cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={cliente.tipo !== 'publico' && !cliente.sinAlta} disabled={deshabilitado} onClick={() => setBuscando(true)}>
             {cliente.tipo !== 'publico' && !cliente.sinAlta ? 'Cambiar e/l' : 'Emprendedora / líder'}
           </button>
-          <button type="button" className={cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={!!cliente.sinAlta} onClick={() => setSinAlta({ nombre: cliente.sinAlta ? cliente.nombre : '', telefono: cliente.sinAlta?.telefono ?? '', error: null })}>Mayoreo sin alta</button>
+          <button type="button" className={cliente.sinAlta ? 'seg activo' : 'seg'} aria-pressed={!!cliente.sinAlta} disabled={deshabilitado} onClick={() => setSinAlta({ nombre: cliente.sinAlta ? cliente.nombre : '', telefono: cliente.sinAlta?.telefono ?? '', error: null })}>Mayoreo sin alta</button>
           {camara}
         </div>
         {errorTarjeta && <p className="error small" role="alert">{errorTarjeta}</p>}
@@ -999,12 +1016,12 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
             }}
           >
             <p className="muted small">Para una emprendedora que todavía no está dada de alta: lleva el descuento de mayoreo de cada pieza (60% oro, 40% acero…). Su nombre y teléfono quedan en el ticket. No cuenta para comisiones ni Plan MW hasta que tenga cuenta.</p>
-            <label className="campo"><span>Nombre completo</span><input value={sinAlta.nombre} onChange={e => setSinAlta({ ...sinAlta, nombre: e.target.value, error: null })} autoFocus /></label>
-            <label className="campo"><span>Teléfono</span><input inputMode="tel" value={sinAlta.telefono} onChange={e => setSinAlta({ ...sinAlta, telefono: e.target.value, error: null })} /></label>
+            <label className="campo"><span>Nombre completo</span><input value={sinAlta.nombre} disabled={deshabilitado} onChange={e => setSinAlta({ ...sinAlta, nombre: e.target.value, error: null })} autoFocus /></label>
+            <label className="campo"><span>Teléfono</span><input inputMode="tel" value={sinAlta.telefono} disabled={deshabilitado} onChange={e => setSinAlta({ ...sinAlta, telefono: e.target.value, error: null })} /></label>
             {sinAlta.error && <p className="error" role="alert">{sinAlta.error}</p>}
             <AccionesModal>
-              <button type="button" className="btn" onClick={() => setSinAlta(null)}>Cancelar</button>
-              <button type="submit" className="btn primario">Aplicar mayoreo</button>
+              <button type="button" className="btn" disabled={deshabilitado} onClick={() => setSinAlta(null)}>Cancelar</button>
+              <button type="submit" className="btn primario" disabled={deshabilitado}>Aplicar mayoreo</button>
             </AccionesModal>
           </MarcoModal>
         )}
@@ -1013,11 +1030,12 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
   }
   return (
     <div className="cliente buscando">
-      <form className="en-linea" onSubmit={e => { e.preventDefault(); if (!porTarjeta(q) && resultados.length === 1) { onCambiar(clienteDesdePersona(resultados[0], nombreCompleto(resultados[0]))); setBuscando(false); setQ(''); } }}>
+      <form className="en-linea" onSubmit={e => { e.preventDefault(); if (!deshabilitado && !porTarjeta(q) && resultados.length === 1) { onCambiar(clienteDesdePersona(resultados[0], nombreCompleto(resultados[0]))); setBuscando(false); setQ(''); } }}>
         <input
           type="search"
           placeholder="Nombre, membresía (MW0001), teléfono o escanea su tarjeta"
           value={q}
+          disabled={deshabilitado}
           onChange={e => { setQ(e.target.value); setErrorTarjeta(null); }}
           autoFocus
           aria-label="Buscar emprendedora o líder"
@@ -1031,6 +1049,7 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
           <li key={p.id}>
             <button
               className="btn ancho izq"
+              disabled={deshabilitado}
               onClick={() => {
                 onCambiar(clienteDesdePersona(p, nombreCompleto(p)));
                 setBuscando(false);
@@ -1048,7 +1067,7 @@ function SelectorCliente({ cliente, onCambiar }: { cliente: ClienteVenta; onCamb
         ))}
         {q && personas.estado === 'listo' && !resultados.length && <li className="muted">Nadie coincide.</li>}
       </ul>
-      <button className="btn mini" onClick={() => setBuscando(false)}>Cancelar</button>
+      <button className="btn mini" disabled={deshabilitado} onClick={() => setBuscando(false)}>Cancelar</button>
     </div>
   );
 }

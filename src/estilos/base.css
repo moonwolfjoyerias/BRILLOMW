@@ -242,7 +242,7 @@ input:focus-visible, select:focus-visible, button:focus-visible {
 
 /* Tablet vertical y teléfono: el menú se abre como panel con ☰
    (también tablets grandes en vertical, hasta 1100 px). */
-@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (any-pointer: coarse) and (max-width: 1366px) {
+@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait) {
   .cuerpo { grid-template-columns: minmax(0, 1fr); }
   .cuerpo.menu-oculto .menu-lateral { display: flex; }
   .boton-menu { display: inline-flex; align-items: center; justify-content: center; }
@@ -769,7 +769,7 @@ input.celda-numero:not([type='checkbox']) { width: 110px; min-height: 38px; }
 .foto-ine { margin: 0; }
 .foto-ine img { width: 100%; border-radius: 8px; border: 1px solid var(--mw-border); }
 .solicitudes h1 .chip { vertical-align: middle; font-family: 'Poppins', system-ui, sans-serif; }
-@media (max-width: 1100px), (any-pointer: coarse) and (max-width: 1366px) {
+@media (max-width: 1100px) {
   .personas-columnas.con-detalle { grid-template-columns: 1fr; }
   .personas-columnas.con-detalle .lista-personas { display: none; }
   .perfil-persona { position: static; }
@@ -1233,7 +1233,7 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 /* =====================================================================
    Celular y tablet vertical
    ===================================================================== */
-@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (any-pointer: coarse) and (max-width: 1366px) {
+@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait) {
   .contenido { padding: 16px; }
   /* Tablas como tarjetas (src/vistas/tablasTarjetas.ts pone data-label). */
   .tabla-desplazable:has(> table.tabla-tarjetas),
@@ -1296,7 +1296,7 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .acciones-pagado .btn { min-height: var(--toque); }
 .acciones-modal { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .comprobante-img { display: block; max-width: 100%; max-height: 55vh; margin: 8px auto 14px; border-radius: 10px; border: 1px solid var(--mw-border); }
-@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (any-pointer: coarse) and (max-width: 1366px) {
+@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait) {
   .pagados-resumen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filtros-pagados { grid-template-columns: 1fr; }
   .lista-pagados { grid-template-columns: 1fr; }
@@ -1568,7 +1568,7 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .btn-mosaico:hover:not(:disabled) { border-color: var(--mw-purple-dark); background: var(--mw-lilac-soft); }
 .btn-mosaico:active:not(:disabled) { transform: scale(0.97); }
 .btn-mosaico:disabled { opacity: .45; cursor: not-allowed; }
-@media (max-width: 1000px), (any-pointer: coarse) and (max-width: 1366px) {
+@media (max-width: 1000px) {
   .vender-columnas { grid-template-columns: 1fr; }
   .panel-carrito { min-height: 0; }
 }

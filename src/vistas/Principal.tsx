@@ -192,7 +192,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   const [menuAbierto, setMenuAbierto] = useState(false);
   // En computadora el menú se puede ocultar con ☰ (se recuerda en este equipo).
   const [menuOculto, setMenuOculto] = useState(() => { try { return localStorage.getItem('brillo-menu-oculto') === '1'; } catch { return false; } });
-  const pantallaAngosta = () => window.matchMedia('(max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (any-pointer: coarse) and (max-width: 1366px)').matches;
+  const pantallaAngosta = () => window.matchMedia('(max-width: 1000px), (max-width: 1100px) and (orientation: portrait)').matches;
   const alternarMenu = () => {
     if (pantallaAngosta()) { setMenuAbierto(!menuAbierto); return; }
     const nuevo = !menuOculto;
