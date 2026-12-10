@@ -8,8 +8,9 @@
 // - Producto nuevo (su código no existe en BRILLO): se da de alta con todos
 //   sus datos y sus variantes. Nombre, material, categoría y precio son
 //   obligatorios. Sin descuento se usa el sugerido del material/categoría.
-// - Producto que ya existe: solo se actualizan precio, descuento y la
-//   existencia de cada variante, y se agregan las variantes nuevas. Nombre,
+// - Producto que ya existe: solo se actualizan precio, descuento, el nombre
+//   NOEM (si se escribe) y la existencia de cada variante, y se agregan las
+//   variantes nuevas. Nombre,
 //   fotos, material, categoría y "mostrar en catálogo" no se tocan (se
 //   cambian en Editar). Las variantes que no vienen en el archivo se quedan
 //   como están.
@@ -27,6 +28,8 @@ import { quitarPrefijoAim } from '../pagina/codigoProducto';
 export const COLUMNAS_MACHOTE = [
   { clave: 'codigo', titulo: 'Código del producto *', ancho: 20, texto: true },
   { clave: 'nombre', titulo: 'Nombre *', ancho: 30 },
+  // Opcional: los machotes de antes (sin esta columna) se siguen leyendo igual.
+  { clave: 'nombreNoem', titulo: 'Nombre NOEM', ancho: 24 },
   { clave: 'descripcion', titulo: 'Descripción', ancho: 30 },
   { clave: 'material', titulo: 'Material *', ancho: 18 },
   { clave: 'categoria', titulo: 'Categoría *', ancho: 16 },
@@ -47,6 +50,8 @@ export interface VarianteMachote { renglon: number; color: string; talla: string
 export interface ProductoMachote {
   codigo: string;
   nombre: string;
+  /** Nombre interno NOEM (no lo ven las clientas). */
+  nombreNoem: string;
   descripcion: string;
   material: Material | '';
   categoria: string;
@@ -67,10 +72,10 @@ const txt = (v: ValorLeido | string | undefined) => (v === null || v === undefin
 // ------------------------------------------------------------ machote para descargar
 
 const EJEMPLOS: Celda[][] = [
-  ['EJEMPLO-CADENA', 'Cadena Monolitos', '45 cm de largo, 0.2 de ancho', 'Oro Laminado', 'Cadenas', 'Dorado', 259, 60, 'Sí', '', '', 3, ''],
-  ['EJEMPLO-ANILLO', 'Anillo Corazón', 'Con zirconia', 'Oro Laminado', 'Anillos', 'Amarillo', 349, 60, 'Sí', 'Zirconia roja', '6', 2, 'EJEMPLO-ANILLO-R6'],
-  ['EJEMPLO-ANILLO', '', '', '', '', '', '', '', '', 'Zirconia roja', '7', 1, 'EJEMPLO-ANILLO-R7'],
-  ['EJEMPLO-ANILLO', '', '', '', '', '', '', '', '', 'Zirconia blanca', '7', 4, 'EJEMPLO-ANILLO-B7']
+  ['EJEMPLO-CADENA', 'Cadena Monolitos', 'CAD DO MONOLITOS 45', '45 cm de largo, 0.2 de ancho', 'Oro Laminado', 'Cadenas', 'Dorado', 259, 60, 'Sí', '', '', 3, ''],
+  ['EJEMPLO-ANILLO', 'Anillo Corazón', 'AN AM CORAZON ZR', 'Con zirconia', 'Oro Laminado', 'Anillos', 'Amarillo', 349, 60, 'Sí', 'Zirconia roja', '6', 2, 'EJEMPLO-ANILLO-R6'],
+  ['EJEMPLO-ANILLO', '', '', '', '', '', '', '', '', '', 'Zirconia roja', '7', 1, 'EJEMPLO-ANILLO-R7'],
+  ['EJEMPLO-ANILLO', '', '', '', '', '', '', '', '', '', 'Zirconia blanca', '7', 4, 'EJEMPLO-ANILLO-B7']
 ];
 
 const INSTRUCCIONES: string[] = [
@@ -85,6 +90,7 @@ const INSTRUCCIONES: string[] = [
   'COLUMNAS (* = obligatoria)',
   '• Código del producto *: el de la etiqueta. Es lo que identifica al producto; no lo repitas para productos distintos.',
   '• Nombre *: el nombre que ven las clientas.',
+  '• Nombre NOEM: el nombre interno (no lo ven las clientas), por ejemplo AN AM CORAZON ZR. En un producto que ya existe, si lo escribes se actualiza; vacío = no se cambia.',
   '• Descripción: medidas, piedras, etc. (opcional).',
   `• Material *: ${MATERIALES.map(m => m.label).join(', ')}.`,
   `• Categoría *: ${CATEGORIAS.join(', ')}.`,
@@ -98,7 +104,7 @@ const INSTRUCCIONES: string[] = [
   '',
   'AL SUBIRLO (BRILLO → Inventario → Carga masiva)',
   '• Producto NUEVO: se da de alta con todos sus datos y variantes.',
-  '• Producto que YA EXISTE (mismo código): solo se actualizan precio, descuento y existencias, y se agregan las variantes nuevas.',
+  '• Producto que YA EXISTE (mismo código): solo se actualizan precio, descuento, nombre NOEM (si lo escribes) y existencias, y se agregan las variantes nuevas.',
   '  Nombre, fotos, material, categoría y "mostrar en catálogo" no se tocan: eso se cambia en Editar.',
   '• Antes de guardar, BRILLO enseña qué va a hacer. Si hay un error, dice qué renglón corregir y no guarda nada.',
   '• Se puede volver a subir el mismo archivo: no se duplica nada.',
@@ -208,7 +214,7 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     }
 
     const datos = {
-      nombre: dato('nombre'), descripcion: dato('descripcion'), material: material ?? '', categoria: categoria ?? '', colorOro: colorOro ?? '',
+      nombre: dato('nombre'), nombreNoem: dato('nombreNoem'), descripcion: dato('descripcion'), material: material ?? '', categoria: categoria ?? '', colorOro: colorOro ?? '',
       precio: precio !== null && precio > 0 ? precio : null, descuento: descuento !== null && descuento >= 0 && descuento <= 100 ? descuento : null, mostrar: mostrar ?? null
     };
     const ya = porCodigo.get(clave(codigo));
@@ -220,13 +226,13 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     }
     // Más renglones del mismo producto: sus datos pueden ir vacíos, pero no distintos.
     const distintos: string[] = [];
-    const mismo = (k: 'nombre' | 'descripcion' | 'material' | 'categoria' | 'colorOro' | 'precio' | 'descuento' | 'mostrar', titulo: string) => {
+    const mismo = (k: 'nombre' | 'nombreNoem' | 'descripcion' | 'material' | 'categoria' | 'colorOro' | 'precio' | 'descuento' | 'mostrar', titulo: string) => {
       const v = datos[k];
       if (v === '' || v === null) return;
       if (ya[k] === '' || ya[k] === null) { (ya as unknown as Record<string, unknown>)[k] = v; return; }
       if (typeof v === 'string' ? clave(v) !== clave(String(ya[k])) : v !== ya[k]) distintos.push(titulo);
     };
-    mismo('nombre', 'nombre'); mismo('descripcion', 'descripción'); mismo('material', 'material'); mismo('categoria', 'categoría');
+    mismo('nombre', 'nombre'); mismo('nombreNoem', 'nombre NOEM'); mismo('descripcion', 'descripción'); mismo('material', 'material'); mismo('categoria', 'categoría');
     mismo('colorOro', 'color de oro'); mismo('precio', 'precio'); mismo('descuento', 'descuento'); mismo('mostrar', 'mostrar en catálogo');
     if (distintos.length) errores.push(`${r}: el producto ${codigo} tiene otro ${distintos.join(', ')} que en el renglón ${ya.renglon}. Debe ser igual (o déjalo vacío).`);
     const repetida = ya.variantes.find(v => clave(v.color) === clave(variante.color) && clave(v.talla) === clave(variante.talla));
@@ -284,6 +290,7 @@ export function planearMachote(productos: ProductoMachote[], catalogo: Producto[
     const cambios: string[] = [];
     if (p.precio !== null && r2(p.precio) !== r2(actual.precioEtiqueta)) cambios.push(`precio $${actual.precioEtiqueta} → $${p.precio}`);
     if (p.descuento !== null && p.descuento !== actual.descuento) cambios.push(`descuento ${actual.descuento}% → ${p.descuento}%`);
+    if (p.nombreNoem && p.nombreNoem !== (actual.nombreNoem ?? '')) cambios.push(`NOEM ${actual.nombreNoem ? `"${actual.nombreNoem}"` : '(vacío)'} → "${p.nombreNoem}"`);
     let variantes = actual.variantes.map(v => ({ ...v }));
     const tocadas = new Set<string>();
     for (const v of p.variantes) {
@@ -322,7 +329,7 @@ export function documentoNuevo(id: string, a: Extract<AccionMachote, { tipo: 'nu
   return {
     id,
     nombre: p.nombre,
-    nombreNoem: '',
+    nombreNoem: p.nombreNoem,
     nombrePublicoPendiente: false,
     codigosExtra: [],
     descripcion: p.descripcion,
@@ -352,6 +359,7 @@ export function cambiosDocumento(a: Extract<AccionMachote, { tipo: 'actualizar' 
     disponible: a.variantes.reduce((s, v) => s + v.stock, 0) > 0,
     ...(a.p.precio !== null ? { precioEtiqueta: a.p.precio } : {}),
     ...(a.p.descuento !== null ? { descuento: a.p.descuento } : {}),
+    ...(a.p.nombreNoem ? { nombreNoem: a.p.nombreNoem } : {}),
     ultimaAccion: { tipo: 'Editado', empleado, fecha, origen }
   };
 }
