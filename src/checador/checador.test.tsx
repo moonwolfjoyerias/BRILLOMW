@@ -48,6 +48,18 @@ const LUNES = '2026-12-07';
 
 beforeEach(() => { escritas.length = 0; });
 
+describe('semana de horarios: de jueves a miércoles', () => {
+  it('empieza en jueves y el miércoles todavía es de la misma semana', () => {
+    expect(M.inicioSemana('2026-12-10')).toBe('2026-12-10'); // jueves
+    expect(M.inicioSemana('2026-12-13')).toBe('2026-12-10'); // domingo
+    expect(M.inicioSemana('2026-12-16')).toBe('2026-12-10'); // miércoles
+    expect(M.inicioSemana('2026-12-17')).toBe('2026-12-17'); // jueves siguiente
+    expect(M.DIAS_SEMANA[0]).toBe('jue');
+    expect(M.DIAS_SEMANA[6]).toBe('mie');
+    expect(M.diaDeFecha('2026-12-16')).toBe('mie');
+  });
+});
+
 describe('siguiente movimiento propuesto', () => {
   it('va en orden: entrada → salida a comer → regreso → salida, y nada después', () => {
     expect(M.siguienteMovimiento(null)).toBe('entrada');
@@ -162,7 +174,7 @@ describe('correcciones', () => {
 });
 
 describe('avisos "no ha checado"', () => {
-  const semana: HorarioSemana = { personaUid: 'aria', nombre: 'Aria López', lunes: LUNES, dias: { ...Object.fromEntries(M.DIAS_SEMANA.map(k => [k, HORARIO])) } as Record<DiaSemana, HorarioDia> };
+  const semana: HorarioSemana = { personaUid: 'aria', nombre: 'Aria López', inicio: LUNES, dias: { ...Object.fromEntries(M.DIAS_SEMANA.map(k => [k, HORARIO])) } as Record<DiaSemana, HorarioDia> };
   it('avisa la entrada pasados N minutos y se quita en cuanto checa', () => {
     expect(M.avisosPendientes([semana], {}, LUNES, 10 * 60 + 9, { avisoMin: 10 })).toEqual([]);
     const a = M.avisosPendientes([semana], {}, LUNES, 10 * 60 + 10, { avisoMin: 10 });

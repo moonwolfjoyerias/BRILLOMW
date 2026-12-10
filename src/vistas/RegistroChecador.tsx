@@ -12,7 +12,7 @@ import {
 import { leerUbicacion } from '../checador/camara';
 import {
   DIAS_FOTO, DIAS_SEMANA, NOMBRE_DIA, NOMBRE_MARCA, NOMBRE_MOVIMIENTO, ORDEN_MOVIMIENTOS, csvEvaluaciones, distanciaMetros, evaluarDia,
-  fechaTienda, horarioDelDia, lunesDe, minutosTienda, sumarDias, textoDuracion, textoHora,
+  fechaTienda, horarioDelDia, inicioSemana, minutosTienda, sumarDias, textoDuracion, textoHora,
   type Checada, type ConfigChecador, type EvaluacionDia, type HorarioSemana, type TipoMovimiento
 } from '../checador/modelo';
 import { usePersonasNomina, type PersonaNomina } from './HorariosPersonal';
@@ -32,7 +32,7 @@ function evaluar(personas: PersonaNomina[], checadas: Checada[], horarios: Horar
   for (const fecha of dias) {
     if (fecha > hoy) continue;
     for (const [uid, nombre] of nombres) {
-      const semana = horarios.find(h => h.personaUid === uid && h.lunes === lunesDe(fecha));
+      const semana = horarios.find(h => h.personaUid === uid && h.inicio === inicioSemana(fecha));
       const movimientos = checadas.filter(c => c.personaUid === uid && c.fechaLocal === fecha);
       const horario = horarioDelDia(semana, fecha);
       if (!horario && !movimientos.length) continue;
@@ -45,10 +45,10 @@ function evaluar(personas: PersonaNomina[], checadas: Checada[], horarios: Horar
 export function RegistroChecador({ perfil }: { perfil: PerfilUsuario }) {
   const [vista, setVista] = useState<Vista>('dia');
   const [fecha, setFecha] = useState(fechaTienda());
-  const lunes = lunesDe(fecha);
-  const dias = vista === 'semana' ? DIAS_SEMANA.map((_, i) => sumarDias(lunes, i)) : [fecha];
+  const inicio = inicioSemana(fecha);
+  const dias = vista === 'semana' ? DIAS_SEMANA.map((_, i) => sumarDias(inicio, i)) : [fecha];
   const checadas = useChecadas(db, dias[0], dias[dias.length - 1]);
-  const horarios = useHorariosSemana(db, lunes);
+  const horarios = useHorariosSemana(db, inicio);
   const config = useConfigChecador(db);
   const personas = usePersonasNomina();
   const [detalle, setDetalle] = useState<Checada | null>(null);
@@ -68,7 +68,7 @@ export function RegistroChecador({ perfil }: { perfil: PerfilUsuario }) {
     const blob = new Blob([csvEvaluaciones(evs)], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = vista === 'semana' ? `checador-semana-${lunes}.csv` : `checador-${fecha}.csv`;
+    a.download = vista === 'semana' ? `checador-semana-${inicio}.csv` : `checador-${fecha}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -102,7 +102,7 @@ export function RegistroChecador({ perfil }: { perfil: PerfilUsuario }) {
         <>
           <div className="semana-selector" role="group" aria-label="Fecha">
             <button className="btn" onClick={() => setFecha(sumarDias(fecha, vista === 'semana' ? -7 : -1))} aria-label="Anterior">‹</button>
-            <strong>{vista === 'semana' ? `Semana del ${fechaCorta(lunes)} al ${fechaCorta(sumarDias(lunes, 6))}` : fechaLarga(fecha)}</strong>
+            <strong>{vista === 'semana' ? `Semana del ${fechaCorta(inicio)} al ${fechaCorta(sumarDias(inicio, 6))}` : fechaLarga(fecha)}</strong>
             <button className="btn" onClick={() => setFecha(sumarDias(fecha, vista === 'semana' ? 7 : 1))} disabled={fecha >= fechaTienda()} aria-label="Siguiente">›</button>
             <input type="date" value={fecha} max={fechaTienda()} onChange={e => e.target.value && setFecha(e.target.value)} aria-label="Elegir fecha" />
           </div>
@@ -110,7 +110,7 @@ export function RegistroChecador({ perfil }: { perfil: PerfilUsuario }) {
           {checadas === 'error' ? <p className="error">No se pudo leer el registro (solo Administración y Encargado pueden verlo).</p>
             : !evs ? <p className="muted">Cargando…</p>
             : !evs.length ? <p className="muted vacio">No hay horarios ni checadas en {vista === 'semana' ? 'esta semana' : 'este día'}.</p>
-            : vista === 'dia' ? <TablaDia evs={evs} onVer={setDetalle} /> : <TablaSemana evs={evs} lunes={lunes} onDia={f => { setFecha(f); setVista('dia'); }} />}
+            : vista === 'dia' ? <TablaDia evs={evs} onVer={setDetalle} /> : <TablaSemana evs={evs} inicio={inicio} onDia={f => { setFecha(f); setVista('dia'); }} />}
           <div className="zona-fotos">
             <p className="muted small">Las fotos se pueden borrar cuando cumplen {DIAS_FOTO} días; la hora, la persona y la ubicación se conservan.</p>
             <button className="btn" onClick={borrarFotos} disabled={borrando}>{borrando ? 'Borrando…' : 'Borrar fotos viejas'}</button>
@@ -182,9 +182,9 @@ function TablaDia({ evs, onVer }: { evs: EvaluacionDia[]; onVer: (c: Checada) =>
   );
 }
 
-function TablaSemana({ evs, lunes, onDia }: { evs: EvaluacionDia[]; lunes: string; onDia: (f: string) => void }) {
+function TablaSemana({ evs, inicio, onDia }: { evs: EvaluacionDia[]; inicio: string; onDia: (f: string) => void }) {
   const personas = [...new Map(evs.map(e => [e.personaUid, e.nombre]))];
-  const dias = DIAS_SEMANA.map((_, i) => sumarDias(lunes, i));
+  const dias = DIAS_SEMANA.map((_, i) => sumarDias(inicio, i));
   return (
     <div className="tabla-scroll">
       <table className="tabla tabla-checador">

@@ -1,4 +1,4 @@
-// Horarios del personal (Administración y Encargado): una semana (lunes a
+// Horarios del personal (Administración y Encargado): una semana (inicio a
 // domingo) × las personas de Nómina. Se captura normalmente cada miércoles.
 // Cada cambio queda en la bitácora. No toca la nómina.
 import { useMemo, useState } from 'react';
@@ -7,7 +7,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { useCuentasEquipo } from '../nomina/acciones';
 import { copiarSemanaAnterior, guardarHorario, useHorariosSemana } from '../checador/acciones';
 import {
-  DIA_VACIO, DIAS_SEMANA, NOMBRE_DIA, fechaTienda, lunesDe, revisarHorarioDia, sumarDias,
+  DIA_VACIO, DIAS_SEMANA, NOMBRE_DIA, fechaTienda, inicioSemana, revisarHorarioDia, sumarDias,
   type DiaSemana, type HorarioDia, type HorarioSemana
 } from '../checador/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
@@ -30,9 +30,9 @@ export function textoDia(d: HorarioDia | undefined): string {
 }
 
 export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
-  const [lunes, setLunes] = useState(() => lunesDe(fechaTienda()));
+  const [inicio, setInicio] = useState(() => inicioSemana(fechaTienda()));
   const personas = usePersonasNomina();
-  const horarios = useHorariosSemana(db, lunes);
+  const horarios = useHorariosSemana(db, inicio);
   const [editando, setEditando] = useState<PersonaNomina | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [copiando, setCopiando] = useState(false);
@@ -42,7 +42,7 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
   async function copiar() {
     if (!personas || !horarios) return;
     setCopiando(true);
-    const r = await copiarSemanaAnterior(db, lunes, personas, horarios, perfil);
+    const r = await copiarSemanaAnterior(db, inicio, personas, horarios, perfil);
     setCopiando(false);
     setAviso(r.error ?? (r.copiadas ? `Se copiaron ${r.copiadas} horarios de la semana anterior.` : 'No había nada que copiar: quien tenía horario la semana pasada ya tiene uno esta semana.'));
   }
@@ -57,10 +57,10 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
         <button className="btn" onClick={copiar} disabled={copiando || !personas || !horarios}>{copiando ? 'Copiando…' : 'Copiar semana anterior'}</button>
       </div>
       <div className="semana-selector" role="group" aria-label="Semana">
-        <button className="btn" onClick={() => setLunes(sumarDias(lunes, -7))} aria-label="Semana anterior">‹</button>
-        <strong>Semana del {fechaCorta(lunes)} al {fechaCorta(sumarDias(lunes, 6))}</strong>
-        <button className="btn" onClick={() => setLunes(sumarDias(lunes, 7))} aria-label="Semana siguiente">›</button>
-        {lunes !== lunesDe(hoy) && <button className="btn mini" onClick={() => setLunes(lunesDe(hoy))}>Esta semana</button>}
+        <button className="btn" onClick={() => setInicio(sumarDias(inicio, -7))} aria-label="Semana anterior">‹</button>
+        <strong>Semana del {fechaCorta(inicio)} al {fechaCorta(sumarDias(inicio, 6))}</strong>
+        <button className="btn" onClick={() => setInicio(sumarDias(inicio, 7))} aria-label="Semana siguiente">›</button>
+        {inicio !== inicioSemana(hoy) && <button className="btn mini" onClick={() => setInicio(inicioSemana(hoy))}>Esta semana</button>}
       </div>
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       {!personas || !horarios ? <p className="muted">Cargando…</p> : !personas.length ? <p className="muted vacio">No hay personas en Nómina.</p> : (
@@ -69,7 +69,7 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
             <thead>
               <tr>
                 <th>Persona</th>
-                {DIAS_SEMANA.map((k, i) => <th key={k} className={sumarDias(lunes, i) === hoy ? 'hoy' : ''}>{NOMBRE_DIA[k].slice(0, 3)} <span className="muted small bloque">{fechaCorta(sumarDias(lunes, i))}</span></th>)}
+                {DIAS_SEMANA.map((k, i) => <th key={k} className={sumarDias(inicio, i) === hoy ? 'hoy' : ''}>{NOMBRE_DIA[k].slice(0, 3)} <span className="muted small bloque">{fechaCorta(sumarDias(inicio, i))}</span></th>)}
                 <th />
               </tr>
             </thead>
@@ -92,7 +92,7 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
         <EditarSemana
           perfil={perfil}
           persona={editando}
-          lunes={lunes}
+          inicio={inicio}
           actual={porPersona.get(editando.uid) ?? null}
           onCerrar={() => setEditando(null)}
           onListo={() => { setEditando(null); setAviso(`Horario de ${editando.nombre} guardado.`); }}
@@ -102,8 +102,8 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
   );
 }
 
-function EditarSemana({ perfil, persona, lunes, actual, onCerrar, onListo }: {
-  perfil: PerfilUsuario; persona: PersonaNomina; lunes: string; actual: HorarioSemana | null; onCerrar: () => void; onListo: () => void;
+function EditarSemana({ perfil, persona, inicio, actual, onCerrar, onListo }: {
+  perfil: PerfilUsuario; persona: PersonaNomina; inicio: string; actual: HorarioSemana | null; onCerrar: () => void; onListo: () => void;
 }) {
   const [dias, setDias] = useState<Record<DiaSemana, HorarioDia>>(() => actual?.dias ?? (Object.fromEntries(DIAS_SEMANA.map(k => [k, { ...DIA_VACIO }])) as Record<DiaSemana, HorarioDia>));
   const { enviando, error, setError, enviar } = useEnvio();
@@ -121,13 +121,13 @@ function EditarSemana({ perfil, persona, lunes, actual, onCerrar, onListo }: {
         const malo = DIAS_SEMANA.map(k => [k, revisarHorarioDia(dias[k])] as const).find(([, m]) => m);
         if (malo) return setError(`${NOMBRE_DIA[malo[0]]}: ${malo[1]}`);
         void enviar(async () => {
-          const err = await guardarHorario(db, { personaUid: persona.uid, nombre: persona.nombre, lunes, dias }, perfil, actual);
+          const err = await guardarHorario(db, { personaUid: persona.uid, nombre: persona.nombre, inicio, dias }, perfil, actual);
           if (!err) onListo();
           return err;
         });
       }}
     >
-      <p className="muted small">Semana del {fechaCorta(lunes)} al {fechaCorta(sumarDias(lunes, 6))}. Deja un día vacío si no tiene horario.</p>
+      <p className="muted small">Semana del {fechaCorta(inicio)} al {fechaCorta(sumarDias(inicio, 6))}. Deja un día vacío si no tiene horario.</p>
       <div className="editar-horario">
         <div className="editar-horario-titulos" aria-hidden="true"><span /><span>Entrada</span><span>Sale a comer</span><span>Regresa</span><span>Salida</span><span /></div>
         {DIAS_SEMANA.map(k => (
@@ -143,7 +143,7 @@ function EditarSemana({ perfil, persona, lunes, actual, onCerrar, onListo }: {
           </fieldset>
         ))}
       </div>
-      <button type="button" className="btn mini" onClick={copiarLunes}>Copiar el lunes a los demás días</button>
+      <button type="button" className="btn mini" onClick={copiarLunes}>Copiar el inicio a los demás días</button>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
