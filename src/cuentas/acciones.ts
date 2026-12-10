@@ -18,13 +18,14 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { convertirEnLider, perfilUsuarioPersona, type PersonaAdmin } from '../personas/modelo';
 import { armarPersonaNueva, existeCorreoOTelefono, generarCredenciales } from '../solicitudes/modelo';
 import { perfilInternoNuevo, validarEL, validarInterna, type DatosEL, type DatosInterna } from './modelo';
+import { ponerCuentasEnArbol } from '../arbol/cuentasAlArbol';
 
 const sinConexion = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 const actividad = (perfil: PerfilUsuario, equipo: string, accion: string, texto: string, ahora: Date) =>
   nuevoRegistroActividad(perfil, 'cuentas', accion, conOrigen(texto, equipo), equipo, ahora);
 const ROL_TEXTO: Record<string, string> = { staff: 'Staff', encargado: 'Encargado', admin: 'Administración' };
 
-export type Resultado = { ok: true; usuario: string; password: string; nombre: string } | { ok: false; error: string };
+export type Resultado = { ok: true; usuario: string; password: string; nombre: string; /** Cómo quedó en el árbol del Plan MW. */ arbol?: string } | { ok: false; error: string };
 
 /** Usuarios ya usados por cuentas internas (para no repetir). */
 async function usuariosInternos(db: Firestore): Promise<string[]> {
@@ -113,6 +114,7 @@ export async function crearCuentaEL(
   }
   if (!uid) return { ok: false, error: 'Los siguientes usuarios MW ya están ocupados en el acceso real. Avisa a soporte.' };
 
+  let nuevaId: string | null = null;
   try {
     await runTransaction(db, async tx => {
       const ahora = new Date();
@@ -132,6 +134,7 @@ export async function crearCuentaEL(
         tx.set(doc(db, 'auditoria', ra.id), ra);
       }
       tx.set(doc(db, 'personas', String(persona.id)), persona);
+      nuevaId = String(persona.id);
       tx.set(doc(db, 'personasFinanciero', String(persona.id)), financiero, { merge: true });
       tx.set(doc(db, 'users', uid!), perfilUsuarioPersona(persona), { merge: true });
       const cat = ({ normal: 'normal', foranea: 'foránea', vip: 'VIP' } as Record<string, string>)[d.categoria] ?? d.categoria;
@@ -141,7 +144,14 @@ export async function crearCuentaEL(
   } catch {
     return { ok: false, error: 'Se creó el acceso pero no se pudo guardar la cuenta. Inténtalo de nuevo.' };
   }
-  return { ok: true, usuario: cred.usuario, password, nombre: nombreCompleto };
+  // Directo al árbol del Plan MW, debajo de su líder y ligada a su cuenta.
+  const enArbol = nuevaId
+    ? await ponerCuentasEnArbol(db, [{ id: nuevaId, nombre: nombreCompleto, usuario: cred.usuario, liderPersonaId: d.liderId || null }], perfil, equipo, 'cuenta creada en Cuentas y seguridad')
+    : null;
+  const arbol = !enArbol ? undefined : enArbol.ok
+    ? (enArbol.resultado.agregadas[0]?.lider ? `En el árbol del Plan MW, debajo de ${enArbol.resultado.agregadas[0].lider.fullName}.` : enArbol.resultado.ligadas.length ? 'Ya estaba en el árbol del Plan MW: se ligó a su cuenta.' : 'En el árbol del Plan MW, sin líder.')
+    : `La cuenta quedó creada, pero no se pudo poner en el árbol del Plan MW (${enArbol.error}). BRILLO lo vuelve a intentar sola al abrirse.`;
+  return { ok: true, usuario: cred.usuario, password, nombre: nombreCompleto, ...(arbol ? { arbol } : {}) };
 }
 
 /** Cambia la contraseña real de otra cuenta (función de servidor cambiarPasswordCuenta). */

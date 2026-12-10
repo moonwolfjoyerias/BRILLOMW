@@ -7,6 +7,7 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { armarPersonaNueva, generarCredenciales } from '../solicitudes/modelo';
 import { perfilUsuarioPersona, type PersonaAdmin } from '../personas/modelo';
 import { UsuarioOcupado, type CrearAcceso } from '../sesion/crearAcceso';
+import { ponerCuentasEnArbol, type CuentaParaArbol } from '../arbol/cuentasAlArbol';
 import { cambiarArbol } from '../arbol/acciones';
 import type { Miembro } from '../arbol/modelo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -158,9 +159,16 @@ export async function crearCuentasFaltantes(
   equipo: string,
   alCrear: (c: CuentaCreada) => void,
   detener: () => boolean = () => false
-): Promise<{ creadas: number; error: string | null }> {
+): Promise<{ creadas: number; error: string | null; arbol?: string }> {
   const usuarios = todas.map(p => p.usuario).filter(Boolean);
   let creadas = 0;
+  // Las cuentas creadas van directo al árbol del Plan MW (todas juntas, al final).
+  const alArbol: CuentaParaArbol[] = [];
+  const conArbol = async <T extends { creadas: number; error: string | null }>(r: T): Promise<T & { arbol?: string }> => {
+    if (!alArbol.length) return r;
+    const a = await ponerCuentasEnArbol(db, alArbol, perfil, equipo, 'cuentas creadas al importar clientas');
+    return { ...r, arbol: a.ok ? (a.texto ? `Árbol del Plan MW: ${a.texto}.` : '') : `No se pudieron poner en el árbol del Plan MW (${a.error}). BRILLO lo vuelve a intentar sola al abrirse.` };
+  };
   for (const p of sinCuenta) {
     if (detener()) break;
     const nombre = [p.nombre, p.apellidos].filter(Boolean).join(' ');
@@ -174,12 +182,12 @@ export async function crearCuentasFaltantes(
         if (e instanceof UsuarioOcupado) continue;
         const code = String((e as { code?: string }).code ?? '');
         const limite = /too-many-requests|quota/i.test(code + (e as Error).message);
-        return { creadas, error: limite
+        return conArbol({ creadas, error: limite
           ? `Firebase llegó a su límite de cuentas nuevas por hora (se crearon ${creadas}). Espera una hora y vuelve a presionar "Crear cuentas": continúa con las que faltan.`
-          : `Se detuvo en ${nombre}: ${(e as Error)?.message || 'error desconocido'}. Se crearon ${creadas}.` };
+          : `Se detuvo en ${nombre}: ${(e as Error)?.message || 'error desconocido'}. Se crearon ${creadas}.` });
       }
     }
-    if (!uid) return { creadas, error: `Los siguientes usuarios MW ya están ocupados. Avisa a soporte. Se crearon ${creadas}.` };
+    if (!uid) return conArbol({ creadas, error: `Los siguientes usuarios MW ya están ocupados. Avisa a soporte. Se crearon ${creadas}.` });
     try {
       await runTransaction(db, async tx => {
         const ref = doc(db, 'personas', p.id);
@@ -194,11 +202,12 @@ export async function crearCuentasFaltantes(
       });
     } catch (e) {
       if ((e as Error).message === 'ya-tiene' || (e as Error).message === 'no-existe') continue;
-      return { creadas, error: `Se creó el acceso de ${nombre} pero no se pudo guardar. Vuelve a intentarlo (se recupera). Se crearon ${creadas}.` };
+      return conArbol({ creadas, error: `Se creó el acceso de ${nombre} pero no se pudo guardar. Vuelve a intentarlo (se recupera). Se crearon ${creadas}.` });
     }
     usuarios.push(cred.usuario);
     creadas++;
+    alArbol.push({ id: p.id, nombre, usuario: cred.usuario, liderPersonaId: p.liderId });
     alCrear({ personaId: p.id, nombre, usuario: cred.usuario, password: cred.passwordTemporal });
   }
-  return { creadas, error: null };
+  return conArbol({ creadas, error: null });
 }

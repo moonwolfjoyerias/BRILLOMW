@@ -79,7 +79,7 @@ export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
       {ventana?.tipo === 'listo' && (
         <MarcoModal titulo={ventana.que} onCerrar={() => setVentana(null)}>
           <p className="muted">{ventana.r.nombre}</p>
-          <dl className="datos"><dt>Usuario</dt><dd className="mono">{ventana.r.usuario}</dd><dt>Contraseña</dt><dd className="mono">{ventana.r.password}</dd></dl>
+          <dl className="datos"><dt>Usuario</dt><dd className="mono">{ventana.r.usuario}</dd><dt>Contraseña</dt><dd className="mono">{ventana.r.password}</dd>{ventana.r.arbol && <><dt>Plan MW</dt><dd>{ventana.r.arbol}</dd></>}</dl>
           <p className="muted small">Anótalo o compártelo ahora: la contraseña no se vuelve a mostrar (si se olvida, se restablece aquí mismo).</p>
           <AccionesModal><button className="btn primario" onClick={() => setVentana(null)}>Listo</button></AccionesModal>
         </MarcoModal>
