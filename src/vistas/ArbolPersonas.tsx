@@ -29,7 +29,8 @@ import {
   type ResumenLider,
   type CuentaPagina,
   type FiltroPersonas,
-  type ResumenCambio
+  type ResumenCambio,
+  cuentasFueraDelArbol,
 } from '../arbol/personasArbol';
 import { COL_COMPRAS } from '../compras/modelo';
 import { INICIO_PUNTOS_BRILLO, type CompraParaPuntos } from '../compras/puntos';
@@ -37,7 +38,7 @@ import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
 import type { Guardar } from './ArbolEditar';
 import { MarcoModal, useEnvio } from './Modal';
 import { pts } from './ArbolDetalle';
-import { etiquetaMes } from '../arbol/modelo';
+import { agregarCuentaAlArbol, etiquetaMes } from '../arbol/modelo';
 import {
   borrarConRespaldo,
   filasSinCuenta,
@@ -78,7 +79,7 @@ export function useCuentasPagina(): { estado: 'cargando' | 'error' } | { estado:
   const personas = usePersonasAdmin(db, false);
   const cuentas = useMemo(() => {
     if (personas.estado !== 'listo') return null;
-    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja' }]));
+    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja', liderId: p.liderId }]));
   }, [personas]);
   if (personas.estado === 'error') return { estado: 'error' };
   if (!cuentas) return { estado: 'cargando' };
@@ -192,6 +193,7 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miem
         <div><dt>Sin cuenta</dt><dd className="texto-peligro">{n(c.sinCuenta)}</dd></div>
         <div><dt>Nombre distinto</dt><dd className="texto-alerta">{n(c.nombreDistinto)}</dd></div>
       </dl>
+      <FueraDelArbol miembros={miembros} cuentas={cuentas} guardar={guardar} onAviso={setAviso} />
       {c.sinCuenta > 0 && (
         <div className="acciones izquierda">
           <button className="btn peligro" onClick={() => { setError(null); setAviso(null); setBorrar(true); }}>Borrar personas sin cuenta</button>
@@ -571,5 +573,59 @@ function FilaBorrar({ f, marcada, alternar, deshabilitada }: { f: FilaSinCuenta;
       {f.porMes.map(x => <td key={x.mk} className="num">{x.puntos ? pts(x.puntos) : <span className="muted">0</span>}</td>)}
       <td className="num"><strong>{pts(f.total)}</strong></td>
     </tr>
+  );
+}
+
+/**
+ * Cuentas de la página que todavía no están en el árbol (por ejemplo, una
+ * inscripción aprobada antes de este cambio, o desde la página): se agregan
+ * debajo de su líder y ligadas a su cuenta, y se recalculan sus puntos.
+ */
+function FueraDelArbol({ miembros, cuentas, guardar, onAviso }: { miembros: Miembro[]; cuentas: Map<string, CuentaPagina>; guardar: Guardar; onAviso: (m: string | null) => void }) {
+  const fuera = useMemo(() => cuentasFueraDelArbol(miembros, cuentas), [miembros, cuentas]);
+  const [abierta, setAbierta] = useState(false);
+  const { enviando, error, enviar } = useEnvio();
+  if (!fuera.length) return null;
+  const liderDe = (cta: CuentaPagina) => (cta.liderId ? miembros.find(m => m.portalPersonaId === cta.liderId) ?? null : null);
+  const agregar = (cta: CuentaPagina) =>
+    enviar(async () => {
+      let texto = '';
+      const err = await guardar(l => {
+        const a = agregarCuentaAlArbol(l, { id: cta.id, nombre: cta.nombre, usuario: cta.usuario, liderPersonaId: cta.liderId ?? null, fecha: new Date().toISOString() });
+        texto = a.lider ? `debajo de ${a.lider.fullName}` : 'sin líder (muévela con "Cambiar líder")';
+        return null;
+      }, 'arbol', 'registrar_persona', () => `Árbol: se agregó a ${cta.nombre} (${cta.usuario || 'sin usuario'}) ${texto}, ligada a su cuenta`);
+      if (err) return err;
+      const fallas: string[] = [];
+      for (const mk of mesesBrillo()) {
+        const r = await sincronizarPuntos(db, mk);
+        if (!r.ok) fallas.push(mk);
+      }
+      onAviso(`${cta.nombre} ya está en el árbol ${texto}.${fallas.length ? ` No se pudieron recalcular los puntos de ${fallas.join(', ')}: usa "Recalcular puntos".` : ' Sus compras ya cuentan.'}`);
+      return null;
+    });
+  return (
+    <div className="aviso-pendiente fuera-del-arbol">
+      <button type="button" className="link" aria-expanded={abierta} onClick={() => setAbierta(!abierta)}>
+        <strong>{fuera.length === 1 ? '1 cuenta no está en el árbol' : `${n(fuera.length)} cuentas no están en el árbol`}</strong>: sus compras no le suman puntos. {abierta ? 'Ocultar' : 'Ver'}
+      </button>
+      {abierta && (
+        <ul className="lineas">
+          {fuera.map(cta => {
+            const lider = liderDe(cta);
+            return (
+              <li key={cta.id} className="linea">
+                <div>
+                  <strong>{cta.nombre}</strong> <span className="muted small">{cta.usuario || 'sin usuario'}</span>
+                  <span className="muted small bloque">{lider ? `Su líder en el árbol: ${lider.fullName}` : cta.liderId ? 'Su líder todavía no está en el árbol: quedará sin líder' : 'Sin líder asignada'}</span>
+                </div>
+                <button className="btn" disabled={enviando} onClick={() => agregar(cta)}>Agregar al árbol</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
   );
 }

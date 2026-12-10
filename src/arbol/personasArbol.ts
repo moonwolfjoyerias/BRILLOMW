@@ -6,7 +6,7 @@ import { buscarPersonaEnArbol, normalizarNombre, pisoPuntos, reasignarLider, sub
 import { INICIO_PUNTOS_BRILLO, puntosDelMesPorPersona, quincenaDe, type CompraParaPuntos } from '../compras/puntos';
 
 /** Lo que se necesita de una cuenta de la página (personas/{id}). */
-export interface CuentaPagina { id: string; nombre: string; usuario: string; activa: boolean }
+export interface CuentaPagina { id: string; nombre: string; usuario: string; activa: boolean; /** Su líder en la página (personas/{id}). */ liderId?: string | null }
 
 export interface FilaPersona {
   miembro: Miembro;
@@ -378,4 +378,11 @@ export function guardadoCambioLider(r: ResumenLider): { cambiar: (l: Miembro[]) 
     accion: 'cambiar_lider',
     descripcion: `Árbol: ${r.persona.fullName} ahora depende de ${nombreNueva(r)}`
   };
+}
+
+/** Cuentas activas de la página que no están en el árbol (ni ligadas, ni por membresía o nombre). */
+export function cuentasFueraDelArbol(miembros: Miembro[], cuentas: Map<string, CuentaPagina>): CuentaPagina[] {
+  return [...cuentas.values()]
+    .filter(c => c.activa && !buscarPersonaEnArbol(miembros, { id: c.id, usuario: c.usuario, nombre: c.nombre }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }

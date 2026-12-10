@@ -10,6 +10,8 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { nuevoAviso, type Aviso } from '../pagina/avisos';
 import { mensajeError } from '../personas/acciones';
 import { convertirEnLider, perfilUsuarioPersona, type PersonaAdmin } from '../personas/modelo';
+import { cambiarArbol } from '../arbol/acciones';
+import { agregarCuentaAlArbol } from '../arbol/modelo';
 import {
   eventoDesdeSolicitud,
   existeCorreoOTelefono,
@@ -51,7 +53,33 @@ function actividad(perfil: PerfilUsuario, equipo: string, accion: string, descri
   return nuevoRegistroActividad(perfil, 'solicitudes', accion, conOrigen(descripcion, equipo), equipo, ahora);
 }
 
-export type ResultadoAprobar = { ok: true; usuario: string; passwordTemporal: string; nombre: string; liderNombre?: string | null } | { ok: false; error: string };
+export type ResultadoAprobar = { ok: true; usuario: string; passwordTemporal: string; nombre: string; liderNombre?: string | null; arbol?: string } | { ok: false; error: string };
+
+/**
+ * Después de aprobar: la persona nueva entra al árbol del Plan MW debajo de
+ * su líder (la persona del árbol ligada a esa cuenta) y ligada a su cuenta.
+ * Si el árbol no se pudo guardar, la cuenta ya quedó creada: se avisa.
+ */
+async function agregarAlArbolTrasAprobar(
+  db: Firestore,
+  cuenta: { id: string; nombre: string; usuario: string; liderPersonaId: string | null },
+  perfil: PerfilUsuario,
+  equipo: string
+): Promise<string> {
+  let texto = '';
+  const r = await cambiarArbol(db, l => {
+    const a = agregarCuentaAlArbol(l, { ...cuenta, fecha: new Date().toISOString() });
+    texto = !a.nuevo
+      ? `Ya estaba en el árbol (${a.miembro.fullName}): se ligó a su cuenta.`
+      : a.lider
+        ? `Se agregó al árbol del Plan MW debajo de ${a.lider.fullName}.`
+        : cuenta.liderPersonaId
+          ? 'Se agregó al árbol del Plan MW sin líder: su líder todavía no está en el árbol. Muévela en Plan MW → Árbol → Personas del árbol → Cambiar líder.'
+          : 'Se agregó al árbol del Plan MW sin líder (no tiene líder asignada).';
+    return null;
+  }, 'arbol', perfil, equipo, { accion: 'registrar_persona', descripcion: () => `Árbol: se registró a ${cuenta.nombre} (${cuenta.usuario}) al aprobar su inscripción. ${texto}` });
+  return r.ok ? texto : `La cuenta quedó creada, pero no se pudo agregar al árbol del Plan MW (${r.error}). Agrégala en Plan MW → Árbol → Personas del árbol.`;
+}
 
 /**
  * Aprueba una inscripción: genera usuario MW#### y contraseña temporal, crea
@@ -96,6 +124,7 @@ export async function aprobarInscripcion(
   }
   if (!uid) return { ok: false, error: 'Los siguientes usuarios MW ya están ocupados en el acceso real. Avisa a soporte.' };
 
+  let nueva: { id: string; liderId: string | null } | null = null;
   try {
     await runTransaction(db, async tx => {
       const ahora = new Date();
@@ -115,6 +144,7 @@ export async function aprobarInscripcion(
         const ra = actividad(perfil, equipo, 'convertir_lider', `${[crudo.nombre, crudo.apellidos].filter(Boolean).join(' ')} fue convertida de Emprendedora a Líder (para inscribir a ${actual.nombreCompleto} en su equipo)`, ahora);
         tx.set(doc(db, 'auditoria', ra.id), ra);
       }
+      nueva = { id: String(persona.id), liderId: (persona.liderId as string | null | undefined) ?? null };
       tx.set(doc(db, 'personas', String(persona.id)), persona);
       tx.set(doc(db, 'personasFinanciero', String(persona.id)), financiero, { merge: true });
       tx.set(doc(db, 'users', uid!), perfilUsuarioPersona(persona), { merge: true });
@@ -136,7 +166,10 @@ export async function aprobarInscripcion(
       }
     });
     const lider = opciones.liderId !== undefined ? personas.find(p => p.id === opciones.liderId) : undefined;
+    const creada = nueva as { id: string; liderId: string | null } | null;
+    const arbol = creada ? await agregarAlArbolTrasAprobar(db, { id: creada.id, nombre: s.nombreCompleto, usuario: cred.usuario, liderPersonaId: creada.liderId }, perfil, equipo) : undefined;
     return {
+      ...(arbol ? { arbol } : {}),
       ok: true,
       usuario: cred.usuario,
       passwordTemporal: cred.passwordTemporal,

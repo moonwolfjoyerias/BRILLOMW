@@ -313,6 +313,7 @@ function Credenciales({ c, s, onCerrar }: { c: Extract<ResultadoAprobar, { ok: t
         <dt>Contraseña temporal</dt><dd><strong>{c.passwordTemporal}</strong></dd>
         <dt>Rol</dt><dd>Emprendedora</dd>
         <dt>Líder</dt><dd>{c.liderNombre !== undefined ? (c.liderNombre ?? 'Sin asignar') : s.origen === 'publico' ? (s.liderIndicado ? `${s.liderIndicado} (sin verificar — asígnala desde Emprendedoras/Líderes)` : 'Sin asignar') : s.solicitanteNombre}</dd>
+        {c.arbol && <><dt>Plan MW</dt><dd>{c.arbol}</dd></>}
       </dl>
       <AccionesModal>
         <button className="btn" onClick={() => copiar(c.usuario, 'usuario')}>{copiado === 'usuario' ? 'Copiado' : 'Copiar usuario'}</button>
