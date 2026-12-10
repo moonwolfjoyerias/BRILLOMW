@@ -99,7 +99,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         </p>
       )}
 
-      <div className="filtros">
+      <div className="filtros filtros-catalogo">
         <div className="en-linea">
           <input
             type="search"
