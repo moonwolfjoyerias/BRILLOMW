@@ -149,7 +149,9 @@ function ElegirPersona({ persona, onElegir }: { persona: Persona | null; onElegi
   );
 }
 
-export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
+export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectura = false }: {
+  /** Solo consulta (Staff en Emprendedoras y Líderes): sin "Regresar al inventario". */
+  soloLectura?: boolean;
   venta: VentaRegistrada;
   perfil: PerfilUsuario;
   hoy: string;
@@ -218,7 +220,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar }: {
           </form>
         ) : (
           <AccionesModal>
-            {venta.estado === 'completada' && regresables > 0 && (
+            {!soloLectura && venta.estado === 'completada' && regresables > 0 && (
               <button className="btn" disabled={enviando} onClick={() => setRegresar(true)}>Regresar al inventario ({regresables})</button>
             )}
             {venta.estado === 'completada' && puedeEditarVentas(perfil.rol) && (

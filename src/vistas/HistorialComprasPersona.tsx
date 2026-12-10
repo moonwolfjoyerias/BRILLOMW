@@ -36,7 +36,7 @@ function mesesEntre(desde: string, hasta: string): string[] {
 const hoyTienda = () => diaTienda(new Date().toISOString());
 const haceMeses = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() - n); return diaTienda(d.toISOString()).slice(0, 8) + '01'; };
 
-export function HistorialComprasPersona({ personaId, nombre, perfil, apartados }: { personaId: string; nombre: string; perfil: PerfilUsuario; apartados: PiezaApartadoHistorial[] }) {
+export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, soloLectura = false }: { personaId: string; nombre: string; perfil: PerfilUsuario; apartados: PiezaApartadoHistorial[]; soloLectura?: boolean }) {
   const [desde, setDesde] = useState(haceMeses(2));
   const [hasta, setHasta] = useState(hoyTienda());
   const [texto, setTexto] = useState('');
@@ -133,7 +133,7 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados }
           </ul>
         </>
       )}
-      {abierta && <DetalleVenta venta={abierta} perfil={perfil} hoy={hoyTienda()} onCambio={v => setAbierta(v)} onCerrar={() => setAbierta(null)} />}
+      {abierta && <DetalleVenta venta={abierta} perfil={perfil} hoy={hoyTienda()} soloLectura={soloLectura} onCambio={v => setAbierta(v)} onCerrar={() => setAbierta(null)} />}
     </section>
   );
 }
