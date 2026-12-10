@@ -33,6 +33,7 @@ export function rolesDeCampana(rol: PerfilUsuario['rol']): string[] {
 export function seccionDeLink(link: string): Seccion | null {
   const l = (link || '').toLowerCase();
   if (!l) return null;
+  if (/checador/.test(l)) return 'registroChecador';
   if (/apartados|pedido/.test(l)) return 'apartados';
   if (/misactividades|actividad-staff|actividades/.test(l)) return 'actividadesStaff';
   if (/nomina/.test(l)) return 'nomina';

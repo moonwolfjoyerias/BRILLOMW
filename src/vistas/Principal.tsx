@@ -19,6 +19,10 @@ import { refrescarResumenes } from '../arbol/fuente';
 import { useTema } from '../tema';
 import { PILOTO } from '../piloto';
 import { useTablasTarjetas } from './tablasTarjetas';
+import { Checar } from './Checar';
+import { HorariosPersonal } from './HorariosPersonal';
+import { RegistroChecador } from './RegistroChecador';
+import { AvisosChecador } from './AvisosChecador';
 
 const BotonRegresarInventario = lazy(() => import('./RegresarInventario').then(m => ({ default: m.BotonRegresarInventario })));
 const BotonImportarAronium = lazy(() => import('./ImportarAronium').then(m => ({ default: m.BotonImportarAronium })));
@@ -46,7 +50,7 @@ const PlanMW = lazy(() => import('./Arbol').then(m => ({ default: m.PlanMW })));
 const Estadisticas = lazy(() => import('./Estadisticas').then(m => ({ default: m.Estadisticas })));
 const Pedidos = lazy(() => import('./Pagados').then(m => ({ default: m.Pedidos })));
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -66,7 +70,8 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
   const staff = perfil.rol === 'staff';
   const ve = (id: string) => veModulo(perfil, id);
   const grupos: { titulo: string | null; items: Item[] }[] = [
-    { titulo: null, items: [{ id: 'inicio', nombre: 'Inicio' }] },
+    // Checar: cualquier sesión (pensado para la tablet de la tienda).
+    { titulo: null, items: [{ id: 'inicio', nombre: 'Inicio' }, { id: 'checar', nombre: 'Checar' }] },
     {
       titulo: 'Ventas',
       items: [
@@ -99,6 +104,8 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
       titulo: 'Equipo',
       items: [
         ...(ve('calendario') ? [{ id: 'calendario' as const, nombre: 'Calendario' }] : []),
+        // Checador: horarios y registro, solo Administración y Encargado.
+        ...(!staff ? [{ id: 'horarios' as const, nombre: 'Horarios' }, { id: 'registroChecador' as const, nombre: 'Registro del checador' }] : []),
         ...(ve('actividadesStaff') ? [{ id: 'actividadesStaff' as const, nombre: staff ? 'Mis actividades' : 'Actividades del Staff' }] : []),
         // Nómina: Encargado y Administrativo, como en la página (Staff ve su recibo en Mi cuenta).
         ...(!staff && ve('nomina') ? [{ id: 'nomina' as const, nombre: 'Nómina' }] : [])
@@ -281,8 +288,12 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
         </nav>
         <main className="contenido">
           <QuienHace perfil={perfil} />
+          {vista !== 'checar' && <AvisosChecador onChecar={() => ir('checar')} />}
           <AvisoIndice perfil={perfil} />
           {vista === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
+          {vista === 'checar' && <Checar perfil={perfil} />}
+          {vista === 'horarios' && <HorariosPersonal perfil={perfil} />}
+          {vista === 'registroChecador' && <RegistroChecador perfil={perfil} />}
           <Suspense fallback={<p className="muted" role="status">Cargando sección…</p>}>
             {vista === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
             {vista === 'cuenta' && <PantallaPersonal perfil={perfil} titulo="Mi cuenta">{p => <MiCuenta perfil={p} />}</PantallaPersonal>}

@@ -963,6 +963,70 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---------------- Checador de BRILLO (asistencia) ----------------
+    // Ver src/checador/ en BRILLO. Nada de esto toca la nómina ni los pagos.
+    function esAdminOEncargado() {
+      return miRol() in ['admin', 'encargado'];
+    }
+
+    // checadas/{id}: un movimiento (entrada, salida a comer, regreso,
+    // salida) con foto, hora DEL SERVIDOR y ubicación. Lo crea cualquier
+    // cuenta interna; nunca se edita ni se borra. Admin y Encargado solo
+    // pueden AGREGAR campos nuevos: anulada (una vez, con motivo) y
+    // fotoBorrada/fotoBorradaEn/fotoBorradaPor (al quitar la foto de más
+    // de 7 días). Leerlas: solo Admin y Encargado.
+    match /checadas/{id} {
+      allow read: if esAdminOEncargado();
+      allow create: if esInterno()
+        && request.resource.data.tipo in ['entrada', 'salida_comida', 'regreso_comida', 'salida']
+        && request.resource.data.personaUid is string
+        && request.resource.data.fechaLocal is string
+        && !('anulada' in request.resource.data)
+        && !('fotoBorrada' in request.resource.data)
+        && (
+          // Checada normal: la hora es la del servidor (serverTimestamp).
+          (request.resource.data.hora == request.time && !('agregadoPor' in request.resource.data))
+          // Movimiento olvidado: solo Admin/Encargado, a su nombre y con motivo.
+          || (esAdminOEncargado()
+              && request.resource.data.agregadoPor.uid == request.auth.uid
+              && request.resource.data.motivo is string
+              && request.resource.data.motivo.size() >= 5)
+        );
+      allow update: if esAdminOEncargado()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['anulada', 'fotoBorrada', 'fotoBorradaEn', 'fotoBorradaPor'])
+        && (!('anulada' in resource.data) || request.resource.data.anulada == resource.data.anulada)
+        && (!('anulada' in request.resource.data) || request.resource.data.anulada.motivo.size() >= 5);
+      allow delete: if false;
+    }
+
+    // checadorDia/{fecha}: lo checado HOY por persona (solo el tipo de
+    // movimiento; sin foto ni ubicación) para el aviso "no ha checado" en
+    // todas las sesiones de la tienda.
+    match /checadorDia/{fecha} {
+      allow read, create, update: if esInterno();
+      allow delete: if false;
+    }
+
+    // horariosPersonal/{personaUid__lunes}: horario semanal de cada persona.
+    match /horariosPersonal/{id} {
+      allow read: if esInterno();
+      allow create, update, delete: if esAdminOEncargado();
+    }
+
+    // checadorConfig/general: ubicación de la tienda, radio, tolerancia y aviso.
+    match /checadorConfig/{id} {
+      allow read: if esInterno();
+      allow write: if esAdmin();
+    }
+
+    // checadorPrivacidad/{personaUid}: ya leyó el aviso de privacidad.
+    match /checadorPrivacidad/{personaUid} {
+      allow read: if esInterno();
+      allow create: if esInterno() && request.resource.data.personaUid == personaUid;
+      allow update, delete: if false;
+    }
+
     // Todo lo que no esté arriba sigue en localStorage — se deniega por
     // defecto hasta que tenga su propia migración y sus propias reglas.
     match /{document=**} {
