@@ -23,6 +23,7 @@ import { Checar } from './Checar';
 import { HorariosPersonal } from './HorariosPersonal';
 import { RegistroChecador } from './RegistroChecador';
 import { AvisosChecador } from './AvisosChecador';
+import { CuentasNuevasAlArbol } from './CuentasNuevasAlArbol';
 
 const BotonRegresarInventario = lazy(() => import('./RegresarInventario').then(m => ({ default: m.BotonRegresarInventario })));
 const BotonImportarAronium = lazy(() => import('./ImportarAronium').then(m => ({ default: m.BotonImportarAronium })));
@@ -289,6 +290,8 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
         <main className="contenido">
           <QuienHace perfil={perfil} />
           {vista !== 'checar' && <AvisosChecador onChecar={() => ir('checar')} />}
+          {/* Cuentas nuevas de la página: directo al árbol del Plan MW (sin vincular a mano). */}
+          {(perfil.rol === 'admin' || perfil.rol === 'encargado') && !PILOTO && <CuentasNuevasAlArbol perfil={perfil} />}
           <AvisoIndice perfil={perfil} />
           {vista === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
           {vista === 'checar' && <Checar perfil={perfil} />}

@@ -109,6 +109,7 @@ function ModalCuentas({ perfil, personas, onCerrar }: { perfil: PerfilUsuario; p
   const [creadas, setCreadas] = useState<CuentaCreada[]>([]);
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [arbol, setArbol] = useState<string | null>(null);
   const parar = useRef(false);
 
   async function crear() {
@@ -116,6 +117,7 @@ function ModalCuentas({ perfil, personas, onCerrar }: { perfil: PerfilUsuario; p
     setTrabajando(true); setError(null);
     const r = await crearCuentasFaltantes(db, crearAcceso, sinCuenta, personas, perfil, equipoActual(), c => setCreadas(x => [...x, c]), () => parar.current);
     setTrabajando(false);
+    setArbol(r.arbol || null);
     if (r.error) setError(r.error);
   }
   const descargar = () =>
@@ -130,6 +132,7 @@ function ModalCuentas({ perfil, personas, onCerrar }: { perfil: PerfilUsuario; p
       </p>
       {trabajando && <p role="status">Creando… {n(creadas.length)} de {n(sinCuenta.length + creadas.length)}</p>}
       {error && <p className="error" role="alert">{error}</p>}
+      {arbol && <p className="aviso-ok" role="status">{arbol}</p>}
       {creadas.length > 0 && (
         <ul className="lista-cambios">
           {creadas.map(c => <li key={c.personaId}>{c.nombre}: <strong>{c.usuario}</strong> · {c.password}</li>)}
