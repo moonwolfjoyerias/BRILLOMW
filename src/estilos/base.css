@@ -2001,3 +2001,47 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
   .quien-modal { animation: quien-entra 180ms cubic-bezier(0.23, 1, 0.32, 1); }
   @keyframes quien-entra { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
 }
+
+/* ================= Tablet (horizontal y vertical) ================= */
+
+/* Horizontal (1001–1366 px): menú más angosto y botones de 44 px para el dedo. */
+@media (min-width: 1001px) and (max-width: 1366px) {
+  .cuerpo { grid-template-columns: 220px minmax(0, 1fr); }
+  .menu-lateral { padding: 10px 8px; }
+  .menu-item { min-height: 44px; white-space: normal; line-height: 1.2; }
+}
+
+/* Buscador + escáner siempre en el mismo renglón (no "brinca" el botón). */
+.filtros .en-linea, .filtros-productos .en-linea { flex-wrap: nowrap; }
+
+/* Catálogo: buscador a todo lo ancho; debajo, material, categoría y "Solo con existencias". */
+@media (max-width: 1366px) {
+  .filtros-catalogo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .filtros-catalogo > .en-linea { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .filtros-catalogo { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Inventario: buscador a todo lo ancho y los filtros en renglones parejos, sin cortarse. */
+@media (max-width: 1366px) {
+  .filtros-productos { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  .filtros-productos > .en-linea { grid-column: 1 / -1; }
+}
+
+/* Pestañas: si no caben, pasan al siguiente renglón en lugar de quedar fuera de la pantalla. */
+.pestanas { flex-wrap: wrap; row-gap: 0; }
+
+/* Caja: el tipo de clienta pasa a dos renglones si el panel es angosto (nunca se corta). */
+.selector-tipo-cliente { flex-wrap: wrap; gap: 2px; }
+.selector-tipo-cliente .seg { flex: 1 1 auto; min-height: 44px; }
+
+/* Abrir caja en tablet vertical: la tarjeta usa el ancho de la pantalla y billetes y monedas son más fáciles de tocar. */
+@media (max-width: 1000px), (max-width: 1100px) and (orientation: portrait) {
+  .vender > .cajas { max-width: none; }
+}
+.denominaciones-grupo input { min-height: 44px; font-size: 1rem; }
+
+/* Caja: el buscador de piezas nunca queda angosto; si no cabe, los botones bajan de renglón. */
+.buscador { flex-wrap: wrap; }
+.buscador > :first-child { flex: 1 1 260px; min-width: 0; }
