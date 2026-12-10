@@ -7,7 +7,9 @@ import { COLUMNAS_MACHOTE, cambiosDocumento, documentoNuevo, esMachote, hojasMac
 
 const CAB = COLUMNAS_MACHOTE.map(c => c.titulo);
 // codigo, nombre, desc, material, categoria, colorOro, precio, desc%, mostrar, color, talla, existencia, codVariante
-const fila = (...v: (string | number)[]) => [...v, ...Array(13 - v.length).fill('')];
+// (la columna "Nombre NOEM" va después de Nombre: aquí queda vacía; filaNoem la llena)
+const fila = (...v: (string | number)[]) => { const f: (string | number)[] = [...v, ...Array(13 - v.length).fill('')]; f.splice(2, 0, ''); return f; };
+const filaNoem = (noem: string, ...v: (string | number)[]) => { const f = fila(...v); f[2] = noem; return f; };
 let n = 0;
 const ids = () => `v${++n}`;
 const prod = (id: string, d: Record<string, unknown>): Producto => normalizarProducto(id, { nombre: id, precioEtiqueta: 100, descuento: 60, ...d });
@@ -109,5 +111,37 @@ describe('machote de inventario con variantes', () => {
     const texto = new TextDecoder().decode(bytes);
     expect(texto).toContain('<dataValidation type="list"');
     expect(texto).toContain('style="3"');
+  });
+
+  it('Nombre NOEM: se guarda en los productos nuevos y se actualiza en los que ya existen; vacío no cambia nada', () => {
+    const r = leerMachote([
+      CAB,
+      filaNoem('AN AM CORAZON ZR', 'ANI9', 'Anillo Corazón', '', 'Oro Laminado', 'Anillos', '', 349, '', '', 'Roja', '6', 1),
+      fila('ANI9', '', '', '', '', '', '', '', '', 'Roja', '7', 1),
+      filaNoem('CAD DO MONO', 'CAD9', '', '', '', '', '', '', '', '', '', '', 2),
+      fila('PUL9', '', '', '', '', '', '', '', '', '', '', 5)
+    ]);
+    expect(r.errores).toEqual([]);
+    expect(r.productos.map(p => p.nombreNoem)).toEqual(['AN AM CORAZON ZR', 'CAD DO MONO', '']);
+    const catalogo = [prod('cad', { codigo: 'CAD9', nombreNoem: 'CAD VIEJO', variantes: [{ id: 'a', stock: 2 }] }), prod('pul', { codigo: 'PUL9', nombreNoem: 'PUL ACTUAL', variantes: [{ id: 'b', stock: 5 }] })];
+    const plan = planearMachote(r.productos, catalogo, ids);
+    const [nuevo, cad, pul] = plan.acciones;
+    expect(nuevo.tipo).toBe('nuevo');
+    expect(documentoNuevo('x', nuevo as never, '2026-12-11', 'Admin', 'brillo').nombreNoem).toBe('AN AM CORAZON ZR');
+    expect(cad.tipo === 'actualizar' && cad.cambios).toEqual(['NOEM "CAD VIEJO" → "CAD DO MONO"']);
+    expect(cambiosDocumento(cad as never, '2026-12-11', 'Admin', 'brillo').nombreNoem).toBe('CAD DO MONO');
+    expect(pul.tipo).toBe('igual'); // NOEM vacío: no se toca
+  });
+
+  it('un machote de antes, sin la columna Nombre NOEM, se sigue leyendo', () => {
+    const viejo = CAB.filter(t => t !== 'Nombre NOEM');
+    const r = leerMachote([viejo, ['ANI8', 'Anillo', '', 'Oro Laminado', 'Anillos', '', 100, '', '', '', '', 1, '']]);
+    expect(r.errores).toEqual([]);
+    expect(r.productos[0]).toMatchObject({ codigo: 'ANI8', nombre: 'Anillo', nombreNoem: '' });
+  });
+
+  it('el mismo producto no puede traer dos NOEM distintos', () => {
+    const r = leerMachote([CAB, filaNoem('UNO', 'X9', 'Uno', '', 'Oro Laminado', 'Anillos', '', 100, '', '', 'A', '', 1), filaNoem('DOS', 'X9', '', '', '', '', '', '', '', '', 'B', '', 1)]);
+    expect(r.errores.join(' ')).toMatch(/nombre NOEM/);
   });
 });

@@ -78,7 +78,7 @@ describe('índice del catálogo contra productos', () => {
     sembrar();
     F.datos.set('catalogoMeta/resumen', { partes: PARTES, generadoEn: '2026-12-01T00:00:00.000Z' });
     const p = normalizarProducto('prod-1', prod('prod-1'));
-    const r = await aplicarMachote({} as never, [{ tipo: 'actualizar', p: { codigo: p.codigo, nombre: '', descripcion: '', material: '', categoria: '', colorOro: '', precio: 120, descuento: null, mostrar: null, variantes: [], renglon: 2 }, producto: p, variantes: p.variantes, cambios: ['precio'] }], PERFIL, 'PC');
+    const r = await aplicarMachote({} as never, [{ tipo: 'actualizar', p: { codigo: p.codigo, nombre: '', nombreNoem: '', descripcion: '', material: '', categoria: '', colorOro: '', precio: 120, descuento: null, mostrar: null, variantes: [], renglon: 2 }, producto: p, variantes: p.variantes, cambios: ['precio'] }], PERFIL, 'PC');
     expect(r.ok).toBe(true);
     expect(F.datos.get('catalogoMeta/resumen')!.generadoEn).toBe('2026-12-01T00:00:00.000Z');
     expect(F.control.escrituras).not.toContain('catalogoMeta/resumen');
