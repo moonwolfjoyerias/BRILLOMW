@@ -97,16 +97,17 @@ export function sumarDias(fecha: string, n: number): string {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
-/** El lunes de la semana de esa fecha (las semanas van de lunes a domingo). */
-export function lunesDe(fecha: string): string {
-  const dia = utc(fecha).getUTCDay(); // 0 domingo … 6 sábado
-  return sumarDias(fecha, -((dia + 6) % 7));
+/** El jueves con que empieza la semana de esa fecha (los horarios van de jueves a miércoles). */
+export function inicioSemana(fecha: string): string {
+  const dia = utc(fecha).getUTCDay(); // 0 domingo … 4 jueves … 6 sábado
+  return sumarDias(fecha, -((dia + 3) % 7));
 }
 
 // ------------------------------------------------------------ horarios
 
 export type DiaSemana = 'lun' | 'mar' | 'mie' | 'jue' | 'vie' | 'sab' | 'dom';
-export const DIAS_SEMANA: DiaSemana[] = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
+/** En el orden de la semana de horarios: de jueves a miércoles. */
+export const DIAS_SEMANA: DiaSemana[] = ['jue', 'vie', 'sab', 'dom', 'lun', 'mar', 'mie'];
 export const NOMBRE_DIA: Record<DiaSemana, string> = { lun: 'Lunes', mar: 'Martes', mie: 'Miércoles', jue: 'Jueves', vie: 'Viernes', sab: 'Sábado', dom: 'Domingo' };
 
 export interface HorarioDia {
@@ -121,12 +122,14 @@ export const DIA_VACIO: HorarioDia = { descanso: false, entrada: '', salidaComid
 export interface HorarioSemana {
   personaUid: string;
   nombre: string;
-  lunes: string;
+  /** El jueves con que empieza la semana (YYYY-MM-DD). */
+  inicio: string;
   dias: Record<DiaSemana, HorarioDia>;
 }
 
-export const idHorario = (personaUid: string, lunes: string) => `${personaUid}__${lunes}`;
-export const diaDeFecha = (fecha: string): DiaSemana => DIAS_SEMANA[(utc(fecha).getUTCDay() + 6) % 7];
+export const idHorario = (personaUid: string, inicio: string) => `${personaUid}__${inicio}`;
+const POR_DIA_UTC: DiaSemana[] = ['dom', 'lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
+export const diaDeFecha = (fecha: string): DiaSemana => POR_DIA_UTC[utc(fecha).getUTCDay()];
 
 /** El horario de un día (null si no hay horario capturado o el día está vacío). */
 export function horarioDelDia(semana: HorarioSemana | null | undefined, fecha: string): HorarioDia | null {

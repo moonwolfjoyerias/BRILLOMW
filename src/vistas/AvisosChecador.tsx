@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { avisarCampana, useConfigChecador, useHorariosSemana, useResumenDia } from '../checador/acciones';
-import { avisosPendientes, fechaTienda, lunesDe, minutosTienda } from '../checador/modelo';
+import { avisosPendientes, fechaTienda, inicioSemana, minutosTienda } from '../checador/modelo';
 
 export function AvisosChecador({ onChecar }: { onChecar: () => void }) {
   const [ahora, setAhora] = useState(() => new Date());
@@ -14,7 +14,7 @@ export function AvisosChecador({ onChecar }: { onChecar: () => void }) {
     return () => clearInterval(t);
   }, []);
   const fecha = fechaTienda(ahora);
-  const horarios = useHorariosSemana(db, lunesDe(fecha));
+  const horarios = useHorariosSemana(db, inicioSemana(fecha));
   const resumen = useResumenDia(db, fecha);
   const config = useConfigChecador(db);
   const avisos = useMemo(

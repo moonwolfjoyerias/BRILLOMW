@@ -75,7 +75,8 @@ export function leerHorario(d: Doc): HorarioSemana {
   return {
     personaUid: texto(d.personaUid),
     nombre: texto(d.nombre),
-    lunes: texto(d.lunes),
+    // Los primeros horarios se guardaron con "lunes": se leen igual.
+    inicio: texto(d.inicio) || texto(d.lunes),
     dias: Object.fromEntries(DIAS_SEMANA.map(k => [k, leerDia(dias[k])])) as Record<DiaSemana, HorarioDia>
   };
 }
@@ -121,12 +122,12 @@ export const useConfigChecador = (db: Firestore) => useDoc(db, [COL_CHECADOR_CON
 export const useResumenDia = (db: Firestore, fecha: string) => useDoc(db, [COL_CHECADOR_DIA, fecha], leerResumenDia);
 
 /** Horarios de una semana (todas las personas). */
-export function useHorariosSemana(db: Firestore, lunes: string): HorarioSemana[] | null {
+export function useHorariosSemana(db: Firestore, inicio: string): HorarioSemana[] | null {
   const [v, setV] = useState<HorarioSemana[] | null>(null);
   useEffect(() => {
     setV(null);
-    return onSnapshot(query(collection(db, COL_HORARIOS), where('lunes', '==', lunes)), s => setV(s.docs.map(d => leerHorario(d.data() as Doc))), () => setV([]));
-  }, [db, lunes]);
+    return onSnapshot(query(collection(db, COL_HORARIOS), where('inicio', '==', inicio)), s => setV(s.docs.map(d => leerHorario(d.data() as Doc))), () => setV([]));
+  }, [db, inicio]);
   return v;
 }
 
@@ -308,10 +309,10 @@ export async function borrarFotosViejas(db: Firestore, perfil: PerfilUsuario, ho
 
 export async function guardarHorario(db: Firestore, h: HorarioSemana, perfil: PerfilUsuario, antes: HorarioSemana | null): Promise<string | null> {
   try {
-    await setDoc(doc(db, COL_HORARIOS, idHorario(h.personaUid, h.lunes)), { ...h, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
+    await setDoc(doc(db, COL_HORARIOS, idHorario(h.personaUid, h.inicio)), { ...h, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
     const cambios = DIAS_SEMANA.filter(k => JSON.stringify(h.dias[k]) !== JSON.stringify(antes?.dias[k] ?? DIA_VACIO))
       .map(k => `${NOMBRE_DIA[k]}: ${h.dias[k].descanso ? 'descanso' : [h.dias[k].entrada, h.dias[k].salidaComida && `${h.dias[k].salidaComida}–${h.dias[k].regresoComida}`, h.dias[k].salida].filter(Boolean).join(' / ') || 'sin horario'}`);
-    if (cambios.length) await bitacora(db, perfil, 'editar_horario', `Horario de ${h.nombre}, semana del ${h.lunes}: ${cambios.join('; ')}`).catch(() => undefined);
+    if (cambios.length) await bitacora(db, perfil, 'editar_horario', `Horario de ${h.nombre}, semana del ${h.inicio}: ${cambios.join('; ')}`).catch(() => undefined);
     return null;
   } catch {
     return 'No se pudo guardar el horario. Revisa tu conexión.';
@@ -319,20 +320,20 @@ export async function guardarHorario(db: Firestore, h: HorarioSemana, perfil: Pe
 }
 
 /** Copia a esta semana el horario de la semana anterior (solo de quien todavía no tiene). */
-export async function copiarSemanaAnterior(db: Firestore, lunes: string, personas: { uid: string; nombre: string }[], actuales: HorarioSemana[], perfil: PerfilUsuario): Promise<{ copiadas: number; error: string | null }> {
+export async function copiarSemanaAnterior(db: Firestore, inicio: string, personas: { uid: string; nombre: string }[], actuales: HorarioSemana[], perfil: PerfilUsuario): Promise<{ copiadas: number; error: string | null }> {
   try {
-    const anterior = sumarDias(lunes, -7);
-    const s = await getDocs(query(collection(db, COL_HORARIOS), where('lunes', '==', anterior)));
+    const anterior = sumarDias(inicio, -7);
+    const s = await getDocs(query(collection(db, COL_HORARIOS), where('inicio', '==', anterior)));
     const previos = new Map(s.docs.map(d => { const h = leerHorario(d.data() as Doc); return [h.personaUid, h]; }));
     const ya = new Set(actuales.map(h => h.personaUid));
     let copiadas = 0;
     for (const p of personas) {
       const prev = previos.get(p.uid);
       if (!prev || ya.has(p.uid)) continue;
-      await setDoc(doc(db, COL_HORARIOS, idHorario(p.uid, lunes)), { personaUid: p.uid, nombre: p.nombre, lunes, dias: prev.dias, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
+      await setDoc(doc(db, COL_HORARIOS, idHorario(p.uid, inicio)), { personaUid: p.uid, nombre: p.nombre, inicio, dias: prev.dias, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
       copiadas += 1;
     }
-    if (copiadas) await bitacora(db, perfil, 'copiar_horarios', `Se copiaron ${copiadas} horarios de la semana del ${anterior} a la del ${lunes}.`).catch(() => undefined);
+    if (copiadas) await bitacora(db, perfil, 'copiar_horarios', `Se copiaron ${copiadas} horarios de la semana del ${anterior} a la del ${inicio}.`).catch(() => undefined);
     return { copiadas, error: null };
   } catch {
     return { copiadas: 0, error: 'No se pudo copiar. Revisa tu conexión.' };
