@@ -1,6 +1,7 @@
 // Clientes: todas las Emprendedoras y Líderes con sus datos de contacto
-// (editables por Encargado y Administración), su membresía, categoría y
-// saldo a favor. Líder, estado de la cuenta, categoría y tipo se cambian
+// (editables por Encargado y Administración), su membresía, categoría,
+// saldo a favor y compras. Staff lo ve en solo consulta: no edita contacto
+// ni agrega saldo, y en los tickets no puede regresar piezas al inventario. Líder, estado de la cuenta, categoría y tipo se cambian
 // en Emprendedoras y Líderes (Administración), donde están sus reglas.
 import { puede } from '../sesion/permisos';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
@@ -13,6 +14,11 @@ import { CATEGORIAS_PERSONA, ESTADOS_CUENTA_PERSONA, nombreCompletoPersona, type
 import { COL_SALDOS } from '../venta/cambios';
 import type { ClienteVenta } from '../venta/carrito';
 import { SaldoAFavorModal } from './SaldoAFavor';
+import { HistorialComprasPersona } from './HistorialComprasPersona';
+import { useApartados } from '../apartados/acciones';
+import { useComprasBrillo } from '../compras/acciones';
+import { ComprasBrillo } from '../compras/modelo';
+import { comprasDe } from '../personas/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 
@@ -46,7 +52,10 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
   const [saldoDe, setSaldoDe] = useState<PersonaAdmin | null>(null);
   const [paraImprimir, setParaImprimir] = useState<ReactNode>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const puede = puedeEditarClientes(perfil);
+  // Staff: solo consulta.
+  const soloLectura = perfil.rol === 'staff';
+  const puede = !soloLectura && puedeEditarClientes(perfil);
+  const [comprasDePersona, setComprasDePersona] = useState<PersonaAdmin | null>(null);
 
   // Un solo vistazo a los saldos (una lectura por persona con saldo).
   const leerSaldos = () =>
@@ -114,6 +123,7 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
                   <td>
                     <div className="acciones-fila">
                       {puede && <button className="btn mini" onClick={() => setEditando(p)}>Editar</button>}
+                      <button className="btn mini" onClick={() => setComprasDePersona(p)}>Compras</button>
                       <button className="btn mini" onClick={() => setSaldoDe(p)}>Saldo a favor</button>
                     </div>
                   </td>
@@ -138,10 +148,12 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
           cliente={clienteDe(saldoDe)}
           saldo={saldos[saldoDe.id] ?? 0}
           perfil={perfil}
+          soloLectura={soloLectura}
           onImprimir={t => setParaImprimir(t)}
           onCerrar={() => { setSaldoDe(null); void leerSaldos(); }}
         />
       )}
+      {comprasDePersona && <ComprasPersona p={comprasDePersona} perfil={perfil} soloLectura={soloLectura} onCerrar={() => setComprasDePersona(null)} />}
       <div className="ticket-impresion" aria-hidden="true">{paraImprimir}</div>
     </section>
   );
@@ -190,6 +202,33 @@ function EditarContacto({ p, personas, perfil, onCerrar, onListo }: {
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal><button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button></AccionesModal>
+    </MarcoModal>
+  );
+}
+
+/** Compras de una persona (tienda, en línea y apartados liquidados). Solo consulta. */
+function ComprasPersona({ p, perfil, soloLectura, onCerrar }: { p: PersonaAdmin; perfil: PerfilUsuario; soloLectura: boolean; onCerrar: () => void }) {
+  const apartados = useApartados(db);
+  const libro = useComprasBrillo(db);
+  const lb = libro instanceof ComprasBrillo ? libro : null;
+  const ventanas = apartados.estado === 'listo' ? apartados.ventanas : [];
+  const compras = comprasDe(ventanas, p.id);
+  const caja = lb ? lb.ventasDe(p.id) : [];
+  const estado = (ventanaId: string, piezaId: string) => lb?.pieza(ventanaId, piezaId)?.estado ?? 'pendiente';
+  return (
+    <MarcoModal titulo={`Compras de ${nombreCompletoPersona(p)}`} onCerrar={onCerrar} sinConfirmar clase="modal-amplio">
+      <div className="resumen-apartados">
+        <div className="dato"><span>Compras en tienda y en línea</span><strong>{lb ? caja.length : '…'}</strong><span className="small">{lb ? MXN.format(caja.reduce((s, v) => s + v.normal + v.souvenir, 0)) : ''}</span></div>
+        <div className="dato"><span>Apartados liquidados</span><strong>{compras.length}</strong><span className="small">{MXN.format(compras.reduce((s, c) => s + c.total, 0))}</span></div>
+      </div>
+      {libro === 'error' && <p className="error">No se pudieron leer las compras de la caja.</p>}
+      <HistorialComprasPersona
+        personaId={p.id}
+        nombre={p.nombre}
+        perfil={perfil}
+        soloLectura={soloLectura}
+        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c.ventanaId, c.piezaId) : 'pendiente', ventanaId: c.ventanaId }))}
+      />
     </MarcoModal>
   );
 }

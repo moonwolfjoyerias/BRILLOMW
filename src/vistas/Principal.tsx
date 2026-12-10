@@ -95,8 +95,8 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
     {
       titulo: 'Emprendedoras',
       items: [
-        // Staff (cuenta compartida) no ve Emprendedoras y Líderes.
-        ...(!staff && (admin || ve('clientes')) ? [{ id: 'emprendedoras' as const, nombre: 'Emprendedoras y Líderes' }] : []),
+        // Staff la ve en solo consulta: personas, compras y saldo a favor, sin editar.
+        ...(admin || staff || ve('clientes') ? [{ id: 'emprendedoras' as const, nombre: 'Emprendedoras y Líderes' }] : []),
         ...(admin ? [{ id: 'solicitudes' as const, nombre: 'Solicitudes' }] : []),
         ...(admin ? [{ id: 'planmw' as const, nombre: 'Plan MW' }] : [])
       ]

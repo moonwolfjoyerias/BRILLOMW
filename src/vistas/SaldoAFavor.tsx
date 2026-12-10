@@ -74,7 +74,9 @@ export function TicketSaldoAFavor({ cliente, saldo, movimientos, confirmo, ancho
   );
 }
 
-export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImprimir, onCerrar }: {
+export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImprimir, onCerrar, soloLectura = false }: {
+  /** Solo consulta (Staff en Emprendedoras y Líderes): sin agregar saldo. */
+  soloLectura?: boolean;
   cliente: ClienteVenta;
   saldo: number;
   perfil: PerfilUsuario;
@@ -195,7 +197,7 @@ export function SaldoAFavorModal({ cliente, saldo: saldoInicial, perfil, onImpri
       ) : (
         <AccionesModal>
           {puedeQuitarSaldo(perfil) && saldo > 0 && <button className="btn peligro" onClick={() => setQuitando(true)}>Quitar saldo</button>}
-          {puedeAbonarSaldo(perfil) && <button className="btn" onClick={() => setAgregando(true)}>+ Agregar saldo a favor</button>}
+          {!soloLectura && puedeAbonarSaldo(perfil) && <button className="btn" onClick={() => setAgregando(true)}>+ Agregar saldo a favor</button>}
           <button
             className="btn primario"
             disabled={!movs}
