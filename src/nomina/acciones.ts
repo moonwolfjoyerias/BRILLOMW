@@ -398,6 +398,27 @@ export function useCuentasEquipo(db: Firestore, activo: boolean): CuentaEquipo[]
   return cuentas;
 }
 
+/**
+ * Cuentas internas para el aviso "Cuentas del equipo que no salen aquí"
+ * (solo Administración): las de rol del equipo y, además, las de la página
+ * (cuentaId int-…) con cualquier rol, para ver las de rol no válido.
+ */
+export function useUsuariosEquipo(db: Firestore, activo: boolean): { uid: string; datos: Record<string, unknown> }[] | null {
+  const [porRol, setPorRol] = useState<Map<string, Record<string, unknown>> | null>(null);
+  const [porCuenta, setPorCuenta] = useState<Map<string, Record<string, unknown>> | null>(null);
+  useEffect(() => {
+    if (!activo) return;
+    const a = onSnapshot(query(collection(db, 'users'), where('rol', 'in', ['admin', 'encargado', 'staff'])),
+      s => setPorRol(new Map(s.docs.map(d => [d.id, d.data()]))), () => setPorRol(null));
+    const b = onSnapshot(query(collection(db, 'users'), where('cuentaId', '>=', 'int-'), where('cuentaId', '<', 'int.')),
+      s => setPorCuenta(new Map(s.docs.map(d => [d.id, d.data()]))), () => setPorCuenta(new Map()));
+    return () => { a(); b(); };
+  }, [db, activo]);
+  if (!porRol) return null;
+  const todos = new Map([...(porCuenta ?? []), ...porRol]);
+  return [...todos].map(([uid, datos]) => ({ uid, datos }));
+}
+
 /** Tras crear una cuenta o cambiar su acceso: su empleado de Nómina la sigue. */
 export async function seguirCuentaEnNomina(db: Firestore, uid: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   try {

@@ -13,7 +13,7 @@ import { app } from '../firebase';
 import { crearAccesoCon } from '../sesion/crearAcceso';
 import { usePersonasAdmin } from '../personas/acciones';
 import { nombreCompletoPersona, type PersonaAdmin } from '../personas/modelo';
-import { crearCuentaEL, crearCuentaInterna, fijarAccesoInterno, restablecerPassword, type Resultado } from '../cuentas/acciones';
+import { crearCuentaEL, crearCuentaInterna, fijarAccesoInterno, fijarNominaCuenta, restablecerPassword, type Resultado } from '../cuentas/acciones';
 import { categoriaPorSLP, ROLES_INTERNOS, type DatosEL, type DatosInterna } from '../cuentas/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import type { FormEvent } from 'react';
@@ -21,7 +21,7 @@ import type { FormEvent } from 'react';
 const crearAcceso = crearAccesoCon(app);
 type Ventana = null | { tipo: 'interna' } | { tipo: 'el' } | { tipo: 'password'; cuenta: { uid: string; usuario: string; nombre: string; tipo: 'interna' | 'persona' } } | { tipo: 'passwordEL' } | { tipo: 'listo'; r: Extract<Resultado, { ok: true }>; que: string };
 
-interface Cuenta { uid: string; nombre: string; usuario: string; rol: Rol; activa: boolean; permisosBrillo: PermisosBrillo }
+interface Cuenta { uid: string; nombre: string; usuario: string; rol: Rol; activa: boolean; sinNomina: boolean; permisosBrillo: PermisosBrillo }
 
 export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
   const [cuentas, setCuentas] = useState<Cuenta[] | null>(null);
@@ -34,7 +34,7 @@ export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
     getDocs(query(collection(db, 'users'), where('rol', 'in', ['admin', 'encargado', 'staff'])))
       .then(s => setCuentas(s.docs.map(d => {
         const x = d.data();
-        return { uid: d.id, nombre: String(x.nombre ?? x.usuario ?? ''), usuario: String(x.usuario ?? ''), rol: x.rol as Rol, activa: x.activa !== false, permisosBrillo: leerPermisos(x.permisosBrillo) ?? {} };
+        return { uid: d.id, nombre: String(x.nombre ?? x.usuario ?? ''), usuario: String(x.usuario ?? ''), rol: x.rol as Rol, activa: x.activa !== false, sinNomina: x.sinNomina === true, permisosBrillo: leerPermisos(x.permisosBrillo) ?? {} };
       }).sort((a, b) => a.rol.localeCompare(b.rol) || a.nombre.localeCompare(b.nombre, 'es'))))
       .catch(() => setError('No se pudieron leer las cuentas.'));
   useEffect(() => { void cargar(); }, []);
@@ -60,7 +60,7 @@ export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
         {cuentas.map(c => (
           <li key={c.uid}>
             <button className="fila-usuario" onClick={() => setAbierta(abierta === c.uid ? null : c.uid)} aria-expanded={abierta === c.uid}>
-              <span><strong>{c.nombre}</strong> <span className="muted small">{c.usuario} · {ETIQUETA_ROL[c.rol]}{c.activa ? '' : ' · desactivada'}</span></span>
+              <span><strong>{c.nombre}</strong> <span className="muted small">{c.usuario} · {ETIQUETA_ROL[c.rol]}{c.activa ? '' : ' · desactivada'}</span>{c.sinNomina && <span className="chip pendiente">sin nómina</span>}</span>
               <span className="muted small">{resumen(c)}</span>
             </button>
             {abierta === c.uid && (
@@ -88,7 +88,7 @@ export function Usuarios({ perfil }: { perfil: PerfilUsuario }) {
   );
 }
 
-function AccesoCuenta({ c, perfil, onPassword, onCambio }: { c: Cuenta; perfil: PerfilUsuario; onPassword: () => void; onCambio: (t: string) => void }) {
+export function AccesoCuenta({ c, perfil, onPassword, onCambio }: { c: Cuenta; perfil: PerfilUsuario; onPassword: () => void; onCambio: (t: string) => void }) {
   const { enviando, error, enviar } = useEnvio();
   return (
     <div className="detalle-usuario">
@@ -107,6 +107,18 @@ function AccesoCuenta({ c, perfil, onPassword, onCambio }: { c: Cuenta; perfil: 
           }}>{c.activa ? 'Quitar acceso' : 'Devolver acceso'}</button>
         )}
       </div>
+      <label className="check lleva-nomina">
+        <input type="checkbox" checked={!c.sinNomina} disabled={enviando || perfil.rol !== 'admin'} onChange={x => {
+          const lleva = x.target.checked;
+          void enviar(async () => {
+            const err = await fijarNominaCuenta(db, c, lleva, perfil, equipoActual());
+            if (!err) onCambio(lleva ? `${c.nombre} ya lleva nómina: sale en Nómina, Horarios y Checador.` : `${c.nombre} quedó sin nómina.`);
+            return err;
+          });
+        }} />
+        Lleva nómina (sale en Nómina, Horarios y Checador)
+      </label>
+      {perfil.rol !== 'admin' && <p className="muted small">Solo Administración puede cambiarlo.</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
   );

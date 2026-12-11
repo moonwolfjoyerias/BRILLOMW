@@ -15,6 +15,7 @@ import { equipoActual } from '../plataforma';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { comprimirFoto } from '../pagina/fotos';
+import { CuentasFuera } from './CuentasFuera';
 import { diferenciasConCuentas, enNomina, FALTA_CAPTURAR_SUELDO, faltaSueldo, huellaCambios, sinLigarACuenta, sinSueldoNoSeEnvia, textoNominaNoAlDia } from '../nomina/cuentas';
 import {
   aplicarCambiosNomina,
@@ -131,6 +132,7 @@ export function Nomina({ perfil }: { perfil: PerfilUsuario }) {
           <ListaSemana d={nomina} semana={semana} setSemana={setSemana} onAbrir={setEmpleadoId} />
         ))}
       {vista === 'datos' && <Datos d={nomina} perfil={perfil} edita={edita} />}
+      {!empleado && <CuentasFuera perfil={perfil} empleados={nomina.empleados} />}
     </section>
   );
 }
