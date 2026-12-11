@@ -12,7 +12,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { buscarPersonas, nombreCompleto, usePersonas, type Persona } from '../pagina/persona';
-import { fechaLocal } from '../caja/turno';
+import { fechaLocal, nombreCaja } from '../caja/turno';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 import { COL_TICKETS_PERSONA, filtrarTickets, mesesEntre, type ResumenTicket } from '../venta/historial';
 import { cancelarVenta, leerVenta, puedeCancelarVentas } from '../venta/accionesVenta';
@@ -263,7 +263,7 @@ function TicketDelPar({ v, titulo, ocupado, onQuedar }: { v: VentaRegistrada; ti
     <div className="tarjeta ticket-par">
       <p className="small muted">{titulo}</p>
       <strong>{v.folio}</strong>
-      <p className="small">{nombreCajaDe(v.caja)} · {fechaTicket(v.fechaLocal)} · cobró {v.cobradoPor?.nombre ?? '—'}</p>
+      <p className="small">{nombreCaja(v.caja)} · {fechaTicket(v.fechaLocal)} · cobró {v.cobradoPor?.nombre ?? '—'}</p>
       <ul className="small">
         {v.lineas.map((l, i) => <li key={i}>{l.cantidad > 1 ? `${l.cantidad} × ` : ''}{l.descripcion} <strong>{pesosMx(l.importe)}</strong></li>)}
       </ul>
@@ -273,7 +273,6 @@ function TicketDelPar({ v, titulo, ocupado, onQuedar }: { v: VentaRegistrada; ti
   );
 }
 
-const nombreCajaDe = (c: string) => (c === 'caja1' ? 'Caja 1' : c === 'caja2' ? 'Caja 2' : c === 'en_linea' ? 'Caja en línea' : c);
 
 function ModalDobles({ pares, perfil, onCambio, onCerrar }: { pares: ParDuplicado[]; perfil: PerfilUsuario; onCambio: () => void; onCerrar: () => void }) {
   const [ocupado, setOcupado] = useState<string | null>(null);

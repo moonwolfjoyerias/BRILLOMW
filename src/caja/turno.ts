@@ -2,20 +2,17 @@
 // "Corte de caja"). Se guardan en `brilloTurnosCaja`, colección propia de
 // BRILLO; la página no la conoce ni la toca.
 
+import { configCajas, nombreDeCaja } from './cajas';
+
 export const COLECCION_TURNOS = 'brilloTurnosCaja';
 export const COLECCION_AJUSTES_VENTA = 'brilloAjustesVentas';
 
-export const CAJAS = [
-  { id: 'caja1', nombre: 'Caja 1' },
-  { id: 'caja2', nombre: 'Caja 2' }
-] as const;
+/** Id de una caja: caja1, caja2… (configurables en Configuración → Cajas; ver cajas.ts). */
+export type IdCaja = string;
 
-export type IdCaja = (typeof CAJAS)[number]['id'];
-
+/** Nombre de cualquier caja (también desactivadas) según la configuración; 'en_linea' = Caja en línea. */
 export function nombreCaja(id: string): string {
-  // 'en_linea': pedidos pagados por transferencia desde la página (src/pedidos/pagados.ts).
-  if (id === 'en_linea') return 'Caja en línea';
-  return CAJAS.find(c => c.id === id)?.nombre ?? id;
+  return nombreDeCaja(configCajas(), id);
 }
 
 export interface PersonaTurno {

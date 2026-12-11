@@ -8,7 +8,8 @@ import { useState, type FormEvent } from 'react';
 import { collection, getDocs, limit, query, where } from '../datos/firestore';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { CAJAS, COLECCION_TURNOS, fechaLocal, nombreCaja, type TurnoCaja } from '../caja/turno';
+import { COLECCION_TURNOS, fechaLocal, nombreCaja, type TurnoCaja } from '../caja/turno';
+import { cajasDelLugar, cajasOrdenadas, esDelLugar, useCajas } from '../caja/cajas';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 import { COL_CAMBIOS, valorCambio, type CambioFisico } from '../venta/cambios';
 import { COL_GARANTIAS, type Garantia } from '../venta/garantias';
@@ -51,6 +52,12 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
   const [estado, setEstado] = useState<'' | 'completada' | 'cancelada'>('');
   const [metodo, setMetodo] = useState('');
   const [caja, setCaja] = useState('');
+  const cajas = useCajas();
+  // Lugar (tienda, evento, sucursal): solo sus cajas en ventas, cortes y reportes.
+  const [lugar, setLugar] = useState('todos');
+  const conLugares = cajas.lugares.length > 1;
+  const cajasLugar = cajasDelLugar(cajas, lugar);
+  const delLugar = (c: string) => esDelLugar(cajas, c, lugar);
   const [res, setRes] = useState<Resultado | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
@@ -96,7 +103,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
     }
   }
 
-  const ventas = res?.tipo === 'ventas' ? filtrarVentas(res.datos, { texto, estado, metodo, caja }) : [];
+  const ventas = res?.tipo === 'ventas' ? filtrarVentas(res.datos, { texto, estado, metodo, caja, cajasLugar }) : [];
   const resumen = resumenVentas(ventas);
 
   return (
@@ -121,10 +128,18 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
         {tipo === 'referencias' && (
           <label className="campo"><span>Número de referencia</span><input type="search" inputMode="numeric" value={referencia} onChange={e => setReferencia(e.target.value)} placeholder="Completo o una parte (ej. 4821)" autoFocus /></label>
         )}
+        {conLugares && (tipo === 'ventas' || tipo === 'cortes' || tipo === 'reportes') && (
+          <label className="campo"><span>Lugar</span>
+            <select value={lugar} onChange={e => { setLugar(e.target.value); setCaja(''); }}>
+              <option value="todos">Todos los lugares</option>
+              {cajas.lugares.map(l => <option key={l.id} value={l.id}>{l.nombre}{l.activo ? '' : ' (desactivado)'}</option>)}
+            </select>
+          </label>
+        )}
         <button className="btn primario" type="submit" disabled={buscando}>{buscando ? 'Buscando…' : 'Buscar'}</button>
       </form>}
       {error && <p className="error">{error}</p>}
-      {res?.tipo === 'reportes' && <Reportes ventas={res.ventas} turnos={res.turnos} desde={desde} hasta={hasta} />}
+      {res?.tipo === 'reportes' && <Reportes ventas={res.ventas.filter(v => delLugar(v.caja))} turnos={res.turnos.filter(t => delLugar(t.caja))} desde={desde} hasta={hasta} />}
       {res && res.tipo !== 'reportes' && res.tipo !== 'referencias' && (
         <div className="filtros-documentos">
           <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />
@@ -141,7 +156,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
               </select>
               <select value={caja} onChange={e => setCaja(e.target.value)} aria-label="Caja">
                 <option value="">Todas las cajas</option>
-                {CAJAS.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                {cajasOrdenadas(cajas).filter(c => delLugar(c.id)).map(c => <option key={c.id} value={c.id}>{c.nombre}{c.activa ? '' : ' (desactivada)'}</option>)}
               </select>
             </>
           )}
@@ -244,6 +259,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
       {res?.tipo === 'cortes' && (() => {
         const t = texto.trim().toLowerCase();
         const lista = res.datos
+          .filter(c => delLugar(c.caja))
           .filter(c => !t || `${c.abiertaPor?.nombre ?? ''} ${c.cierre?.cerradaPor?.nombre ?? ''}`.toLowerCase().includes(t))
           .sort((a, b) => b.fecha.localeCompare(a.fecha) || a.caja.localeCompare(b.caja));
         return !lista.length ? <p className="muted vacio">No hay cortes en esas fechas.</p> : (

@@ -15,7 +15,8 @@ import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, stockTotal, type Producto, buscarPorCodigo, textoCodigos } from '../pagina/producto';
 import { buscarPersonas, nombreCompleto, personaDeTarjeta, usePersonas, usuarioDeTarjeta } from '../pagina/persona';
-import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja } from '../caja/turno';
+import { fechaLocal, leerMonto, nombreCaja, type IdCaja } from '../caja/turno';
+import { cajaDelEquipo, cajasActivas, cajasCargadas, useCajas } from '../caja/cajas';
 import { useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
 import { calcularCorte } from '../caja/corte';
 import { numeroConfig } from '../config/configuracion';
@@ -80,10 +81,10 @@ const dinero = (n: number) => MXN.format(n);
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const CLAVE_CAJA = 'brillo.cajaDelEquipo';
 
+/** La caja que se eligió en este equipo (se revisa contra las activas al llegar la configuración). */
 function cajaGuardada(): IdCaja {
   try {
-    const c = localStorage.getItem(CLAVE_CAJA);
-    if (CAJAS.some(x => x.id === c)) return c as IdCaja;
+    return localStorage.getItem(CLAVE_CAJA) || 'caja1';
   } catch {
     /* sin almacenamiento local: se usa Caja 1 */
   }
@@ -93,6 +94,8 @@ function cajaGuardada(): IdCaja {
 export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /** "Ventas" lleva a Documentos (donde están todos los tickets). */ onVerDocumentos?: () => void }) {
   const hoy = fechaLocal();
   const [caja, setCaja] = useState<IdCaja>(cajaGuardada);
+  const configCajas = useCajas();
+  const activas = cajasActivas(configCajas);
   const turnos = useTurnosDelDia(hoy);
   const ventasDia = useVentasDelDia(hoy);
   const catalogo = useCatalogo();
@@ -219,6 +222,14 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       if (cambioCliente) setAviso(`Clienta: ${nombreCompleto(r.persona)} (${r.persona.usuario}) — precio de ${r.persona.tipo === 'lider' ? 'líder' : 'emprendedora'}.`);
     });
   }
+
+  // Si la caja de este equipo se desactivó (o ya no existe), pasa a la primera activa.
+  // Nunca mientras tiene su turno abierto: con turno abierto no se puede desactivar.
+  const cajaValida = cajaDelEquipo(configCajas, caja, cajasCargadas());
+  useEffect(() => {
+    if (cajaValida !== caja && !reasignandoCambio) elegirCaja(cajaValida);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cajaValida, caja]);
 
   function elegirCaja(c: IdCaja) {
     setCaja(c);
@@ -497,10 +508,11 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         </nav>
         <label className="campo-en-linea">
           <span>Este equipo es</span>
-          <select value={caja} disabled={reasignandoCambio} onChange={e => elegirCaja(e.target.value as IdCaja)}>
-            {CAJAS.map(c => (
+          <select value={caja} disabled={reasignandoCambio} onChange={e => elegirCaja(e.target.value)}>
+            {activas.map(c => (
               <option key={c.id} value={c.id}>{c.nombre}</option>
             ))}
+            {!activas.some(c => c.id === caja) && <option value={caja}>{nombreCaja(caja)}</option>}
           </select>
         </label>
       </div>

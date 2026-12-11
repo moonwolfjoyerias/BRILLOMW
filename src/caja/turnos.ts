@@ -17,6 +17,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { puede } from '../sesion/permisos';
 import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, idTurno, type AjusteVentaCorte, type CierreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from './turno';
 import { calcularCorte, diferenciaCierre, validarMovimiento } from './corte';
+import { cajasActivas, cajasCargadas, configCajas, nombreDeCaja } from './cajas';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 
 function aTurno(id: string, d: Record<string, unknown>): TurnoCaja {
@@ -24,7 +25,7 @@ function aTurno(id: string, d: Record<string, unknown>): TurnoCaja {
   return {
     id,
     fecha: String(d.fecha ?? ''),
-    caja: d.caja as IdCaja,
+    caja: String(d.caja),
     estado: d.estado === 'cerrada' ? 'cerrada' : 'abierta',
     fondoInicial: Number(d.fondoInicial) || 0,
     ...(d.denominacionesApertura && typeof d.denominacionesApertura === 'object' ? { denominacionesApertura: d.denominacionesApertura as Record<string, number> } : {}),
@@ -74,6 +75,8 @@ export async function abrirCaja(
   perfil: PerfilUsuario,
   denominaciones: Record<string, number> = {}
 ): Promise<string | null> {
+  // Una caja desactivada (o de un lugar desactivado) ya no se abre.
+  if (cajasCargadas() && !cajasActivas(configCajas()).some(c => c.id === caja)) return `${nombreDeCaja(configCajas(), caja)} está desactivada. Elige otra caja o actívala en Configuración → Cajas.`;
   const ref = doc(db, COLECCION_TURNOS, idTurno(fecha, caja));
   try {
     const ajustesPrevios = await getDocs(query(collection(db, COLECCION_AJUSTES_VENTA), where('fechaDia', '==', fecha)));

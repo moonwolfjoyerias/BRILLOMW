@@ -2,7 +2,8 @@
 // transferencia desde su carrito en la página y los apartados ya
 // liquidados (src/pedidos/pagados.ts). Misma pantalla que Pedidos →
 // Pagados de la página (js/pedidos-pagados-panel.js).
-import { CAJAS, nombreCaja } from '../caja/turno';
+import { nombreCaja } from '../caja/turno';
+import { cajasActivas, useCajas } from '../caja/cajas';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -271,6 +272,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
 }
 
 function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
+  const cajas = useCajas();
   // Si pidió pagar con su saldo a favor, solo se transfiere lo que falta.
   const conSaldo = Math.min(p.total, Number(p.comprobante?.saldoSolicitado) || 0);
   const porTransferir = Math.round((p.total - conSaldo) * 100) / 100;
@@ -314,7 +316,7 @@ function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
       {error && <p className="error">{error}</p>}
       <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        {CAJAS.map(c => (
+        {cajasActivas(cajas).map(c => (
           <button key={c.id} className="btn primario" onClick={() => void enviar(c.id)} disabled={enviando}>{enviando ? 'Mandando…' : `Mandar a ${c.nombre}`}</button>
         ))}
       </AccionesModal>

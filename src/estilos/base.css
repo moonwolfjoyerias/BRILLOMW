@@ -2191,3 +2191,20 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .cuentas-fuera .motivo-sin_nomina .cf-motivo, .cuentas-fuera .motivo-empleado_de_otra .cf-motivo { color: var(--alerta); }
 .detalle-usuario .lleva-nomina { white-space: normal; margin-top: 8px; }
 .fila-usuario .chip { margin-left: 8px; }
+/* ---------- Configuración → Cajas ---------- */
+.config-cajas .config-grupo { margin-bottom: 20px; }
+.lista-config-cajas { list-style: none; padding: 0; margin: 8px 0 12px; border: 1px solid var(--mw-border); border-radius: 12px; }
+.lista-config-cajas li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
+.lista-config-cajas li + li { border-top: 1px solid var(--mw-border); }
+.lista-config-cajas li.inactiva .config-cajas-nombre { opacity: 0.6; }
+.config-cajas-nombre { display: flex; flex-direction: column; flex: 1 1 180px; min-width: 0; }
+.config-cajas-orden { display: flex; gap: 4px; }
+.config-cajas .en-linea { gap: 6px; margin-left: auto; }
+.config-cajas .agregar-tipo, .agregar-caja { display: flex; gap: 8px; flex-wrap: wrap; max-width: 640px; margin: 12px 0; }
+.config-cajas .agregar-tipo input, .agregar-caja input { flex: 1 1 220px; min-width: 0; }
+.agregar-caja select { flex: 0 1 200px; width: auto; }
+.agregar-caja .btn, .config-cajas .agregar-tipo .btn { white-space: nowrap; }
+/* Corte general: "Todos los lugares / <lugar>". */
+.corte-general header { flex-wrap: wrap; gap: 8px; }
+.corte-general header h2 { flex: 1 1 auto; margin: 0; }
+.selector-lugar select { min-height: 40px; }
