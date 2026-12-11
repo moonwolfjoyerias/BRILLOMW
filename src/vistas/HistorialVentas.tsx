@@ -190,7 +190,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectu
             <ul>{ediciones.map((ed, i) => <li key={i}><strong>{ed.por}</strong> · {fechaTicket(ed.en)} — {ed.motivo}<ul>{ed.cambios.map(c => <li key={c} className="small">{c}</li>)}</ul></li>)}</ul>
           </details>
         )}
-        {editando && <EditarTicket venta={venta} perfil={perfil} onCerrar={() => setEditando(false)} onListo={v => { setEditando(false); setEditado(true); onCambio(v); }} />}
+        {editando && <EditarTicket venta={venta} perfil={perfil} onCerrar={() => setEditando(false)} onListo={v => { setEditando(false); setEditado(true); onCambio(v); }} onComision={onCambio} />}
         <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} /></div>
         {error && <p className="error">{error}</p>}
         {regresar && <RegresarInventarioModal perfil={perfil} folio={venta.folio} onCerrar={() => setRegresar(false)} onListo={() => void recargar()} />}

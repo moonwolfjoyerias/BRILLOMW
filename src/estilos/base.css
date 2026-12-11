@@ -422,6 +422,7 @@ textarea {
 .totales dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .totales .total { font-size: 1.3rem; font-weight: 600; color: var(--mw-purple-dark); }
 .btn.cobrar { min-height: 52px; font-size: 1.05rem; padding: 0 24px; }
+.btn.boton-confirmar-cobro { margin-top: 12px; min-height: 48px; }
 .fila-pago { display: grid; grid-template-columns: 150px 140px 1fr auto; gap: 8px; align-items: center; margin-bottom: 10px; }
 .resumen-cobro { font-size: 1.15rem; font-weight: 600; color: var(--ok); margin: 14px 0 8px; }
 .resumen-cobro.falta { color: var(--danger); }
@@ -1383,6 +1384,8 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 
 /* Caja: descuentos manuales */
 .opciones-descuento { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.modo-descuento { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0 0 10px; }
+.modo-descuento .btn { min-height: 44px; }
 .btn.enlace { justify-self: start; align-self: flex-start; background: none; border: 0; padding: 2px 0; text-decoration: underline; color: var(--mw-primary, inherit); min-height: 0; }
 
 /* Páginas de 24 y vistas de Productos */

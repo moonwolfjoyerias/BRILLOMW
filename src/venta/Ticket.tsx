@@ -1,7 +1,7 @@
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
-import { alfabetico, fechaTicket, renglonCantidad, renglonPieza } from './ticketFormato';
+import { alfabetico, fechaTicket, renglonCantidad, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
 
@@ -80,7 +80,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
         <div key={i} className="t-art">
           <div>{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
           <Fila izq={renglonCantidad(l)} der={MXN.format(l.importe)} />
-          {l.descuentoManual && <div>Desc. {l.descuentoManual.porcentaje}% · {l.descuentoManual.motivo}</div>}
+          {l.descuentoManual && <div>{textoDescuentoManual(l)} · {l.descuentoManual.motivo}</div>}
         </div>
       ))}
       {garantias.length > 0 && (

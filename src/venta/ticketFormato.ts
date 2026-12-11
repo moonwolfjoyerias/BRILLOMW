@@ -1,5 +1,6 @@
 // Formato de los renglones del ticket. Funciones puras, para probarlas.
 import type { LineaVendida } from './registrarVenta';
+import { precioMayoreo } from '../pagina/producto';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
 
@@ -115,4 +116,26 @@ export function renglonCantidad(l: Pick<LineaVendida, 'cantidad' | 'precioEtique
 export function alfabetico<T extends { categoria?: string; colorOro?: string; nombre: string; variante?: string }>(xs: T[]): T[] {
   const texto = (x: T) => renglonPieza({ categoria: x.categoria ?? '', colorOro: x.colorOro ?? '', nombre: x.nombre, variante: x.variante ?? '' });
   return [...xs].sort((a, b) => texto(a).localeCompare(texto(b), 'es', { numeric: true, sensitivity: 'base' }));
+}
+
+const MXN_TICKET = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+
+/** Precio de la pieza antes del descuento manual, con lo que guarda el ticket (precio cambiado, mayoreo o etiqueta). */
+export function precioAntesDeDescuento(l: Pick<LineaVendida, 'precioEtiqueta' | 'descuentoAplicado' | 'precioCambiado'>): number {
+  if (l.precioCambiado) return l.precioCambiado.precio;
+  return l.descuentoAplicado ? precioMayoreo({ precioEtiqueta: l.precioEtiqueta, descuento: l.descuentoAplicado }) : l.precioEtiqueta;
+}
+
+/**
+ * Renglón del descuento manual en el ticket. Con precio con descuento:
+ * "Descuento −$301.00" (diferencia × cantidad). Con porcentaje: "Desc. 10%".
+ */
+export function textoDescuentoManual(l: Pick<LineaVendida, 'precioEtiqueta' | 'descuentoAplicado' | 'precioCambiado' | 'precioUnitario' | 'cantidad' | 'descuentoManual'>): string {
+  const d = l.descuentoManual;
+  if (!d) return '';
+  if (d.precioFinal != null) {
+    const monto = Math.round((precioAntesDeDescuento(l) - l.precioUnitario) * l.cantidad * 100) / 100;
+    if (monto > 0) return `Descuento −${MXN_TICKET.format(monto)}`;
+  }
+  return `Desc. ${d.porcentaje}%`;
 }

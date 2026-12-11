@@ -4,8 +4,9 @@
 import { useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
-import type { PerfilUsuario } from '../sesion/perfil';
+import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal } from './Modal';
+import { ModalComisionVenta, ResumenComisionVenta } from './ComisionVenta';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { buscarPersonas, nombreCompleto, usePersonas } from '../pagina/persona';
 import { textoCodigos, type Producto } from '../pagina/producto';
@@ -22,7 +23,11 @@ export const TEXTO_CORTE_EDICION =
 export const textoDescuentoEfectivo = (monto: number) => `Se descontarán ${MXN.format(monto)} del efectivo esperado en caja de hoy.`;
 interface FilaPago { metodo: MetodoPago; monto: string; referencia: string; tarjetaRegalo?: string }
 
-export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: VentaRegistrada; perfil: PerfilUsuario; onCerrar: () => void; onListo: (v: VentaRegistrada) => void }) {
+export function EditarTicket({ venta, perfil, onCerrar, onListo, onComision }: {
+  venta: VentaRegistrada; perfil: PerfilUsuario; onCerrar: () => void; onListo: (v: VentaRegistrada) => void;
+  /** Se asignó la comisión desde aquí (la venta ya trae comisionesVenta). */
+  onComision?: (v: VentaRegistrada) => void;
+}) {
   const catalogo = useCatalogo();
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const personas = usePersonas();
@@ -38,6 +43,8 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   const [variantesDe, setVariantesDe] = useState<Producto | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [comisiones, setComisiones] = useState(venta.comisionesVenta ?? []);
+  const [asignarComision, setAsignarComision] = useState(false);
 
   // Las piezas que se quedan conservan su descuento de promoción.
   const totales = useMemo(() => {
@@ -87,6 +94,7 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
   };
 
   return (
+    <>
     <MarcoModal titulo={`Editar ticket ${venta.folio}`} onCerrar={onCerrar} enviando={enviando} clase="modal-amplio"
       onEnviar={async e => {
         e.preventDefault();
@@ -100,6 +108,22 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         if (!r.ok) return setError(r.error);
         onListo(r.venta);
       }}>
+      {!bloqueo && (comisiones.length > 0 || puedeEditarNomina(perfil)) && (
+        <fieldset className="editar-seccion">
+          <legend>Comisión</legend>
+          {comisiones.length > 0 ? (
+            <>
+              <ResumenComisionVenta comisiones={comisiones} />
+              <p className="muted small">Con comisión asignada, el ticket ya no se puede corregir: para cambiar piezas o pagos hay que cancelarlo.</p>
+            </>
+          ) : (
+            <>
+              <p className="muted small">Este ticket no tiene comisión. Se calcula con el ticket guardado ({MXN.format(venta.totales.total)}) y va a la nómina de la semana de la venta. Si también vas a corregir piezas o pagos, guarda esos cambios primero: con comisión ya no se puede editar.</p>
+              <button type="button" className="btn ancho" onClick={() => setAsignarComision(true)} disabled={enviando}>Asignar comisión</button>
+            </>
+          )}
+        </fieldset>
+      )}
       {bloqueo ? (
         <p className="nota-apartado">{bloqueo} En este ticket solo se pueden cambiar los comentarios.</p>
       ) : (
@@ -228,5 +252,16 @@ export function EditarTicket({ venta, perfil, onCerrar, onListo }: { venta: Vent
         <button type="submit" className="btn primario" disabled={enviando || !motivo.trim() || (!bloqueo && (diferencia !== 0 || !carrito.length))}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button>
       </AccionesModal>
     </MarcoModal>
+    {/* Fuera del formulario de edición: así enviar la comisión no envía la edición. */}
+    {asignarComision && (
+      <ModalComisionVenta
+        venta={venta}
+        perfil={perfil}
+        origen="editar_ticket"
+        onCerrar={() => setAsignarComision(false)}
+        onAsignada={cs => { setComisiones(cs); setAsignarComision(false); onComision?.({ ...venta, comisionesVenta: cs }); }}
+      />
+    )}
+    </>
   );
 }
