@@ -205,3 +205,46 @@ export function semanasSinPagarSinCuenta(empleados: Empleado[], periodos: Period
 /** "<Nombre> ya no tiene cuenta y tiene <N> semana(s) sin pagar." */
 export const textoSemanasSinPagar = (x: SemanasSinPagar) =>
   `${x.empleado.nombre} ya no tiene cuenta y tiene ${x.semanas.length} semana${x.semanas.length === 1 ? '' : 's'} sin pagar.`;
+
+// ------------------------------------------------------------ quién no sale y por qué
+
+export type MotivoFuera = 'sin_nomina' | 'sin_acceso' | 'rol_no_valido' | 'sin_empleado' | 'empleado_inactivo' | 'empleado_de_otra';
+
+export interface CuentaFuera { uid: string; nombre: string; usuario: string; rol: string; motivo: MotivoFuera; texto: string }
+
+const ROL_VISIBLE: Record<string, string> = { staff: 'Staff', encargado: 'Encargado', admin: 'Administración' };
+
+/**
+ * Cuentas del equipo que NO salen en Horarios (o en Nómina, si se pasan los
+ * empleados) y por qué, para saberlo sin abrir la base de datos. `usuarios`:
+ * documentos users/{uid} de cuentas internas (rol del equipo o cuentaId int-…).
+ */
+export function cuentasQueNoSalen(usuarios: { uid: string; datos: Doc }[], empleados?: Empleado[]): CuentaFuera[] {
+  const fuera: CuentaFuera[] = [];
+  const cuentas = usuarios.map(u => cuentaEquipoDe(u.uid, u.datos)).filter((c): c is CuentaEquipo => !!c);
+  for (const { uid, datos } of usuarios) {
+    const nombre = String(datos.nombre ?? datos.usuario ?? '').trim() || uid;
+    const base = { uid, nombre, usuario: String(datos.usuario ?? ''), rol: String(datos.rol ?? '') };
+    const c = cuentaEquipoDe(uid, datos);
+    if (!c) {
+      fuera.push({ ...base, motivo: 'rol_no_valido', texto: `Rol "${base.rol || 'sin rol'}" no válido: debe ser Staff, Encargado o Administración.` });
+      continue;
+    }
+    if (!c.activa) { fuera.push({ ...base, motivo: 'sin_acceso', texto: 'Sin acceso (cuenta desactivada).' }); continue; }
+    if (c.sinNomina) { fuera.push({ ...base, motivo: 'sin_nomina', texto: 'Marcada "sin nómina". Se cambia en Configuración → Cuentas y seguridad → Acceso.' }); continue; }
+    if (!empleados) continue;
+    const ids = [c.uid, c.cuentaId].filter(Boolean);
+    const e = empleadoDeCuentaEquipo(c, empleados, cuentas);
+    if (e && enNomina(e) && ids.includes(e.cuentaInternaId!)) continue;
+    if (e && e.cuentaInternaId && !ids.includes(e.cuentaInternaId)) {
+      fuera.push({ ...base, motivo: 'empleado_de_otra', texto: `Su empleado de Nómina (${e.numeroEmpleado || e.id}) está ligado a otra cuenta. Avisa a soporte.` });
+    } else if (e && e.estado !== 'activo') {
+      fuera.push({ ...base, motivo: 'empleado_inactivo', texto: `Su empleado de Nómina (${e.numeroEmpleado || e.id}) está inactivo. Se reactiva solo al abrir Nómina; si sigue aquí, avisa a soporte.` });
+    } else {
+      fuera.push({ ...base, motivo: 'sin_empleado', texto: 'Todavía no tiene su empleado en Nómina. Se crea solo al abrir Nómina; si sigue aquí, avisa a soporte.' });
+    }
+  }
+  return fuera.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+}
+
+export const rolVisible = (r: string) => ROL_VISIBLE[r] ?? r;

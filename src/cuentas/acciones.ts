@@ -80,6 +80,27 @@ export async function fijarAccesoInterno(db: Firestore, cuenta: { uid: string; u
   }
 }
 
+/**
+ * "Lleva nómina" de una cuenta interna (solo Administración): users/{uid}.sinNomina,
+ * el mismo campo que lee la página. Si vuelve a llevar nómina, su empleado se
+ * crea o se reactiva. No cambia sueldos ni pagos.
+ */
+export async function fijarNominaCuenta(db: Firestore, cuenta: { uid: string; usuario: string; nombre: string }, lleva: boolean, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración puede cambiar quién lleva nómina.';
+  if (sinConexion()) return 'Sin conexión a internet.';
+  try {
+    await runTransaction(db, async tx => {
+      const ahora = new Date();
+      tx.update(doc(db, 'users', cuenta.uid), { sinNomina: !lleva });
+      const r = actividad(perfil, equipo, lleva ? 'cuenta_lleva_nomina' : 'cuenta_sin_nomina', `${cuenta.usuario} (${cuenta.nombre}) ${lleva ? 'vuelve a llevar nómina: sale en Nómina, Horarios y Checador' : 'queda sin nómina: ya no sale en Nómina, Horarios ni Checador'}`, ahora);
+      tx.set(doc(db, 'auditoria', r.id), r);
+    });
+  } catch {
+    return 'No se pudo guardar. Inténtalo de nuevo.';
+  }
+  return lleva ? await seguirCuentaEnNomina(db, cuenta.uid, perfil, equipo) : null;
+}
+
 export async function crearCuentaEL(
   db: Firestore,
   crearAcceso: CrearAcceso,

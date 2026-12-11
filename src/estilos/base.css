@@ -2181,3 +2181,13 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .sa-chip { font-size: 0.7rem; font-weight: 600; background: var(--mw-lilac-soft); color: var(--mw-purple); border-radius: 999px; padding: 1px 8px; }
 .sa-plan-fila.mes-pagado { border-color: var(--peligro-borde); background: var(--danger-soft); color: var(--danger); }
 .sa-pagado { font-size: 0.78rem; font-weight: 600; }
+
+/* Cuentas del equipo que no salen en Nómina / Horarios */
+.cuentas-fuera { margin-top: 20px; background: var(--surface); border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 0 16px; }
+.cuentas-fuera summary { cursor: pointer; min-height: var(--toque); display: flex; align-items: center; font-weight: 600; color: var(--mw-purple); }
+.cuentas-fuera ul { list-style: none; margin: 0; padding: 0 0 12px; display: grid; gap: 8px; }
+.cuentas-fuera li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 12px; border-radius: 8px; background: var(--fondo-suave); }
+.cuentas-fuera .cf-motivo { font-size: 0.88rem; color: var(--mw-text-muted); min-width: 0; }
+.cuentas-fuera .motivo-sin_nomina .cf-motivo, .cuentas-fuera .motivo-empleado_de_otra .cf-motivo { color: var(--alerta); }
+.detalle-usuario .lleva-nomina { white-space: normal; margin-top: 8px; }
+.fila-usuario .chip { margin-left: 8px; }

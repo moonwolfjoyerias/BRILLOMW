@@ -11,6 +11,7 @@ import {
   type DiaSemana, type HorarioDia, type HorarioSemana
 } from '../checador/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
+import { CuentasFuera } from './CuentasFuera';
 
 export interface PersonaNomina { uid: string; nombre: string }
 
@@ -88,6 +89,7 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
           </table>
         </div>
       )}
+      <CuentasFuera perfil={perfil} />
       {editando && (
         <EditarSemana
           perfil={perfil}
