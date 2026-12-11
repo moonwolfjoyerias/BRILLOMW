@@ -22,6 +22,7 @@ const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' 
 const $ = (n: number) => MXN.format(n);
 const fecha = (f: string) => (f ? new Date(`${f}T12:00:00Z`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—');
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const telVisible = (t: string) => (t.length === 10 ? `${t.slice(0, 3)} ${t.slice(3, 6)} ${t.slice(6)}` : t || 'Sin teléfono');
 const hoyMes = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }).slice(0, 7);
 
 /** Lo elegido por persona. */
@@ -100,39 +101,42 @@ export function ModalSinAlta({ perfil, personas, miembros, grupos, onCerrar }: {
             Quien compró como "Mayoreo sin alta" (mismo teléfono = misma persona). Elige a su <strong>líder</strong> (obligatoria): la cuenta nueva queda en el árbol directamente debajo de ella.
             Sus compras se ligan a la cuenta y cuentan para el Plan MW en su fecha original (las de noviembre se ligan, pero no cuentan).
           </p>
-          <div className="tabla-scroll">
-            <table className="tabla tabla-sin-alta">
-              <thead><tr><th /><th>Nombre</th><th>Teléfono</th><th className="num">Compras</th><th className="num">Total</th><th>Última</th><th>Líder</th></tr></thead>
-              <tbody>
-                {grupos.map(g => {
-                  const e = eleccion[g.clave];
-                  return (
-                    <tr key={g.clave} className={g.revisar ? 'fila-revisar' : ''}>
-                      <td>{!g.cuenta && <input type="checkbox" aria-label={`Incluir a ${g.nombre}`} checked={e.incluir} onChange={x => cambiar(g.clave, { incluir: x.target.checked })} />}</td>
-                      <td>
-                        {g.cuenta ? <strong>{g.nombre}</strong> : <input value={e.nombre} onChange={x => cambiar(g.clave, { nombre: x.target.value })} aria-label="Nombre" />}
-                        <span className="muted small bloque">Tickets: {g.folios.join(', ')}</span>
-                        {g.revisar && <span className="chip pendiente bloque">Revisar: {g.revisar}</span>}
-                      </td>
-                      <td className="mono">{g.telefono || '—'}</td>
-                      <td className="num">{g.compras}</td>
-                      <td className="num">{$(g.total)}</td>
-                      <td>{fecha(g.ultima)}</td>
-                      <td>
-                        {g.cuenta ? (
-                          <span className="small">Ya tiene cuenta: <strong>{g.cuenta.nombre}</strong> ({g.cuenta.usuario || 'sin usuario'}). No se crea otra.
-                            <label className="bloque"><input type="checkbox" checked={e.incluir} onChange={x => cambiar(g.clave, { incluir: x.target.checked })} /> Ligar sus compras a esa cuenta</label>
-                          </span>
-                        ) : (
-                          <ElegirLider lideres={lideres} valor={e.liderId} enArbol={enArbol} onElegir={id => cambiar(g.clave, { liderId: id })} />
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ul className="sa-lista">
+            {grupos.map(g => {
+              const e = eleccion[g.clave];
+              const clase = ['sa-tarjeta', g.revisar ? 'revisar' : '', e.incluir ? 'incluida' : ''].filter(Boolean).join(' ');
+              return (
+                <li key={g.clave} className={clase}>
+                  <div className="sa-cabeza">
+                    {g.cuenta
+                      ? <strong className="sa-nombre">{g.nombre}</strong>
+                      : <input className="sa-nombre" value={e.nombre} onChange={x => cambiar(g.clave, { nombre: x.target.value })} aria-label={`Nombre de ${g.nombre}`} />}
+                    <span className="sa-tel">{telVisible(g.telefono)}</span>
+                  </div>
+                  <dl className="sa-datos">
+                    <div><dt>Compras</dt><dd>{g.compras}</dd></div>
+                    <div><dt>Total</dt><dd>{$(g.total)}</dd></div>
+                    <div><dt>Última</dt><dd>{fecha(g.ultima)}</dd></div>
+                  </dl>
+                  <p className="sa-tickets">Tickets: {g.folios.join(' · ')}</p>
+                  {g.revisar && <p className="sa-revisar">Revisar: {g.revisar}</p>}
+                  <div className="sa-pie">
+                    {g.cuenta ? (
+                      <>
+                        <p className="sa-ya">Ya tiene cuenta: <strong>{g.cuenta.nombre}</strong> ({g.cuenta.usuario || 'sin usuario'}). No se crea otra.</p>
+                        <label className="sa-incluir"><input type="checkbox" checked={e.incluir} onChange={x => cambiar(g.clave, { incluir: x.target.checked })} /> Ligar sus compras a esa cuenta</label>
+                      </>
+                    ) : (
+                      <>
+                        <label className="sa-incluir"><input type="checkbox" checked={e.incluir} onChange={x => cambiar(g.clave, { incluir: x.target.checked })} /> Crear su cuenta</label>
+                        {e.incluir && <ElegirLider lideres={lideres} valor={e.liderId} enArbol={enArbol} onElegir={id => cambiar(g.clave, { liderId: id })} />}
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
           {faltan.length > 0 && <p className="error" role="alert">Falta elegir líder (o el nombre) de: {faltan.map(g => eleccion[g.clave].nombre || g.telefono).join(', ')}. Sin líder no se crea la cuenta; la líder debe estar en el árbol.</p>}
           <AccionesModal>
             <button className="btn" onClick={onCerrar}>Cerrar</button>
@@ -180,18 +184,21 @@ function ElegirLider({ lideres, valor, enArbol, onElegir }: { lideres: PersonaAd
   const elegida = lideres.find(l => l.id === valor);
   if (elegida) {
     return (
-      <span className="en-linea">
-        <span className="small"><strong>{nombreCompletoPersona(elegida)}</strong> {elegida.usuario}{!enArbol(elegida.id) && <span className="error bloque">No está en el árbol: elige otra o agrégala primero.</span>}</span>
+      <div className="sa-lider-elegida">
+        <span className="sa-etiqueta">Líder</span>
+        <span className="sa-lider-nombre"><strong>{nombreCompletoPersona(elegida)}</strong> <span className="muted">{elegida.usuario}</span></span>
         <button type="button" className="btn mini" onClick={() => onElegir('')}>Cambiar</button>
-      </span>
+        {!enArbol(elegida.id) && <span className="sa-revisar sa-ancho">No está en el árbol: elige otra o agrégala primero.</span>}
+      </div>
     );
   }
   const t = norm(q);
   const opciones = t ? lideres.filter(l => norm(`${nombreCompletoPersona(l)} ${l.usuario}`).includes(t)).slice(0, 6) : [];
   return (
     <div className="elegir-lider">
+      <span className="sa-etiqueta">Líder (obligatoria)</span>
       <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar líder por nombre o usuario" aria-label="Buscar líder" />
-      {opciones.map(l => <button type="button" key={l.id} className="btn mini" onClick={() => { onElegir(l.id); setQ(''); }}>{nombreCompletoPersona(l)} · {l.usuario}</button>)}
+      {opciones.map(l => <button type="button" key={l.id} className="sa-opcion" onClick={() => { onElegir(l.id); setQ(''); }}>{nombreCompletoPersona(l)} · {l.usuario}</button>)}
       {t && !opciones.length && <span className="muted small">Ninguna líder activa con ese nombre o usuario.</span>}
     </div>
   );
@@ -230,46 +237,43 @@ export function VistaPrevia({ grupos, eleccion, personas, miembros, perfil, pie 
       <p className="muted">Revisa antes de confirmar. Nada se guarda hasta que presiones <strong>Confirmar</strong>.</p>
       {pagados && <p className="error" role="alert">Hay meses ya pagados que cambian (en rojo). No se modifica ningún pago registrado: solo se muestra la diferencia.</p>}
       {tarjetas.map(({ g, e, lider, meses, plan, sinArbol }) => (
-        <section key={g.clave} className="tarjeta-caja vista-persona">
-          <h3>{g.cuenta ? g.cuenta.nombre : e.nombre} <span className="muted small">{g.telefono}</span></h3>
-          <p className="small">{g.cuenta ? `Ya tiene cuenta (${g.cuenta.usuario || 'sin usuario'}): se ligan sus compras.` : `Cuenta nueva, Emprendedora, directamente debajo de ${lider ? nombreCompletoPersona(lider) : '—'}.`}</p>
-          {sinArbol && <p className="aviso-pendiente small">Su cuenta no está en el árbol: sus compras se ligan, pero el Plan MW no cambia hasta que esté en el árbol.</p>}
-          <table className="tabla">
-            <thead><tr><th>Mes</th><th className="num">Compras</th><th className="num">Total de tickets</th><th className="num">Cuenta para Plan MW</th></tr></thead>
-            <tbody>
-              {meses.map(m => (
-                <tr key={m.mk}>
-                  <td>{etiquetaMes(m.mk)}</td>
-                  <td className="num">{m.compras}</td>
-                  <td className="num">{$(m.total)}</td>
-                  <td className="num">{m.cuentaEnPlan ? $(m.cuenta) : <span className="muted small">Se liga, no cuenta (mes antes de BRILLO)</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {plan.length > 0 && (
-            <div className="tabla-scroll">
-              <table className="tabla tabla-plan-previa">
-                <thead><tr><th>Mes</th><th>Persona</th><th>Rango antes → después</th><th className="num">Comisión antes → después</th></tr></thead>
-                <tbody>
-                  {plan.flatMap(m => m.personas.map((p, k) => {
-                    const cambia = p.rangoAntes !== p.rangoDespues || p.comisionAntes !== p.comisionDespues;
-                    return (
-                      <tr key={`${m.mk}-${p.miembroId}`} className={[p.pagado && cambia ? 'mes-pagado' : '', cambia ? 'cambia' : ''].join(' ')}>
-                        <td>{k === 0 ? etiquetaMes(m.mk) : ''}</td>
-                        <td>{p.nombre}{p.esElla ? ' (ella)' : ''}</td>
-                        <td>{p.rangoAntes}{p.rangoAntes !== p.rangoDespues ? <> → <strong>{p.rangoDespues}</strong></> : ''}</td>
-                        <td className="num">
-                          {$(p.comisionAntes)}{p.comisionAntes !== p.comisionDespues ? <> → <strong>{$(p.comisionDespues)}</strong></> : ''}
-                          {p.pagado && cambia && <span className="bloque small">Ya pagado: diferencia {$(p.comisionDespues - p.comisionAntes)} (no se cambia el pago)</span>}
-                        </td>
-                      </tr>
-                    );
-                  }))}
-                </tbody>
-              </table>
+        <section key={g.clave} className="sa-previa">
+          <header className="sa-cabeza">
+            <strong className="sa-nombre">{g.cuenta ? g.cuenta.nombre : e.nombre}</strong>
+            <span className="sa-tel">{telVisible(g.telefono)}</span>
+          </header>
+          <p className="sa-destino">{g.cuenta ? `Ya tiene cuenta (${g.cuenta.usuario || 'sin usuario'}): se ligan sus compras.` : <>Cuenta nueva de Emprendedora, directamente debajo de <strong>{lider ? nombreCompletoPersona(lider) : '—'}</strong>.</>}</p>
+          {sinArbol && <p className="sa-revisar">Su cuenta no está en el árbol: sus compras se ligan, pero el Plan MW no cambia hasta que esté en el árbol.</p>}
+          <h4 className="sa-sub">Compras que se ligan</h4>
+          <div className="sa-meses">
+            {meses.map(m => (
+              <div key={m.mk} className={`sa-mes${m.cuentaEnPlan ? '' : ' no-cuenta'}`}>
+                <span className="sa-mes-titulo">{etiquetaMes(m.mk)}</span>
+                <span>{m.compras} compra{m.compras === 1 ? '' : 's'} · {$(m.total)}</span>
+                <span className="sa-mes-cuenta">{m.cuentaEnPlan ? <>Cuenta para Plan MW: <strong>{$(m.cuenta)}</strong></> : 'Se liga, no cuenta (antes de BRILLO)'}</span>
+              </div>
+            ))}
+          </div>
+          {plan.map(m => (
+            <div key={m.mk}>
+              <h4 className="sa-sub">Plan MW · {etiquetaMes(m.mk)}</h4>
+              <ul className="sa-plan">
+                {m.personas.map(p => {
+                  const cambiaRango = p.rangoAntes !== p.rangoDespues;
+                  const cambiaComision = p.comisionAntes !== p.comisionDespues;
+                  const pagadoCambia = p.pagado && (cambiaRango || cambiaComision);
+                  return (
+                    <li key={p.miembroId} className={`sa-plan-fila${pagadoCambia ? ' mes-pagado' : ''}`}>
+                      <span className="sa-plan-nombre">{p.nombre}{p.esElla && <span className="sa-chip">ella</span>}</span>
+                      <span className="sa-plan-dato"><span className="sa-etiqueta">Rango</span><span>{cambiaRango ? <>{p.rangoAntes === '—' ? 'Nueva' : p.rangoAntes} → <strong>{p.rangoDespues}</strong></> : p.rangoAntes}</span></span>
+                      <span className="sa-plan-dato"><span className="sa-etiqueta">Comisión</span><span>{cambiaComision ? <>{$(p.comisionAntes)} → <strong>{$(p.comisionDespues)}</strong></> : $(p.comisionAntes)}</span></span>
+                      {pagadoCambia && <span className="sa-pagado">Mes ya pagado: diferencia {$(p.comisionDespues - p.comisionAntes)}. No se cambia el pago.</span>}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
-          )}
+          ))}
         </section>
       ))}
       {pie}
