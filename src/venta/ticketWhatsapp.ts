@@ -1,7 +1,7 @@
 // Ticket de venta como mensaje de WhatsApp (texto), para mandarlo a la
 // clienta al cerrar la venta. Pura, para probarla.
 import { nombreMetodo } from './carrito';
-import { fechaTicket, renglonPieza } from './ticketFormato';
+import { fechaTicket, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import type { VentaRegistrada } from './registrarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -25,7 +25,7 @@ export function textoTicketWhatsapp(v: VentaRegistrada): string {
   for (const x of v.lineas) {
     const pieza = x.garantia ? `Garantía · ${x.nombre}` : renglonPieza({ categoria: x.categoria, colorOro: x.colorOro, nombre: x.nombre, variante: x.variante });
     l.push(`• ${pieza}${x.cantidad > 1 ? ` x${x.cantidad}` : ''} — ${$(x.importe)}`);
-    if (x.descuentoManual) l.push(`   Desc. ${x.descuentoManual.porcentaje}%`);
+    if (x.descuentoManual) l.push(`   ${textoDescuentoManual(x)}`);
   }
   l.push('');
   const ahorro = Math.round((v.totales.totalEtiqueta - v.totales.total) * 100) / 100;

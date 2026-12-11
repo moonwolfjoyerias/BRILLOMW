@@ -10,6 +10,9 @@ import { clavePeriodo, calcularTotales, documentoPeriodo, normalizarEmpleado, no
 import { COLECCION_VENTAS, type VentaRegistrada } from './registrarVenta';
 
 export type TipoComisionVenta = 'publico' | 'inscripcion' | 'reparacion' | 'otro';
+/** Desde dónde se asignó (sin valor: al terminar la venta en Vender). */
+export type OrigenComisionVenta = 'editar_ticket';
+const TEXTO_ORIGEN: Record<OrigenComisionVenta, string> = { editar_ticket: 'desde Editar ticket' };
 
 export interface ComisionVenta {
   id: string;
@@ -110,8 +113,10 @@ export async function asignarComisionVenta(
   folio: string,
   datos: DatosComisionVenta,
   perfil: PerfilUsuario,
-  equipo: string
+  equipo: string,
+  origen?: OrigenComisionVenta
 ): Promise<{ error: string | null; comisiones: ComisionVenta[] | null }> {
+  const desde = origen ? ` (${TEXTO_ORIGEN[origen]})` : '';
   const err = validarDatos(datos);
   if (err) return { error: err, comisiones: null };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return { error: 'Sin conexión a internet. Para guardar se necesita conexión.', comisiones: null };
@@ -204,7 +209,7 @@ export async function asignarComisionVenta(
             campo: 'agregado',
             valorAnterior: 0,
             valorNuevo: c.monto,
-            motivo: `Asignada desde el ticket ${folio}`,
+            motivo: `Asignada desde el ticket ${folio}${desde}`,
             usuarioAdminNombre: perfil.nombre,
             fecha: new Date().toISOString()
           });
@@ -214,7 +219,7 @@ export async function asignarComisionVenta(
           id: `comision-reparacion-${folio}`,
           tipo: 'retiro',
           monto: totalDe(asignaciones),
-          motivo: `Comisión de reparación · ${asignaciones.map((_, i) => empleados[i].nombre).join(', ')} · ticket ${folio}`,
+          motivo: `Comisión de reparación · ${asignaciones.map((_, i) => empleados[i].nombre).join(', ')} · ticket ${folio}${desde}`,
           por: { uid: perfil.uid, nombre: perfil.nombre, rol: perfil.rol },
           fecha: new Date().toISOString(),
           folioVenta: folio,
@@ -228,7 +233,7 @@ export async function asignarComisionVenta(
         perfil,
         datos.concepto === 'reparacion' ? 'caja' : 'nomina',
         'asignar_comision_venta',
-        conOrigen(`${descripcionConcepto[datos.concepto]} en ticket ${folio}: $${totalComision.toFixed(2)} para ${resultado.map(c => c.empleadoNombre).join(', ')}`, equipo),
+        conOrigen(`${descripcionConcepto[datos.concepto]} en ticket ${folio}: $${totalComision.toFixed(2)} para ${resultado.map(c => c.empleadoNombre).join(', ')}${desde}`, equipo),
         equipo
       );
       tx.set(doc(db, 'auditoria', registro.id), registro);

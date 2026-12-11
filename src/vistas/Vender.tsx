@@ -34,6 +34,12 @@ import {
   clienteSinAlta,
   aplicarDescuento,
   validarDescuento,
+  validarPrecioFinal,
+  descuentoPorPrecio,
+  descuentoManualPorPieza,
+  repartirPrecioFinal,
+  precioSinManual,
+  totalSinManual,
   PORCENTAJES_DESCUENTO,
   MOTIVOS_DESCUENTO,
   type DescuentoManual,
@@ -52,8 +58,7 @@ import {
 } from '../venta/carrito';
 import { registrarVenta, type VentaRegistrada } from '../venta/registrarVenta';
 import { aplicarPreciosVigentesAlCarrito, type PrecioDesactualizado } from '../venta/preciosVigentes';
-import { asignarComisionVenta, type ComisionVenta, type DatosComisionVenta, type TipoComisionVenta } from '../venta/comisionesVenta';
-import { useNomina } from '../nomina/acciones';
+import { ModalComisionVenta, ResumenComisionVenta } from './ComisionVenta';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { aplicarCreditos, pagosDeCreditos, piezasPorRegresar, valorCambio } from '../venta/cambios';
@@ -324,7 +329,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                         <span className="muted small">
                           {l.codigo && `${l.codigo} · `}
                           {pu !== l.precioEtiqueta && <s>{dinero(l.precioEtiqueta)}</s>} {dinero(pu)} c/u
-                          {l.descuentoManual && <> · <span className="chip pendiente">−{l.descuentoManual.porcentaje}% {l.descuentoManual.motivo}</span></>}
+                          {l.descuentoManual && <> · <span className="chip pendiente">{l.descuentoManual.precioFinal != null && descuentoManualPorPieza(l, cliente) > 0 ? `Precio con descuento −${dinero(descuentoManualPorPieza(l, cliente) * l.cantidad)}` : `−${l.descuentoManual.porcentaje}%`} {l.descuentoManual.motivo}</span></>}
                         </span>
                         {l.precioCambiado && <span className="chip pendiente">Precio cambiado: {l.precioCambiado.motivo}</span>}
                         <span className="en-linea">
@@ -652,16 +657,33 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           }}
         />
       )}
-      {descuentoDe && (
-        <ModalDescuento
-          titulo={descuentoDe === 'todas' ? 'Descuento a todo el ticket' : `Descuento: ${carrito.find(l => l.clave === descuentoDe)?.descripcion ?? ''}`}
-          actual={descuentoDe === 'todas' ? null : carrito.find(l => l.clave === descuentoDe)?.descuentoManual ?? null}
-          esMayoreo={cliente.tipo !== 'publico'}
-          por={perfil.nombre}
-          onCerrar={() => setDescuentoDe(null)}
-          onAplicar={d => { setCarrito(c => aplicarDescuento(c, descuentoDe === 'todas' ? 'todas' : [descuentoDe], d)); setDescuentoDe(null); }}
-        />
-      )}
+      {descuentoDe && (() => {
+        const linea = descuentoDe === 'todas' ? null : carrito.find(l => l.clave === descuentoDe);
+        if (descuentoDe !== 'todas' && !linea) return null;
+        return (
+          <ModalDescuento
+            titulo={linea ? `Descuento: ${linea.descripcion}` : 'Descuento a todo el ticket'}
+            actual={linea?.descuentoManual ?? null}
+            precioActual={linea ? precioSinManual(linea, cliente) : totalSinManual(carrito, cliente)}
+            todaLaCompra={!linea}
+            esMayoreo={cliente.tipo !== 'publico'}
+            por={perfil.nombre}
+            onCerrar={() => setDescuentoDe(null)}
+            onAplicar={d => { setCarrito(c => aplicarDescuento(c, linea ? [linea.clave] : 'todas', d)); setDescuentoDe(null); }}
+            onPrecio={(precio, motivo) => {
+              if (linea) {
+                setCarrito(c => aplicarDescuento(c, [linea.clave], descuentoPorPrecio(precio, precioSinManual(linea, cliente), motivo, perfil.nombre)));
+              } else {
+                const r = repartirPrecioFinal(carrito, cliente, precio, motivo, perfil.nombre);
+                if (!r.ok) return r.error;
+                setCarrito(r.carrito);
+              }
+              setDescuentoDe(null);
+              return null;
+            }}
+          />
+        );
+      })()}
       {precioDe && (() => {
         const l = carrito.find(x => x.clave === precioDe);
         if (!l) return null;
@@ -1145,7 +1167,6 @@ function Cobro({
           <h2>Cobrar {dinero(total)}</h2>
           <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Cerrar sin guardar</button></div>
         </div>
-        <button type="button" className="btn ancho" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         {(aFavor > 0 || saldo > 0) && (
           <dl className="totales">
             <dt>Total de la venta</dt>
@@ -1214,11 +1235,14 @@ function Cobro({
           <textarea rows={2} maxLength={300} value={comentarios} onChange={e => setComentarios(e.target.value)} placeholder="Opcional" />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
+        {/* Arriba, junto a "Cerrar sin guardar": el ticket de verificación. */}
         <AccionesModal>
-          <button type="submit" className="btn primario cobrar" disabled={enviando}>
-            {enviando ? 'Registrando…' : 'Confirmar cobro'}
-          </button>
+          <button type="button" className="btn primario" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         </AccionesModal>
+        {/* Abajo, al final de la ventana: Enter también confirma. */}
+        <button type="submit" className="btn ancho boton-confirmar-cobro" disabled={enviando}>
+          {enviando ? 'Registrando…' : 'Confirmar cobro'}
+        </button>
       </form>
     </div>
   );
@@ -1306,7 +1330,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva v
           />
         )}
         {venta.comisionesVenta?.length ? (
-          <p className="chip ok">{venta.comisionesVenta.map(c => `${c.empleadoNombre}: ${dinero(c.monto)}`).join(' · ')}{venta.comisionesVenta[0].formaPago === 'efectivo' ? ' · salida registrada en el corte' : ' · agregada a nómina'}.</p>
+          <ResumenComisionVenta comisiones={venta.comisionesVenta} />
         ) : puedeEditarNomina(perfil) ? (
           <button type="button" className="btn ancho" onClick={() => setAsignarComision(true)}>Asignar comisión</button>
         ) : null}
@@ -1332,128 +1356,6 @@ function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva v
       </div>
     </div>
   );
-}
-
-const baseComisionVenta = (venta: VentaRegistrada, concepto: TipoComisionVenta) =>
-  concepto === 'publico' ? venta.totales.total : concepto === 'inscripcion' ? venta.totales.baseSinIva : null;
-
-function repartirComision(monto: number, ids: string[]) {
-  const cent = Math.round((monto + Number.EPSILON) * 100);
-  const base = Math.floor(cent / ids.length);
-  let resto = cent - base * ids.length;
-  return ids.map(empleadoId => {
-    const parte = (base + (resto-- > 0 ? 1 : 0)) / 100;
-    return { empleadoId, monto: parte };
-  });
-}
-
-function ModalComisionVenta({ venta, perfil, onCerrar, onAsignada }: {
-  venta: VentaRegistrada;
-  perfil: PerfilUsuario;
-  onCerrar: () => void;
-  onAsignada: (comisiones: ComisionVenta[]) => void;
-}) {
-  const nomina = useNomina(db);
-  const [concepto, setConcepto] = useState<TipoComisionVenta>(venta.cliente.tipo === 'publico' ? 'publico' : 'otro');
-  const [porcentaje, setPorcentaje] = useState('10');
-  const [monto, setMonto] = useState(() => dineroNumero((baseComisionVenta(venta, venta.cliente.tipo === 'publico' ? 'publico' : 'otro') ?? 0) * 0.1));
-  const [seleccionados, setSeleccionados] = useState<string[]>([]);
-  const [montosOtro, setMontosOtro] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
-  const [guardando, setGuardando] = useState(false);
-  const base = baseComisionVenta(venta, concepto);
-  const empleados = nomina.estado === 'listo'
-    ? nomina.empleados.filter(e => e.estado === 'activo' && !e.fechaBaja && e.cuentaInternaId && ['staff', 'encargado', 'admin'].includes(e.cargo)).sort((a, b) => a.nombre.localeCompare(b.nombre))
-    : [];
-  const montoTotal = concepto === 'otro'
-    ? seleccionados.reduce((s, id) => s + (Number(montosOtro[id]) || 0), 0)
-    : Number(monto) || 0;
-
-  const elegirConcepto = (nuevo: TipoComisionVenta) => {
-    setConcepto(nuevo);
-    setError(null);
-    if (nuevo === 'publico' || nuevo === 'inscripcion') {
-      setPorcentaje('10');
-      setMonto(dineroNumero((baseComisionVenta(venta, nuevo) ?? 0) * 0.1));
-    } else setMonto('');
-  };
-  const asignaciones = (): DatosComisionVenta['asignaciones'] => {
-    if (concepto === 'otro') return seleccionados.map(empleadoId => ({ empleadoId, monto: Number(montosOtro[empleadoId]) || 0 }));
-    return repartirComision(montoTotal, seleccionados);
-  };
-  const guardar = async (ev: FormEvent) => {
-    ev.preventDefault();
-    if (nomina.estado !== 'listo') { setError('No se pudo cargar la lista de Nómina. Revisa la conexión e inténtalo de nuevo.'); return; }
-    if (!seleccionados.length) { setError('Selecciona al menos una persona del equipo.'); return; }
-    const datos: DatosComisionVenta = {
-      concepto,
-      base,
-      porcentaje: concepto === 'publico' || concepto === 'inscripcion' ? Number(porcentaje) : null,
-      asignaciones: asignaciones()
-    };
-    setGuardando(true);
-    const r = await asignarComisionVenta(db, venta.folio, datos, perfil, equipoActual());
-    setGuardando(false);
-    if (r.error || !r.comisiones) { setError(r.error ?? 'No se pudo guardar la comisión.'); return; }
-    onAsignada(r.comisiones);
-  };
-
-  return (
-    <MarcoModal titulo={`Asignar comisión · ${venta.folio}`} onCerrar={onCerrar} onEnviar={guardar} enviando={guardando} sinConfirmarGuardar>
-      <label className="campo"><span>Concepto</span>
-        <select value={concepto} onChange={e => elegirConcepto(e.target.value as TipoComisionVenta)}>
-          <option value="publico">Venta al público</option>
-          <option value="inscripcion">Inscripción</option>
-          <option value="reparacion">Reparación · pago en efectivo</option>
-          <option value="otro">Otro · monto manual</option>
-        </select>
-      </label>
-      {(concepto === 'publico' || concepto === 'inscripcion') && (
-        <>
-          <p className="muted small">Base para comisión: <strong>{dinero(base ?? 0)}</strong>{concepto === 'inscripcion' ? ' antes de IVA' : ' total de la venta'}.</p>
-          <label className="campo"><span>Porcentaje</span><input type="number" min="0.01" step="0.01" inputMode="decimal" value={porcentaje} onChange={e => {
-            const v = e.target.value; setPorcentaje(v);
-            if (Number.isFinite(Number(v))) setMonto(dineroNumero((base ?? 0) * Number(v) / 100));
-          }} /></label>
-          <label className="campo"><span>Monto total de comisión</span><input type="number" min="0.01" step="0.01" inputMode="decimal" value={monto} onChange={e => {
-            const v = e.target.value; setMonto(v);
-            if ((base ?? 0) > 0 && Number.isFinite(Number(v))) setPorcentaje(String(Math.round(Number(v) / (base ?? 1) * 10000) / 100));
-          }} /></label>
-        </>
-      )}
-      {concepto === 'reparacion' && <label className="campo"><span>Monto total a pagar ahora</span><input type="number" min="0.01" step="0.01" inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="Ej. 15" /></label>}
-      {concepto === 'otro' && <p className="muted small">Escribe el monto que recibirá cada persona; no se calcula porcentaje.</p>}
-      <fieldset className="piezas-liquidar">
-        <legend>Personas del equipo</legend>
-        {nomina.estado === 'cargando' && <p className="muted small">Cargando equipo…</p>}
-        {nomina.estado === 'error' && <p className="error small">No se pudo cargar Nómina.</p>}
-        {nomina.estado === 'listo' && !empleados.length && <p className="muted small">No hay usuarios activos de Staff, Encargado o Administración en Nómina.</p>}
-        {empleados.map(e => {
-          const activo = seleccionados.includes(e.id);
-          return <label key={e.id} className="check comision-check">
-            <input type="checkbox" checked={activo} onChange={ev => {
-              setSeleccionados(actual => ev.target.checked ? [...actual, e.id] : actual.filter(id => id !== e.id));
-              setError(null);
-            }} />
-            <span>{e.nombre} <small className="muted">· {e.cargo}</small></span>
-            {concepto === 'otro' && activo && <input aria-label={`Monto para ${e.nombre}`} type="number" min="0.01" step="0.01" inputMode="decimal" value={montosOtro[e.id] ?? ''} placeholder="$" onChange={ev => setMontosOtro(actual => ({ ...actual, [e.id]: ev.target.value }))} />}
-          </label>;
-        })}
-      </fieldset>
-      {seleccionados.length > 0 && concepto !== 'otro' && <p className="muted small">Se divide en partes iguales: {dinero(montoTotal / seleccionados.length)} por persona.</p>}
-      {seleccionados.length > 0 && concepto === 'otro' && <p className="muted small">Total manual: {dinero(montoTotal)}</p>}
-      {concepto === 'reparacion' && <p className="muted small">Se registrará como salida de efectivo en el corte de esta caja.</p>}
-      {error && <p className="error" role="alert">{error}</p>}
-      <AccionesModal>
-        <button type="button" className="btn" onClick={onCerrar} disabled={guardando}>Cancelar</button>
-        <button type="submit" className="btn primario" disabled={guardando || nomina.estado !== 'listo'}>{guardando ? 'Guardando…' : 'Guardar comisión'}</button>
-      </AccionesModal>
-    </MarcoModal>
-  );
-}
-
-function dineroNumero(n: number) {
-  return n > 0 ? String(Math.round((n + Number.EPSILON) * 100) / 100) : '';
 }
 
 /** Cupones de promoción de la venta: escribir un código y quitarlo. */
@@ -1482,37 +1384,78 @@ function CampoCupon({ cupones, onCambio, avisos }: { cupones: string[]; onCambio
   );
 }
 
-/** Descuento manual (Encargado/Admin): porcentajes de siempre o uno personalizado, con motivo. */
-function ModalDescuento({ titulo, actual, esMayoreo, por, onCerrar, onAplicar }: {
+/**
+ * Descuento manual (Encargado/Admin), con motivo: un porcentaje (los de siempre
+ * o uno personalizado) o el precio con descuento (el precio final: por pieza,
+ * o el total si es a toda la compra).
+ */
+function ModalDescuento({ titulo, actual, precioActual, todaLaCompra, esMayoreo, por, onCerrar, onAplicar, onPrecio }: {
   titulo: string;
   actual: DescuentoManual | null;
+  /** Precio sin descuento manual: el de la pieza, o el total de las piezas si es a toda la compra. */
+  precioActual: number;
+  todaLaCompra: boolean;
   esMayoreo: boolean;
   por: string;
   onCerrar: () => void;
   onAplicar: (d: DescuentoManual | null) => void;
+  /** Precio con descuento; regresa el error si no se pudo. */
+  onPrecio: (precio: number, motivo: string) => string | null;
 }) {
-  const [porcentaje, setPorcentaje] = useState(actual ? String(actual.porcentaje) : '');
+  const [modo, setModo] = useState<'porcentaje' | 'precio'>(actual?.precioFinal != null ? 'precio' : 'porcentaje');
+  const [porcentaje, setPorcentaje] = useState(actual && actual.precioFinal == null ? String(actual.porcentaje) : '');
+  const [precio, setPrecio] = useState(actual?.precioFinal != null ? actual.precioFinal.toFixed(2) : '');
   const motivoInicial = actual ? (MOTIVOS_DESCUENTO.includes(actual.motivo) ? actual.motivo : 'Otro') : '';
   const [motivo, setMotivo] = useState(motivoInicial);
   const [otro, setOtro] = useState(actual && motivoInicial === 'Otro' ? actual.motivo : '');
   const [error, setError] = useState<string | null>(null);
+  const precioEscrito = leerMonto(precio);
+  const ahorro = precioEscrito != null && precioEscrito > 0 && precioEscrito < precioActual ? Math.round((precioActual - precioEscrito) * 100) / 100 : null;
   const aplicar = (e: FormEvent) => {
     e.preventDefault();
     const m = motivo === 'Otro' ? otro.trim() : motivo;
+    if (modo === 'precio') {
+      const p = precioEscrito ?? NaN;
+      const err = validarPrecioFinal(p, precioActual, m) ?? onPrecio(p, m);
+      if (err) setError(err);
+      return;
+    }
     const p = Number(porcentaje);
     const err = validarDescuento(p, m);
     if (err) { setError(err); return; }
     onAplicar({ porcentaje: Math.round(p * 100) / 100, motivo: m, por });
   };
+  const cambiarModo = (m: 'porcentaje' | 'precio') => { setModo(m); setError(null); };
   return (
     <MarcoModal titulo={titulo} onCerrar={onCerrar} onEnviar={aplicar}>
-      <p className="muted small">{esMayoreo ? 'Se descuenta sobre el precio de mayoreo.' : 'Se descuenta sobre el precio etiqueta.'} Queda en el ticket y en Actividad con su motivo.</p>
-      <div className="opciones-descuento">
-        {PORCENTAJES_DESCUENTO.map(n => (
-          <button key={n} type="button" className={Number(porcentaje) === n ? 'btn primario' : 'btn'} onClick={() => { setPorcentaje(String(n)); setError(null); }}>{n}%</button>
-        ))}
+      <div className="modo-descuento" role="radiogroup" aria-label="Tipo de descuento">
+        <button type="button" role="radio" aria-checked={modo === 'porcentaje'} className={modo === 'porcentaje' ? 'btn primario' : 'btn'} onClick={() => cambiarModo('porcentaje')}>Porcentaje</button>
+        <button type="button" role="radio" aria-checked={modo === 'precio'} className={modo === 'precio' ? 'btn primario' : 'btn'} onClick={() => cambiarModo('precio')}>Precio con descuento</button>
       </div>
-      <label className="campo"><span>Otro porcentaje</span><input inputMode="decimal" value={porcentaje} onChange={e => { setPorcentaje(e.target.value); setError(null); }} placeholder="Ej. 12" /></label>
+      {modo === 'porcentaje' ? (
+        <>
+          <p className="muted small">{esMayoreo ? 'Se descuenta sobre el precio de mayoreo.' : 'Se descuenta sobre el precio etiqueta.'} Queda en el ticket y en Actividad con su motivo.</p>
+          <div className="opciones-descuento">
+            {PORCENTAJES_DESCUENTO.map(n => (
+              <button key={n} type="button" className={Number(porcentaje) === n ? 'btn primario' : 'btn'} onClick={() => { setPorcentaje(String(n)); setError(null); }}>{n}%</button>
+            ))}
+          </div>
+          <label className="campo"><span>Otro porcentaje</span><input inputMode="decimal" value={porcentaje} onChange={e => { setPorcentaje(e.target.value); setError(null); }} placeholder="Ej. 12" /></label>
+        </>
+      ) : (
+        <>
+          <p className="muted small">
+            {todaLaCompra
+              ? <>Escribe cuánto pagará en total por las piezas. Hoy suman <strong>{dinero(precioActual)}</strong>{esMayoreo ? ' a precio de mayoreo' : ''}. Se reparte entre las piezas según su precio.</>
+              : <>Escribe el precio final por pieza. Hoy cuesta <strong>{dinero(precioActual)}</strong>{esMayoreo ? ' a precio de mayoreo' : ''}.</>}
+            {' '}Queda en el ticket y en Actividad con su motivo.
+          </p>
+          <label className="campo"><span>{todaLaCompra ? 'Precio total con descuento' : 'Precio con descuento (por pieza)'}</span>
+            <input inputMode="decimal" value={precio} onChange={e => { setPrecio(e.target.value); setError(null); }} placeholder={`Menos de ${dinero(precioActual)}`} autoFocus />
+          </label>
+          {ahorro != null && <p className="small">Descuento: <strong>−{dinero(ahorro)}</strong>{todaLaCompra ? '' : ' por pieza'}</p>}
+        </>
+      )}
       <label className="campo">
         <span>Motivo</span>
         <select value={motivo} onChange={e => { setMotivo(e.target.value); setError(null); }}>

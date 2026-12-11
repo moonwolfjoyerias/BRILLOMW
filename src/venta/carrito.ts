@@ -28,8 +28,13 @@ export function clienteSinAlta(nombre: string, telefono: string): ClienteVenta {
 /** Precio de una pieza cambiado a mano solo en esta venta. `antes` = el que le tocaba. */
 export interface PrecioCambiado { precio: number; antes: number; motivo: string; por: string }
 
-/** Descuento manual de una pieza (Encargado/Admin), sobre el precio que ya le toca. */
-export interface DescuentoManual { porcentaje: number; motivo: string; por: string }
+/**
+ * Descuento manual de una pieza (Encargado/Admin), sobre el precio que ya le toca.
+ * Con precioFinal ("precio con descuento") la pieza cuesta exactamente eso (por
+ * pieza) y porcentaje es solo el equivalente, para lo que ya lo leía. Los
+ * tickets viejos solo traen porcentaje.
+ */
+export interface DescuentoManual { porcentaje: number; motivo: string; por: string; precioFinal?: number }
 export const PORCENTAJES_DESCUENTO = [5, 10, 15, 20, 30, 40, 60];
 export const MOTIVOS_DESCUENTO = ['Clienta frecuente', 'Pieza con detalle', 'Autorizado por Administración', 'Promoción en tienda', 'Otro'];
 
@@ -182,7 +187,27 @@ export function precioOriginal(l: LineaCarrito, cliente: ClienteVenta): number {
 export function precioUnitario(l: LineaCarrito, cliente: ClienteVenta): number {
   const base = precioSinManual(l, cliente);
   if (l.garantia || !l.descuentoManual) return base;
-  return r2(base * (1 - Math.min(100, Math.max(0, l.descuentoManual.porcentaje)) / 100));
+  const d = l.descuentoManual;
+  const conPorcentaje = r2(base * (1 - Math.min(100, Math.max(0, d.porcentaje)) / 100));
+  return precioFinalVigente(d, base, conPorcentaje) ?? conPorcentaje;
+}
+
+/**
+ * El precio con descuento escrito, si sigue valiendo para esta base. Si la base
+ * cambió después (otra clienta: de público a mayoreo, o un precio nuevo del
+ * catálogo), el precio escrito ya no corresponde y se usa su porcentaje
+ * equivalente, como con un descuento de porcentaje. El porcentaje se guarda con
+ * 2 decimales: con la misma base, su precio queda a centavos del escrito.
+ */
+function precioFinalVigente(d: DescuentoManual, base: number, conPorcentaje: number): number | null {
+  const pf = d.precioFinal;
+  if (pf == null || !Number.isFinite(pf) || pf <= 0 || pf >= base) return null;
+  return Math.abs(conPorcentaje - pf) <= base * 0.0001 + 0.01 ? r2(pf) : null;
+}
+
+/** Cuánto se descontó por pieza con el descuento manual (0 si no hay). */
+export function descuentoManualPorPieza(l: LineaCarrito, cliente: ClienteVenta): number {
+  return r2(precioSinManual(l, cliente) - precioUnitario(l, cliente));
 }
 
 /** Pone (o quita, con null) el descuento manual a unas piezas; las garantías no llevan descuento. */
@@ -200,6 +225,77 @@ export function validarDescuento(porcentaje: number, motivo: string): string | n
   if (!motivo.trim()) return 'Escribe el motivo del descuento.';
   return null;
 }
+
+/** Valida un precio con descuento: mayor a 0, menor que el precio actual (sin descuento manual) y con motivo. */
+export function validarPrecioFinal(precio: number, actual: number, motivo: string): string | null {
+  if (!Number.isFinite(precio) || precio <= 0) return 'Escribe el precio con descuento (mayor a $0).';
+  if (r2(precio) !== precio) return 'El precio solo puede llevar centavos (2 decimales).';
+  if (precio >= actual) return `El precio con descuento debe ser menor que el precio actual (${dineroTexto(actual)}).`;
+  if (!motivo.trim()) return 'Escribe el motivo del descuento.';
+  return null;
+}
+
+/** Descuento de "precio con descuento" para una pieza de precio `actual` (sin descuento manual). */
+export function descuentoPorPrecio(precioFinal: number, actual: number, motivo: string, por: string): DescuentoManual {
+  return { porcentaje: r2((1 - precioFinal / actual) * 100), motivo, por, precioFinal: r2(precioFinal) };
+}
+
+/** Piezas a las que les toca un descuento a toda la compra: sin garantía y con precio. */
+const conDescuentoPosible = (l: LineaCarrito, cliente: ClienteVenta) => !l.garantia && precioSinManual(l, cliente) > 0;
+
+/** Lo que cuestan hoy (sin descuento manual) las piezas de un descuento a toda la compra. */
+export function totalSinManual(carrito: LineaCarrito[], cliente: ClienteVenta): number {
+  return r2(carrito.filter(l => conDescuentoPosible(l, cliente)).reduce((s, l) => s + precioSinManual(l, cliente) * l.cantidad, 0));
+}
+
+/**
+ * "Precio con descuento" a toda la compra: el total final de las piezas se
+ * reparte en proporción a su precio, en centavos, y el último centavo se ajusta
+ * para que la suma dé exacto el precio escrito. A cada pieza le queda su
+ * precio final por pieza (precioFinal).
+ */
+export function repartirPrecioFinal(
+  carrito: LineaCarrito[], cliente: ClienteVenta, totalFinal: number, motivo: string, por: string
+): { ok: true; carrito: LineaCarrito[] } | { ok: false; error: string } {
+  const lineas = carrito.filter(l => conDescuentoPosible(l, cliente));
+  if (!lineas.length) return { ok: false, error: 'No hay piezas a las que se les pueda dar descuento.' };
+  const actual = totalSinManual(carrito, cliente);
+  const err = validarPrecioFinal(totalFinal, actual, motivo);
+  if (err) return { ok: false, error: err };
+  const cent = (n: number) => Math.round(n * 100);
+  const baseC = lineas.map(l => cent(precioSinManual(l, cliente)));
+  const totalC = cent(totalFinal);
+  const actualC = baseC.reduce((s, b, i) => s + b * lineas[i].cantidad, 0);
+  // Por pieza, hacia abajo; lo que falta se reparte centavo por centavo.
+  const unidad = baseC.map(b => Math.floor((b * totalC) / actualC));
+  let resto = totalC - unidad.reduce((s, u, i) => s + u * lineas[i].cantidad, 0);
+  // Un centavo más por pieza, del último renglón al primero, mientras quepa.
+  for (let i = lineas.length - 1; i >= 0 && resto > 0; i--) {
+    if (lineas[i].cantidad <= resto && unidad[i] + 1 <= baseC[i]) { unidad[i] += 1; resto -= lineas[i].cantidad; }
+  }
+  if (resto > 0) {
+    // El último centavo: al último renglón cuya cantidad lo divide exacto.
+    const i = [...lineas.keys()].reverse().find(j => resto % lineas[j].cantidad === 0 && unidad[j] + resto / lineas[j].cantidad <= baseC[j]);
+    if (i === undefined) return { ok: false, error: 'Con esas cantidades no se puede repartir exacto a centavos. Prueba con otro precio o pon el precio por pieza.' };
+    unidad[i] += resto / lineas[i].cantidad;
+    resto = 0;
+  }
+  if (unidad.some(u => u <= 0)) return { ok: false, error: `El precio es muy bajo para repartirlo entre ${lineas.length} piezas.` };
+  const porClave = new Map(lineas.map((l, i) => [l.clave, i]));
+  return {
+    ok: true,
+    carrito: carrito.map(l => {
+      const i = porClave.get(l.clave);
+      if (i === undefined) return l;
+      const { descuentoManual: _, ...sin } = l;
+      // Si a una pieza no le tocó descuento (por centavos), queda a su precio.
+      if (unidad[i] >= baseC[i]) return sin;
+      return { ...sin, descuentoManual: descuentoPorPrecio(unidad[i] / 100, baseC[i] / 100, motivo, por) };
+    })
+  };
+}
+
+const dineroTexto = (n: number) => n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
 
 function r2(n: number) { return Math.round(n * 100) / 100; }
 

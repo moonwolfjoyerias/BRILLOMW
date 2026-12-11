@@ -36,6 +36,7 @@ import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../
 import type { ComisionVenta } from './comisionesVenta';
 import { puedeCambiarPrecio } from './altaCaja';
 import { detectarPreciosDesactualizados, type PrecioDesactualizado } from './preciosVigentes';
+import { precioAntesDeDescuento } from './ticketFormato';
 
 export const COLECCION_VENTAS = 'brilloVentas';
 export const COLECCION_CONTADORES = 'brilloContadores';
@@ -102,6 +103,15 @@ export interface VentaRegistrada {
   /** Reparto de comisiones asignado desde la pantalla de venta terminada. */
   comisionesVenta?: ComisionVenta[];
   cancelada?: { por: string; en: string; motivo: string };
+}
+
+const pesos = (n: number) => `$${n.toLocaleString('es-MX', Number.isInteger(n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Una pieza con descuento manual en Actividad: "precio $1,300 → $999" o "−10%", con su motivo. */
+export function textoBitacoraDescuento(l: LineaVendida): string {
+  const d = l.descuentoManual!;
+  const cuanto = d.precioFinal != null ? `precio ${pesos(precioAntesDeDescuento(l))} → ${pesos(l.precioUnitario)}` : `−${d.porcentaje}%`;
+  return `${l.nombre} ${cuanto}${l.cantidad > 1 ? ` (x${l.cantidad})` : ''} (${d.motivo})`;
 }
 
 export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, promos?: { porLinea: Record<string, number> }): LineaVendida[] {
@@ -383,7 +393,7 @@ export async function registrarVenta(
       // Descuentos manuales: quedan en Actividad con su motivo.
       const conDescuento = v.lineas.filter(l => l.descuentoManual);
       if (conDescuento.length) {
-        const texto = conDescuento.map(l => `${l.nombre} −${l.descuentoManual!.porcentaje}% (${l.descuentoManual!.motivo})`).join('; ');
+        const texto = conDescuento.map(textoBitacoraDescuento).join('; ');
         const reg = nuevoRegistroActividad(perfil, 'caja', 'descuento_manual', conOrigen(`Ticket ${folio} a ${cliente.nombre}: descuento manual de ${v.totales.descuentoManual ?? 0} pesos — ${texto}`, datos.equipo), datos.equipo, new Date());
         tx.set(doc(db, 'auditoria', reg.id), reg);
       }
