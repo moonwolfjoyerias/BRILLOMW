@@ -17,7 +17,7 @@ import {
   sistema
 } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { COLECCION_TURNOS, idTurno, nombreCaja, type IdCaja } from '../caja/turno';
+import { COLECCION_TURNOS, idTurno, nombreCaja } from '../caja/turno';
 import { nuevoAviso } from '../pagina/avisos';
 import { nuevoRegistroActividad, conOrigen } from '../pagina/actividad';
 import { COLECCION_CONTADORES, COLECCION_REFERENCIAS, COLECCION_VENTAS, type LineaVendida, type VentaRegistrada } from '../venta/registrarVenta';
@@ -314,7 +314,7 @@ export async function terminarPagoEnCaja(
   const rev = revisarPagoPedido(pedido, referencia, pedido.enCaja?.monto);
   if ('error' in rev) return { ok: false, error: rev.error };
   const { saldoUsado, refNorm, recibido, excedente } = rev;
-  const turnoRef = doc(db, COLECCION_TURNOS, idTurno(fechaDia, caja as IdCaja));
+  const turnoRef = doc(db, COLECCION_TURNOS, idTurno(fechaDia, caja));
   const saldoRef = excedente > 0 || saldoUsado > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
   const pedidoRef = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   const recibosRef = doc(db, COLECCION_CONTADORES, 'recibos');

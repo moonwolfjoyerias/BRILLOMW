@@ -10,7 +10,8 @@ import { useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { CAJAS, fechaLocal, leerMonto, nombreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from '../caja/turno';
+import { fechaLocal, leerMonto, nombreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from '../caja/turno';
+import { filasDelCorte, filasDelLugar, lugaresDelCorte, useCajas } from '../caja/cajas';
 import { anularMovimiento, cerrarCaja, puedeMoverEfectivo, registrarMovimiento, useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
 import { metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from '../caja/corte';
 import { TicketCorte } from '../caja/TicketCorte';
@@ -35,19 +36,27 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
   const [anular, setAnular] = useState<{ caja: IdCaja; mov: MovimientoEfectivo } | null>(null);
   const [imprimir, setImprimir] = useState<Impresion | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const cajas = useCajas();
+  // Corte general: todas las cajas o solo las de un lugar.
+  const [lugar, setLugar] = useState('todos');
 
   if (turnos.estado === 'cargando' || ventas.estado === 'cargando') return <p className="muted">Calculando el corte…</p>;
   if (turnos.estado === 'error' || ventas.estado === 'error') return <p className="error" role="alert">No se pudo consultar el corte. Revisa la conexión.</p>;
 
   const todas = ventas.ventas;
-  const filas = CAJAS.map(c => {
+  // Las cajas activas y, aunque ya esté desactivada, cualquiera que se abrió hoy.
+  const filas = filasDelCorte(cajas, turnos.turnos).map(c => {
     const turno = turnos.turnos.find(t => t.caja === c.id);
     const propias = todas.filter(v => v.caja === c.id);
     const ajustes = ventas.estado === 'listo' ? ventas.ajustes.filter(a => a.caja === c.id) : [];
-    return { caja: c.id, nombre: c.nombre, turno, ventas: propias, ajustes, resumen: turno ? calcularCorte(turno, propias, ajustes) : null };
+    return { caja: c.id, nombre: c.nombre, lugarId: c.lugarId, turno, ventas: propias, ajustes, resumen: turno ? calcularCorte(turno, propias, ajustes) : null };
   });
-  const abiertas = filas.filter(f => f.resumen);
+  const lugares = lugaresDelCorte(cajas, filas);
+  const lugarElegido = lugares.some(l => l.id === lugar) ? lugar : 'todos';
+  const delLugar = filasDelLugar(filas, lugarElegido);
+  const abiertas = delLugar.filter(f => f.resumen);
   const general = sumarCortes(abiertas.map(f => f.resumen!));
+  const nombreLugar = lugares.find(l => l.id === lugarElegido)?.nombre;
   const listo = (m: string) => {
     setAviso(m);
     setTimeout(() => setAviso(null), 6000);
@@ -116,7 +125,15 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
 
       <article className="tarjeta-caja corte-general">
         <header>
-          <h2>Corte general del día</h2>
+          <h2>Corte general del día{nombreLugar ? ` · ${nombreLugar}` : ''}</h2>
+          {lugares.length > 1 && (
+            <label className="selector-lugar">
+              <select value={lugarElegido} onChange={e => setLugar(e.target.value)} aria-label="Lugar del corte general">
+                <option value="todos">Todos los lugares</option>
+                {lugares.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
+              </select>
+            </label>
+          )}
           <span className={abiertas.length && abiertas.every(f => f.turno?.estado === 'cerrada') ? 'chip neutro' : 'chip ok'}>
             {!abiertas.length ? 'Sin cajas abiertas' : abiertas.every(f => f.turno?.estado === 'cerrada') ? 'Final' : 'Parcial'}
           </span>
@@ -139,7 +156,7 @@ export function Corte({ perfil }: { perfil: PerfilUsuario }) {
           <button
             className="btn"
             disabled={!abiertas.length}
-            onClick={() => setImprimir({ titulo: 'CORTE GENERAL', resumen: general, general: filas.filter(f => f.turno).map(f => ({ nombre: f.nombre, turno: f.turno })) })}
+            onClick={() => setImprimir({ titulo: nombreLugar ? `CORTE GENERAL ${nombreLugar.toUpperCase()}` : 'CORTE GENERAL', resumen: general, general: delLugar.filter(f => f.turno).map(f => ({ nombre: f.nombre, turno: f.turno })) })}
           >
             Imprimir corte general
           </button>

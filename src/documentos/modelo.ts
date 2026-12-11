@@ -31,6 +31,8 @@ export interface FiltroVentas {
   estado: '' | 'completada' | 'cancelada';
   metodo: string;
   caja: string;
+  /** Solo las cajas de un lugar (null o sin dar = todas). */
+  cajasLugar?: string[] | null;
 }
 
 /** Busca por folio, clienta/membresía, pieza (nombre o código), cajero o comentario. */
@@ -39,6 +41,7 @@ export function filtrarVentas(ventas: VentaRegistrada[], f: FiltroVentas): Venta
   return ventas
     .filter(v => !f.estado || v.estado === f.estado)
     .filter(v => !f.caja || v.caja === f.caja)
+    .filter(v => !f.cajasLugar || f.cajasLugar.includes(v.caja))
     .filter(v => !f.metodo || v.pagos.some(p => p.metodo === f.metodo))
     .filter(v => {
       if (!t) return true;

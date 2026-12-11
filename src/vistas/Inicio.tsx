@@ -15,7 +15,8 @@ import { useListaDeseos } from '../deseos/acciones';
 import { useEventos } from '../calendario/acciones';
 import { useActividadesStaff } from '../actividadesStaff/acciones';
 import { empleadoDeCuenta, estadoIndividual, misActividades } from '../actividadesStaff/modelo';
-import { CAJAS, fechaLocal } from '../caja/turno';
+import { fechaLocal } from '../caja/turno';
+import { cajasActivas, useCajas } from '../caja/cajas';
 import { useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { usePersonas } from '../pagina/persona';
@@ -67,6 +68,7 @@ function ResumenCaja({ onIr }: { onIr: Ir }) {
   const hoy = fechaLocal();
   const turnos = useTurnosDelDia(hoy);
   const ventas = useVentasDelDia(hoy);
+  const totalCajas = cajasActivas(useCajas()).length;
   if (turnos.estado !== 'listo' || ventas.estado !== 'listo') return null;
   const total = ventas.ventas.filter(v => v.estado === 'completada').reduce((s, v) => s + v.totales.total, 0) +
     ventas.ajustes.filter(a => a.fechaVenta !== a.fechaDia).reduce((s, a) => s + a.diferencia.total, 0);
@@ -80,7 +82,7 @@ function ResumenCaja({ onIr }: { onIr: Ir }) {
       <h3>Caja de hoy</h3>
       <div className="resumen-apartados">
         <Dato titulo="Vendido hoy" valor={MXN.format(total)} detalle={`${completadas} venta${completadas === 1 ? '' : 's'}${enLinea.length ? ` · ${MXN.format(totalLinea)} en línea` : ''}`} onClick={() => onIr('vender')} />
-        <Dato titulo="Cajas abiertas" valor={`${abiertas} de ${CAJAS.length}`} detalle={cerradas ? `${cerradas} ya con corte` : 'Ninguna con corte todavía'} onClick={() => onIr('vender')} />
+        <Dato titulo="Cajas abiertas" valor={`${abiertas} de ${totalCajas}`} detalle={cerradas ? `${cerradas} ya con corte` : 'Ninguna con corte todavía'} onClick={() => onIr('vender')} />
       </div>
     </>
   );

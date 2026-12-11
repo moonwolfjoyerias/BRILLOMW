@@ -16,7 +16,7 @@ import { devolverTarjetasTx, leerTarjetasTx, usoDeTarjetas } from '../tarjetas/a
 import {
   collection, doc, getDocs, query, runTransaction, where, type Firestore
 } from '../datos/firestore';
-import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte, type IdCaja } from '../caja/turno';
+import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte } from '../caja/turno';
 import { COL_COMPRAS, idCompraVenta } from '../compras/modelo';
 import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from './cambios';
 import { COL_GARANTIAS, type Garantia } from './garantias';
@@ -241,7 +241,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       for (const g of garantias) garantiasSnap.push(await tx.get(doc(db, COL_GARANTIAS, g.folio)));
       const ahora = new Date();
       const hoy = fechaLocal(ahora);
-      const turnoRef = doc(db, COLECCION_TURNOS, idTurno(hoy, v.caja as IdCaja));
+      const turnoRef = doc(db, COLECCION_TURNOS, idTurno(hoy, v.caja));
       const turno = await tx.get(turnoRef);
       const usoTarj = usoDeTarjetas(v.pagos);
       const saldosTarj = await leerTarjetasTx(tx, db, [...usoTarj.keys()]);

@@ -11,6 +11,8 @@ import { usePuntosBrillo } from '../compras/usePuntosBrillo';
 import { cerrarSesion } from '../sesion/sesion';
 import { ETIQUETA_ROL, type PerfilUsuario } from '../sesion/perfil';
 import { useTiposPago } from '../pagos/acciones';
+import { useEscucharCajas } from '../caja/accionesCajas';
+import { useCajas } from '../caja/cajas';
 import { puede, veModulo } from '../sesion/permisos';
 import { db } from '../firebase';
 import { Inicio } from './Inicio';
@@ -177,6 +179,9 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   const [seccion, setSeccion] = useState<Seccion>('inicio');
   // Tipos de pago configurados: los usa la caja, el corte y las comisiones.
   useTiposPago(db);
+  // Cajas y lugares (Configuración → Cajas): al cambiar, se vuelve a pintar todo (nombres de caja).
+  useEscucharCajas(db);
+  useCajas();
   // Configuración de Admin (depósito y días de apartado, rangos, constancia…).
   useConfiguracion(db);
   useEffect(() => escucharSaldoCuenta(db), []);

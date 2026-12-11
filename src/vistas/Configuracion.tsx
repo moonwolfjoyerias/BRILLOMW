@@ -17,14 +17,16 @@ import {
 } from '../config/acciones';
 import type { VersionConfig } from '../comisiones/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
+import { ConfigCajas } from './ConfigCajas';
 
-type Pestana = PestanaConfig | 'datos' | 'avisos' | 'historial';
+type Pestana = PestanaConfig | 'datos' | 'avisos' | 'cajas' | 'historial';
 const PESTANAS: [Pestana, string][] = [
   ['pedidos', 'Pedidos'],
   ['comisiones', 'Comisiones'],
   ['planmw', 'Plan MW'],
   ['datos', 'Datos de MW y banco'],
   ['avisos', 'Avisos automáticos'],
+  ['cajas', 'Cajas'],
   ['historial', 'Historial']
 ];
 
@@ -67,6 +69,7 @@ export function Configuracion({ perfil }: { perfil: PerfilUsuario }) {
       )}
       {pestana === 'datos' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <DatosMWForm simple={simple} perfil={perfil} onGuardado={setAviso} />)}
       {pestana === 'avisos' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <Avisos simple={simple} perfil={perfil} />)}
+      {pestana === 'cajas' && <ConfigCajas perfil={perfil} />}
       {pestana === 'historial' && <Historial versiones={versiones} />}
 
       {editando && (
