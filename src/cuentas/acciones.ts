@@ -25,7 +25,7 @@ const actividad = (perfil: PerfilUsuario, equipo: string, accion: string, texto:
   nuevoRegistroActividad(perfil, 'cuentas', accion, conOrigen(texto, equipo), equipo, ahora);
 const ROL_TEXTO: Record<string, string> = { staff: 'Staff', encargado: 'Encargado', admin: 'Administración' };
 
-export type Resultado = { ok: true; usuario: string; password: string; nombre: string; /** Cómo quedó en el árbol del Plan MW. */ arbol?: string } | { ok: false; error: string };
+export type Resultado = { ok: true; usuario: string; password: string; nombre: string; /** personas/{id} creada (solo Emprendedora/Líder). */ personaId?: string; /** Cómo quedó en el árbol del Plan MW. */ arbol?: string } | { ok: false; error: string };
 
 /** Usuarios ya usados por cuentas internas (para no repetir). */
 async function usuariosInternos(db: Firestore): Promise<string[]> {
@@ -151,7 +151,7 @@ export async function crearCuentaEL(
   const arbol = !enArbol ? undefined : enArbol.ok
     ? (enArbol.resultado.agregadas[0]?.lider ? `En el árbol del Plan MW, debajo de ${enArbol.resultado.agregadas[0].lider.fullName}.` : enArbol.resultado.ligadas.length ? 'Ya estaba en el árbol del Plan MW: se ligó a su cuenta.' : 'En el árbol del Plan MW, sin líder.')
     : `La cuenta quedó creada, pero no se pudo poner en el árbol del Plan MW (${enArbol.error}). BRILLO lo vuelve a intentar sola al abrirse.`;
-  return { ok: true, usuario: cred.usuario, password, nombre: nombreCompleto, ...(arbol ? { arbol } : {}) };
+  return { ok: true, usuario: cred.usuario, password, nombre: nombreCompleto, ...(nuevaId ? { personaId: nuevaId } : {}), ...(arbol ? { arbol } : {}) };
 }
 
 /** Cambia la contraseña real de otra cuenta (función de servidor cambiarPasswordCuenta). */

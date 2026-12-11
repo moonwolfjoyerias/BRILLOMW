@@ -2135,3 +2135,15 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .ajustes-checador legend { font-weight: 600; padding: 0 6px; }
 .acciones-encabezado { display: flex; gap: 8px; flex-wrap: wrap; }
 .fila-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Crear cuentas de Mayoreo sin alta */
+.tabla-sin-alta td { vertical-align: top; }
+.tabla-sin-alta td > input:not([type]) { width: 100%; min-width: 160px; max-width: 280px; }
+.tabla-sin-alta td:last-child { min-width: 260px; }
+.elegir-lider input { width: 100%; }
+.tabla-sin-alta .fila-revisar { background: var(--mw-gold-soft); }
+.elegir-lider { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.elegir-lider .btn.mini { text-align: left; justify-content: flex-start; }
+.vista-sin-alta { display: grid; gap: 14px; }
+.vista-persona h4 { margin: 0 0 4px; color: var(--mw-purple); }
+.tabla-plan-previa tr.mes-pagado td { background: var(--danger-soft); color: var(--danger); }
