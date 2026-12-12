@@ -3,14 +3,17 @@
 // desde el portal no se veían (no estaban en el índice) y se volvieron a
 // crear por Excel. Admin elige cuál se queda; el otro se respalda completo y
 // se elimina con el flujo normal (eliminarProducto). Nunca se elimina uno que
-// tenga ventas o apartados.
+// tenga ventas o apartados. Si el que se queda no tiene fotos y el que sale
+// sí, antes de eliminar sus fotos pasan al que se queda (si eso falla, no se
+// elimina nada).
 import { collection, doc, getDoc, getDocs, query, runTransaction, setDoc, where, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { COL_MOVIMIENTOS_STOCK, idMovimiento, nuevoMovimiento } from '../stock/modelo';
 import { conOrigen, nuevoRegistroActividad } from './actividad';
 import { limpiarCodigo, quitarPrefijoAim, tienePrefijoAim } from './codigoProducto';
 import { eliminarProducto } from './guardarProducto';
-import { NOMBRE_MATERIAL, etiquetaVariante, marcaAlta, normalizarProducto, type Material, type Producto } from './producto';
+import { escribirFotosAparte, escribirIndiceGaleria, galeriaDeDocumento, leerGaleriaServidor, miniaturaDe, repartirGaleria } from './galeriaAparte';
+import { NOMBRE_MATERIAL, etiquetaVariante, marcaAlta, normalizarProducto, type FotoProducto, type Material, type Producto } from './producto';
 import { escribirEnResumen, partesResumenTx } from './resumenCatalogo';
 
 export const COL_RESPALDOS = 'brilloRespaldosProductos';
@@ -124,7 +127,19 @@ export async function resolverDuplicado(db: Firestore, r: Resolucion, perfil: Pe
     return `No se pudo guardar el respaldo, así que no se eliminó nada: ${String((e as Error)?.message ?? e)}`;
   }
 
-  // 2) El que se queda: existencia final y código limpio (si se pidió).
+  // 2) Fotos: si el que se queda no tiene y el que sale sí, pasan al que se
+  // queda ANTES de eliminar. Si los dos tienen, se quedan las del que se queda.
+  try {
+    const galeria = await fotosDeProducto(db, r.saleId, ss.data());
+    if (galeria.length) {
+      await pasarFotos(db, r.quedaId, galeria, await miniaturaDeProducto(db, r.saleId, galeria), perfil, equipo,
+        (nombre, codigo) => `Fotos de duplicado: ${nombre} (${codigo}) recibe ${galeria.length} foto${galeria.length === 1 ? '' : 's'} de ${sale.nombre} (${r.saleId}), que se elimina`, ahora);
+    }
+  } catch (e) {
+    return `No se pudieron pasar las fotos al que se queda, así que no se eliminó nada: ${String((e as Error)?.message ?? e)}`;
+  }
+
+  // 3) El que se queda: existencia final y código limpio (si se pidió).
   try {
     await runTransaction(db, async tx => {
       const ref = doc(db, 'productos', r.quedaId);
@@ -164,7 +179,150 @@ export async function resolverDuplicado(db: Firestore, r: Resolucion, perfil: Pe
     return `No se pudo ajustar el producto que se queda: ${String((e as Error)?.message ?? e)}`;
   }
 
-  // 3) El otro se elimina con el flujo normal (revisa apartados, deja Actividad y lo quita del índice).
+  // 4) El otro se elimina con el flujo normal (revisa apartados, deja Actividad y lo quita del índice).
   const err = await eliminarProducto(db, sale, perfil, equipo);
   return err ? `Se ajustó el que se queda, pero no se pudo eliminar el duplicado: ${err}` : null;
+}
+
+// ------------------------------------------------------------ fotos
+
+type Crudo = Record<string, unknown>;
+
+/**
+ * ¿El producto ya tiene fotos? `datos` es el documento del producto e
+ * `indiceFotos` el de productosFotos/{id}. `fotosIds: []` dice "no tiene
+ * fotos" (así lo ve la página aunque quede un productosFotos viejo).
+ */
+export function tieneFotos(datos: Crudo, indiceFotos?: Crudo | null): boolean {
+  const conSrc = (g: unknown) => Array.isArray(g) && g.some(f => typeof (f as Crudo | null)?.src === 'string' && (f as Crudo).src);
+  if (conSrc(datos.galeria) || (typeof datos.imagen === 'string' && datos.imagen)) return true;
+  if (Array.isArray(datos.fotosIds)) return datos.fotosIds.length > 0;
+  return conSrc(indiceFotos?.galeria) || (!!indiceFotos?.aparte && Array.isArray(indiceFotos.fotos) && indiceFotos.fotos.length > 0);
+}
+
+/** Galería completa de un producto (dentro del producto o en productosFotos). */
+export async function fotosDeProducto(db: Firestore, id: string, datos: Crudo): Promise<FotoProducto[]> {
+  const p = normalizarProducto(id, datos);
+  const dentro = p.galeria.filter(f => f.src);
+  if (dentro.length) return dentro;
+  if (Array.isArray(p.fotosIds) && !p.fotosIds.length) return [];
+  return leerGaleriaServidor(db, id);
+}
+
+/** Su miniatura (productosMiniaturas) o, si no tiene, una nueva de la primera foto. */
+async function miniaturaDeProducto(db: Firestore, id: string, galeria: FotoProducto[]): Promise<string> {
+  const s = await getDoc(doc(db, 'productosMiniaturas', id)).catch(() => null);
+  const src = s?.exists() ? s.data().src : null;
+  return typeof src === 'string' && src ? src : miniaturaDe(galeria[0]?.src ?? '');
+}
+
+/**
+ * Pone `galeria` como fotos de un producto que NO tiene fotos, por el mismo
+ * camino que la edición: fotos aparte (si no caben), productosFotos con
+ * escribirIndiceGaleria, miniatura, `fotosIds` en el producto, resumen del
+ * catálogo y Actividad, todo en una transacción. Si ya tiene fotos no toca
+ * nada ('ya-tenia'). Lanza error si no se pudo.
+ */
+export async function pasarFotos(
+  db: Firestore, quedaId: string, galeria: FotoProducto[], miniatura: string, perfil: PerfilUsuario, equipo: string,
+  descripcion: (nombre: string, codigo: string) => string, ahora = new Date()
+): Promise<'pasadas' | 'ya-tenia'> {
+  if (!galeria.length) throw new Error('No hay fotos que pasar.');
+  const ref = doc(db, 'productos', quedaId);
+  const refIndice = doc(db, 'productosFotos', quedaId);
+  // Antes de escribir fotos aparte: si ya tiene fotos, no se toca nada.
+  const [q, qi] = await Promise.all([getDoc(ref), getDoc(refIndice)]);
+  if (!q.exists()) throw new Error('El producto que se queda ya no existe.');
+  if (tieneFotos(q.data(), qi.exists() ? qi.data() : null)) return 'ya-tenia';
+  const ids = galeria.map(f => f.id);
+  const reparto = repartirGaleria(galeria);
+  await escribirFotosAparte(db, quedaId, reparto.aparte);
+  return runTransaction(db, async tx => {
+    const s = await tx.get(ref);
+    const si = await tx.get(refIndice);
+    if (!s.exists()) throw new Error('El producto que se queda ya no existe.');
+    const datos = s.data() as Crudo;
+    const indiceAntes = si.exists() ? (si.data() as Crudo) : null;
+    if (tieneFotos(datos, indiceAntes)) return 'ya-tenia' as const;
+    const partes = await partesResumenTx(tx, db);
+    const idsAntes = indiceAntes?.aparte && Array.isArray(indiceAntes.fotos) ? (indiceAntes.fotos as unknown[]).map(String) : [];
+    const p = normalizarProducto(quedaId, datos);
+    const nuevo = {
+      ...datos, galeria: [], imagen: '', fotosIds: ids,
+      ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: ahora.toISOString(), origen: `BRILLO (${equipo}) · duplicados` }
+    };
+    tx.set(ref, nuevo);
+    escribirEnResumen(tx, db, partes, quedaId, nuevo);
+    escribirIndiceGaleria(tx, db, quedaId, reparto.indice, miniatura, idsAntes, ids);
+    const reg = nuevoRegistroActividad(perfil, 'catalogo', 'fotos_duplicado', conOrigen(descripcion(p.nombre, p.codigo), equipo), equipo, ahora);
+    tx.set(doc(db, 'auditoria', reg.id), reg);
+    return 'pasadas' as const;
+  });
+}
+
+// ------------------------------------------------------------ recuperar fotos de duplicados ya resueltos
+
+export interface FotosPorRecuperar {
+  /** Respaldo de fotos (brilloRespaldosProductos/{id}__fotos). */
+  respaldoId: string;
+  /** El producto que se quedó (sin fotos) y el que se eliminó. */
+  quedaId: string;
+  saleId: string;
+  nombre: string;
+  codigo: string;
+  fotos: number;
+}
+
+const leerJson = (t: unknown): Crudo | null => { try { const x = JSON.parse(String(t)); return x && typeof x === 'object' ? x : null; } catch { return null; } };
+const cuantasFotos = (indice: Crudo) => (indice.aparte && Array.isArray(indice.fotos) ? indice.fotos.length : Array.isArray(indice.galeria) ? indice.galeria.filter(f => (f as Crudo | null)?.src).length : 0);
+const quedaDeMotivo = (m: unknown) => /^Duplicado de (\S+)/.exec(String(m ?? ''))?.[1] ?? '';
+
+/**
+ * Respaldos de fotos ("__fotos") de duplicados cuyo producto que se quedó
+ * (motivo "Duplicado de <id>") existe y NO tiene fotos. Uno por producto
+ * (el respaldo más reciente).
+ */
+export async function buscarFotosPorRecuperar(db: Firestore): Promise<FotosPorRecuperar[]> {
+  const s = await getDocs(collection(db, COL_RESPALDOS));
+  const porQueda = new Map<string, { r: Crudo; id: string; fotos: number }>();
+  for (const d of s.docs) {
+    if (!d.id.endsWith('__fotos')) continue;
+    const r = d.data() as Crudo;
+    const quedaId = quedaDeMotivo(r.motivo);
+    const indice = leerJson(r.fotos);
+    const fotos = indice ? cuantasFotos(indice) : 0;
+    if (!quedaId || !fotos) continue;
+    const antes = porQueda.get(quedaId);
+    if (!antes || String(r.fecha ?? '') > String(antes.r.fecha ?? '')) porQueda.set(quedaId, { r, id: d.id, fotos });
+  }
+  const out: FotosPorRecuperar[] = [];
+  for (const [quedaId, { r, id, fotos }] of porQueda) {
+    const [q, qi] = await Promise.all([getDoc(doc(db, 'productos', quedaId)), getDoc(doc(db, 'productosFotos', quedaId))]);
+    if (!q.exists() || tieneFotos(q.data(), qi.exists() ? qi.data() : null)) continue;
+    const p = normalizarProducto(quedaId, q.data());
+    out.push({ respaldoId: id, quedaId, saleId: String(r.productoId ?? ''), nombre: p.nombre, codigo: p.codigo, fotos });
+  }
+  return out.sort((a, b) => a.nombre.localeCompare(b.nombre));
+}
+
+/**
+ * Copia al producto que se quedó las fotos guardadas en el respaldo (las
+ * fotos aparte se leen de productosFotosGaleria del eliminado, que no se
+ * borran). No borra el respaldo. null = listo; si no, por qué.
+ */
+export async function recuperarFotos(db: Firestore, item: FotosPorRecuperar, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  try {
+    const s = await getDoc(doc(db, COL_RESPALDOS, item.respaldoId));
+    const r0 = s.exists() ? (s.data() as Crudo) : null;
+    const indice = r0 ? leerJson(r0.fotos) : null;
+    if (!r0 || !indice) return `No se encontró el respaldo de fotos de "${item.nombre}".`;
+    const saleId = String(r0.productoId ?? item.saleId);
+    const galeria = await galeriaDeDocumento(db, saleId, indice);
+    if (!galeria.length) return `El respaldo de "${item.nombre}" ya no tiene fotos que se puedan leer.`;
+    const r = await pasarFotos(db, item.quedaId, galeria, await miniaturaDeProducto(db, saleId, galeria), perfil, equipo,
+      (nombre, codigo) => `Fotos recuperadas de duplicado: ${nombre} (${codigo}) recibe ${galeria.length} foto${galeria.length === 1 ? '' : 's'} de ${saleId} (respaldo ${item.respaldoId})`);
+    return r === 'ya-tenia' ? `"${item.nombre}" ya tiene fotos: no se tocó.` : null;
+  } catch (e) {
+    return `No se pudieron recuperar las fotos de "${item.nombre}": ${String((e as Error)?.message ?? e)}`;
+  }
 }
