@@ -179,7 +179,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           }}
         />
       )}
-      {compartir && <CompartirPieza producto={compartir} onCerrar={() => setCompartir(null)} />}
+      {compartir && <CompartirPieza producto={compartir} perfil={perfil} onCerrar={() => setCompartir(null)} />}
       {editando !== undefined && (
         <ProductoForm
           // Siempre la versión más reciente del producto al abrir el formulario.
