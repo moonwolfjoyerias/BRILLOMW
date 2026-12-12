@@ -9,6 +9,7 @@
 //   Confirmado → normal: En bolsita (caja de pagados) → Entregado
 //                foránea: Empaquetado → Enviado (guía) → Entregado
 import { saldoCuentaGlobal } from '../venta/saldoCuentaEstado';
+import { puedeAbonarSaldo } from '../venta/saldoAFavor';
 import { numeroConfig, valorConfig } from '../config/configuracion';
 import { useEffect, useState } from 'react';
 import {
@@ -97,6 +98,8 @@ export interface PedidoPagado {
   enCaja?: { caja: string; referencia: string; monto: number; por: string; en: string };
   envioInfo?: { paqueteria: string; guia: string; en: string; por: string };
   historial: PasoHistorial[];
+  /** Cancelado por el equipo o por la e/l (motivo y saldo a favor abonado). */
+  cancelacion?: { motivo: string; por: string; rol: string; en: string; abono?: number };
   /** Piezas que no estaban al prepararlo (salieron del pedido). */
   piezasQuitadas?: PiezaPagada[];
   dia: string;
@@ -503,6 +506,36 @@ export async function avanzarPedido(
   }
 }
 
+/**
+ * Regresa al catálogo las piezas de un pedido (stock, disponible, resumen del
+ * catálogo e historial de Stock). Hace sus lecturas antes de escribir: llamar
+ * después de las demás lecturas de la transacción.
+ */
+async function regresarPiezasTx(tx: Transaction, db: Firestore, piezas: PiezaPagada[], mov: { referencia: string; nota: string; por: string }, ahora: Date): Promise<void> {
+  const ids = [...new Set(piezas.map(p => p.productoId).filter((x): x is string => !!x))];
+  const productos = new Map<string, Record<string, unknown>>();
+  for (const id of ids) {
+    const s = await tx.get(doc(db, 'productos', id));
+    if (s.exists()) productos.set(id, s.data());
+  }
+  const partes = ids.length ? await partesResumenTx(tx, db) : null;
+  for (const [id, datos] of productos) {
+    const variantes = ((datos.variantes as Record<string, unknown>[]) ?? []).map(v => {
+      const n = piezas.filter(p => p.productoId === id && p.varianteId === v.id).length;
+      return n ? { ...v, stock: (Number(v.stock) || 0) + n } : v;
+    });
+    const cambio = { variantes, disponible: variantes.some(v => (Number(v.stock) || 0) > 0) };
+    tx.update(doc(db, 'productos', id), cambio);
+    escribirEnResumen(tx, db, partes, id, { ...datos, ...cambio });
+    for (const v of (datos.variantes as Record<string, unknown>[]) ?? []) {
+      const n = piezas.filter(p => p.productoId === id && p.varianteId === v.id).length;
+      if (!n) continue;
+      const antes = Number(v.stock) || 0;
+      anotarMovimiento(tx, db, { productoId: id, varianteId: String(v.id), producto: datos, tipo: 'cancelacion_apartado', cantidad: n, antes, despues: antes + n, referencia: mov.referencia, nota: mov.nota, por: mov.por }, ahora);
+    }
+  }
+}
+
 /** Rechazado y sin otro comprobante al terminar el día: las piezas regresan al catálogo (una sola vez). */
 export async function vencerPedido(db: Firestore, pedido: PedidoPagado, ahora = new Date()): Promise<void> {
   const ref = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
@@ -511,28 +544,7 @@ export async function vencerPedido(db: Firestore, pedido: PedidoPagado, ahora = 
     await sistema.runTransaction(db, async tx => {
       const actual = await tx.get(ref);
       if (!actual.exists() || actual.data().estado !== 'rechazado') return;
-      const ids = [...new Set(pedido.piezas.map(p => p.productoId).filter((x): x is string => !!x))];
-      const productos = new Map<string, Record<string, unknown>>();
-      for (const id of ids) {
-        const s = await tx.get(doc(db, 'productos', id));
-        if (s.exists()) productos.set(id, s.data());
-      }
-      const partes = ids.length ? await partesResumenTx(tx, db) : null;
-      for (const [id, datos] of productos) {
-        const variantes = ((datos.variantes as Record<string, unknown>[]) ?? []).map(v => {
-          const n = pedido.piezas.filter(p => p.productoId === id && p.varianteId === v.id).length;
-          return n ? { ...v, stock: (Number(v.stock) || 0) + n } : v;
-        });
-        const cambio = { variantes, disponible: variantes.some(v => (Number(v.stock) || 0) > 0) };
-        tx.update(doc(db, 'productos', id), cambio);
-        escribirEnResumen(tx, db, partes, id, { ...datos, ...cambio });
-        for (const v of (datos.variantes as Record<string, unknown>[]) ?? []) {
-          const n = pedido.piezas.filter(p => p.productoId === id && p.varianteId === v.id).length;
-          if (!n) continue;
-          const antes = Number(v.stock) || 0;
-          anotarMovimiento(tx, db, { productoId: id, varianteId: String(v.id), producto: datos, tipo: 'cancelacion_apartado', cantidad: n, antes, despues: antes + n, referencia: pedido.id, nota: `Pedido pagado sin comprobante válido · ${pedido.personaNombre}`, por: 'Sistema' }, ahora);
-        }
-      }
+      await regresarPiezasTx(tx, db, pedido.piezas, { referencia: pedido.id, nota: `Pedido pagado sin comprobante válido · ${pedido.personaNombre}`, por: 'Sistema' }, ahora);
       const en = ahora.toISOString();
       tx.update(ref, {
         estado: 'vencido', actualizadoEn: en,
@@ -544,3 +556,89 @@ export async function vencerPedido(db: Firestore, pedido: PedidoPagado, ahora = 
   }
 }
 
+
+// ------------------------------------------------------------ cancelar
+
+/** Pasos en los que el equipo (Staff, Encargado y Administración) puede cancelar: antes del ticket. */
+export const CANCELABLES_EQUIPO: EstadoPagado[] = ['esperando_bolsita', 'pago_disponible', 'por_confirmar', 'en_caja', 'rechazado'];
+
+/**
+ * ¿Se puede cancelar desde Pedidos → Pagados? Solo pedidos del carrito sin
+ * ticket. Los que vienen de un apartado liquidado ya cuentan como compra: se
+ * resuelven desde Apartados / Ventas.
+ */
+export function puedeCancelarEquipo(p: Pick<PedidoPagado, 'estado' | 'origen' | 'venta'>): boolean {
+  return p.origen === 'carrito' && !p.venta && CANCELABLES_EQUIPO.includes(p.estado);
+}
+
+/**
+ * Lo que ya pagó y se le abona como saldo a favor al cancelar (sugerido; quien
+ * cancela lo confirma):
+ *  - En caja: lo que se confirmó que llegó por transferencia.
+ *  - Por confirmar: lo que dice su comprobante que transfirió (total menos lo
+ *    que pidió pagar con su saldo, que todavía no se le descontó). Hay que
+ *    revisar que sí llegó.
+ *  - Antes de pagar o con el comprobante rechazado: nada.
+ */
+export function abonoSugerido(p: Pick<PedidoPagado, 'estado' | 'total' | 'comprobante' | 'enCaja'>): number {
+  if (p.estado === 'en_caja') return r2(Number(p.enCaja?.monto) || 0);
+  if (p.estado === 'por_confirmar') return r2(Math.max(0, p.total - (Number(p.comprobante?.saldoSolicitado) || 0)));
+  return 0;
+}
+
+/** ¿Ya hay (o puede haber) dinero de por medio? Entonces se pregunta cuánto abonar. */
+export const hayDineroEnPedido = (p: Pick<PedidoPagado, 'estado'>) => p.estado === 'por_confirmar' || p.estado === 'en_caja';
+
+/** Motivo obligatorio (le llega a la e/l y queda en la bitácora). */
+export function revisarCancelacion(p: PedidoPagado, motivo: string, abono: number, perfil: Pick<PerfilUsuario, 'rol' | 'permisosBrillo'>): string | null {
+  if (!['staff', 'encargado', 'admin'].includes(perfil.rol)) return 'Solo el equipo de la tienda puede cancelar pedidos.';
+  if (!puedeCancelarEquipo(p)) return p.venta ? 'Este pedido ya tiene ticket: cancela la venta desde Ventas.' : p.origen === 'apartado' ? 'Este pedido viene de un apartado liquidado: se resuelve desde Apartados.' : 'Este pedido ya no se puede cancelar.';
+  if (motivo.trim().length < 3) return 'Escribe el motivo de la cancelación.';
+  if (!Number.isFinite(abono) || abono < 0) return 'El saldo a favor no puede ser negativo.';
+  if (abono > p.total + 0.001) return `El saldo a favor no puede ser mayor que el total del pedido (${pesos(p.total)}).`;
+  if (abono > 0 && !puedeAbonarSaldo(perfil)) return 'Tu cuenta no tiene permiso de agregar saldo a favor: pide a Encargado o Administración que lo cancele.';
+  return null;
+}
+
+/**
+ * Cancela un pedido antes del ticket: las piezas regresan al catálogo, lo que
+ * ya pagó (si se indica) se le abona como saldo a favor, y se le avisa con el
+ * motivo. Una sola vez (si alguien lo avanzó o canceló antes, no hace nada).
+ */
+export async function cancelarPedido(db: Firestore, pedido: PedidoPagado, motivo: string, abono: number, perfil: PerfilUsuario, equipo: string, ahora = new Date()): Promise<string | null> {
+  const err = revisarCancelacion(pedido, motivo, abono, perfil);
+  if (err) return err;
+  const ref = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
+  const saldoRef = abono > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
+  const en = ahora.toISOString();
+  const texto = motivo.trim().slice(0, 200);
+  const monto = r2(abono);
+  try {
+    await runTransaction(db, async tx => {
+      const actual = await tx.get(ref);
+      const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
+      if (!actual.exists()) throw new ErrorPagado('Este pedido ya no existe.');
+      const d = actual.data() as PedidoPagado;
+      if (!puedeCancelarEquipo(d)) throw new ErrorPagado('Este pedido ya cambió (quizá ya se cobró o se canceló). Revísalo de nuevo.');
+      // Una pieza que en la revisión de bolsita resultó que no la tenemos no regresa al catálogo.
+      await regresarPiezasTx(tx, db, (d.piezas ?? []).filter(x => x.bolsita?.estado !== 'no'), { referencia: pedido.id, nota: `Pedido cancelado · ${pedido.personaNombre} · ${texto}`, por: perfil.nombre }, ahora);
+      if (saldoRef) {
+        const antes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
+        tx.set(saldoRef, { personaId: pedido.personaId, personaNombre: pedido.personaNombre, saldo: r2(antes + monto), actualizadoEn: en }, { merge: true });
+        tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${pedido.id}__cancelacion`), { personaId: pedido.personaId, tipo: 'abono', origen: 'cancelacion_pedido', monto, folio: pedido.id, referencia: `Pedido ${pedido.id} cancelado`, fecha: en, por: perfil.nombre });
+      }
+      tx.update(ref, {
+        estado: 'cancelado',
+        cancelacion: { motivo: texto, por: perfil.nombre, rol: perfil.rol, en, abono: monto },
+        historial: [...(d.historial ?? []), paso('cancelado', perfil, en, `${texto}${monto > 0 ? ` · ${pesos(monto)} a saldo a favor` : ''}`)],
+        actualizadoEn: en
+      });
+      avisoPersona(tx, db, pedido, `Tu pedido de ${pesos(pedido.total)} se canceló: ${texto}.${monto > 0 ? ` Lo que pagaste (${pesos(monto)}) quedó como tu saldo a favor.` : ''}`, ahora);
+      const reg = nuevoRegistroActividad(perfil, 'apartados', 'cancelar_pedido', conOrigen(`Pedido de ${pedido.personaNombre} (${pesos(pedido.total)}, ${d.piezas?.length ?? 0} pieza${d.piezas?.length === 1 ? '' : 's'}) cancelado: ${texto}${monto > 0 ? ` · ${pesos(monto)} a saldo a favor` : ''}`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return e instanceof ErrorPagado ? e.message : 'No se pudo cancelar. Revisa tu conexión.';
+  }
+}

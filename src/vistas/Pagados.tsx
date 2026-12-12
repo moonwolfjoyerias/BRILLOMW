@@ -31,7 +31,7 @@ function FotoPieza({ productoId, alt, onAmpliar }: { productoId: string | null; 
 }
 import {
   ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, mandarACaja, esForanea, pasosDisponibles,
-  puedeConfirmarPagos, rechazarPago, rechazoVencido, usePedidosPagados, vencerPedido,
+  puedeConfirmarPagos, rechazarPago, abonoSugerido, cancelarPedido, hayDineroEnPedido, puedeCancelarEquipo, rechazoVencido, usePedidosPagados, vencerPedido,
   type EstadoPagado, type PedidoPagado
 } from '../pedidos/pagados';
 
@@ -81,7 +81,7 @@ const FILTROS: Record<string, { texto: string; f: (p: PedidoPagado) => boolean }
 const pesos = (n: number) => `$${Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 const tonoChip = { aviso: 'chip pendiente', error: 'chip agotado', ok: 'chip ok', neutro: 'chip neutro' } as const;
 
-type Modal = { tipo: 'confirmar' | 'rechazar' | 'enviar'; p: PedidoPagado } | null;
+type Modal = { tipo: 'confirmar' | 'rechazar' | 'enviar' | 'cancelar'; p: PedidoPagado } | null;
 
 export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: PerfilUsuario }) {
   const [filtro, setFiltro] = useState('activos');
@@ -241,6 +241,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
               {p.comprobante?.referencia && <p className="small muted">Referencia: <strong>{p.comprobante.referencia}</strong></p>}
               {Number(p.comprobante?.saldoSolicitado) > 0 && <p className="small"><strong>Usa {pesos(Math.min(p.total, Number(p.comprobante?.saldoSolicitado)))} de su saldo a favor</strong></p>}
               {p.estado === 'rechazado' && <p className="small muted">Rechazado: {p.rechazo?.motivo}. Puede mandar otro comprobante hoy; si no, las piezas regresan al catálogo.</p>}
+              {p.estado === 'cancelado' && p.cancelacion && <p className="small muted">Cancelado por {p.cancelacion.por}: {p.cancelacion.motivo}{Number(p.cancelacion.abono) > 0 ? ` · ${pesos(Number(p.cancelacion.abono))} a saldo a favor` : ''}</p>}
               {p.envioInfo && <p className="small">Guía {p.envioInfo.paqueteria} <strong>{p.envioInfo.guia}</strong></p>}
               {p.estado === 'esperando_bolsita' && <p className="small muted">Confirma cada pieza en su bolsita, o márcala "No la tenemos" (sale del pedido y se ajusta el total). Al revisar todas, a ella le aparece el monto para pagar.</p>}
               {p.estado === 'pago_disponible' && <p className="small muted">Ya puede pagar: falta que suba su comprobante.</p>}
@@ -258,6 +259,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                 {pasosDisponibles(p).map(paso => (
                   <button key={paso.estado} className={paso.estado === 'entregado' ? 'btn' : 'btn primario'} disabled={ocupado === p.id} onClick={() => void avanzar(p, paso.estado)}>{paso.boton}</button>
                 ))}
+                {puedeCancelarEquipo(p) && <button className="btn peligro" disabled={ocupado === p.id} onClick={() => setModal({ tipo: 'cancelar', p })}>Cancelar pedido</button>}
               </div>
             </article>
           );
@@ -266,6 +268,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
 
       {modal?.tipo === 'confirmar' && <ConfirmarPago p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
       {modal?.tipo === 'rechazar' && <RechazarPago p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
+      {modal?.tipo === 'cancelar' && <CancelarPedido p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
       {modal?.tipo === 'enviar' && <MarcarEnviado p={modal.p} perfil={perfil} onCerrar={() => setModal(null)} onListo={t => { setModal(null); setAviso(t); }} />}
     </div>
   );
@@ -374,6 +377,49 @@ function MarcarEnviado({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perf
       <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button className="btn primario" onClick={() => void enviar()} disabled={enviando}>Marcar enviado</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+export function CancelarPedido({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
+  const [motivo, setMotivo] = useState('');
+  const dinero = hayDineroEnPedido(p);
+  const [abono, setAbono] = useState(() => String(abonoSugerido(p)));
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const piezas = p.piezas.filter(x => x.bolsita?.estado !== 'no').length;
+  const enviar = async () => {
+    setEnviando(true);
+    const monto = dinero ? Number(abono || 0) : 0;
+    const err = await cancelarPedido(db, p, motivo, monto, perfil, equipoActual());
+    setEnviando(false);
+    if (err) { setError(err); return; }
+    onListo(`Pedido de ${p.personaNombre} cancelado. ${piezas} pieza${piezas === 1 ? ' regresó' : 's regresaron'} al catálogo${monto > 0 ? ` y ${pesos(monto)} quedaron como su saldo a favor` : ''}. Se le avisó.`);
+  };
+  return (
+    <MarcoModal titulo={`Cancelar pedido de ${p.personaNombre}`} onCerrar={onCerrar} enviando={enviando}>
+      <p>{piezas} pieza{piezas === 1 ? '' : 's'} regresa{piezas === 1 ? '' : 'n'} al catálogo. Total del pedido: <strong>{pesos(p.total)}</strong>.</p>
+      <label className="campo">Motivo (se lo decimos a ella y queda en la bitácora)
+        <input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={200} placeholder="Ej. Ella pidió cancelarlo / pieza dañada" />
+      </label>
+      {dinero && (
+        <>
+          <label className="campo">Lo que ya pagó: se le abona como saldo a favor
+            <input type="number" inputMode="decimal" min={0} max={p.total} step="0.01" value={abono} onChange={e => setAbono(e.target.value)} />
+          </label>
+          <p className="small muted">
+            {p.estado === 'en_caja'
+              ? 'Su transferencia ya se confirmó: este es el monto que llegó.'
+              : 'Su comprobante todavía no se confirma: revisa que la transferencia sí llegó. Si no llegó, pon 0.'}
+            {Number(p.comprobante?.saldoSolicitado) > 0 && ' Lo que pidió pagar con su saldo a favor no se le había descontado: no se suma aquí.'}
+          </p>
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal className="acciones-modal">
+        <button className="btn" onClick={onCerrar} disabled={enviando}>Regresar</button>
+        <button className="btn peligro" onClick={() => void enviar()} disabled={enviando || motivo.trim().length < 3}>{enviando ? 'Cancelando…' : 'Cancelar pedido'}</button>
       </AccionesModal>
     </MarcoModal>
   );
