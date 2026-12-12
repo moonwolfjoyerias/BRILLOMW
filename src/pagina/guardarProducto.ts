@@ -2,23 +2,42 @@
 // registro en `auditoria`, que es la pestaña "Actividad" de la página,
 // en la MISMA operación: o se guardan los dos o ninguno.
 import { escribirEnResumen, partesResumen, partesResumenTx, productoLigero, quitarFantasmasDelResumen } from './resumenCatalogo';
-import { escribirFotosAparte, escribirIndiceGaleria, galeriaGrande, miniaturaDe, repartirGaleria } from './galeriaAparte';
+import { COL_FOTOS_GALERIA, escribirFotosAparte, escribirIndiceGaleria, idFotoGaleria, miniaturaDe, repartirGaleria } from './galeriaAparte';
 import type { FotoProducto } from './producto';
 
+// Las fotos SIEMPRE van aparte, del tamaño que sea (como la página):
+//   productosFotos/{id} (con repartirGaleria: si no caben, una foto por
+//   documento en productosFotosGaleria), productosMiniaturas/{id} y en el
+//   producto solo `fotosIds` (galeria: [], imagen: ''). El resumen del
+//   catálogo quita las fotos, así que una foto que se queda DENTRO del
+//   producto no la encuentra nadie (Catálogo, Productos, Compartir, la página).
+
 /**
- * Galería grande: sube antes cada foto a su documento y regresa lo que va en
- * la misma escritura del producto (índice y miniatura). null = cabe dentro.
+ * Sube antes las fotos que van en su propio documento y regresa lo que va en
+ * la misma escritura del producto (índice y miniatura). null = no hay fotos.
  */
-async function prepararGaleria(db: Firestore, id: string, galeria: FotoProducto[]) {
-  if (!galeriaGrande(galeria)) return null;
-  const r = repartirGaleria(galeria);
+export async function prepararGaleria(db: Firestore, id: string, galeria: FotoProducto[]) {
+  const fotos = galeria.filter(f => f.src);
+  if (!fotos.length) return null;
+  const r = repartirGaleria(fotos);
   await escribirFotosAparte(db, id, r.aparte);
-  return { indice: r.indice, miniatura: await miniaturaDe(galeria[0].src), ids: galeria.map(f => f.id) };
+  return { indice: r.indice, miniatura: await miniaturaDe(fotos[0].src), ids: fotos.map(f => f.id) };
 }
 /** El producto sin fotos adentro (las fotos quedaron aparte). */
-const sinFotosAdentro = (d: Record<string, unknown>, ids: string[]) => ({ ...d, galeria: [], imagen: '', fotosIds: ids });
+export const sinFotosAdentro = (d: Record<string, unknown>, ids: string[]) => ({ ...d, galeria: [], imagen: '', fotosIds: ids });
+
+/** Ids de las fotos que hoy están en productosFotosGaleria (según el índice de productosFotos/{id}). */
+export const idsAparte = (indice: Record<string, unknown> | null | undefined, extra: string[] = []) =>
+  [...new Set([...(indice?.aparte && Array.isArray(indice.fotos) ? (indice.fotos as unknown[]).map(String) : []), ...extra])];
+
+/** Quita todas las fotos de la galería: índice, miniatura y fotos aparte (dentro de la transacción del producto). */
+function borrarGaleria(tx: Pick<Transaction, 'delete'>, db: Firestore, id: string, idsAntes: string[]) {
+  tx.delete(doc(db, 'productosFotos', id));
+  tx.delete(doc(db, 'productosMiniaturas', id));
+  idsAntes.forEach(f => tx.delete(doc(db, COL_FOTOS_GALERIA, idFotoGaleria(id, f))));
+}
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDocs, runTransaction, writeBatch, type Firestore } from '../datos/firestore';
+import { collection, doc, getDocs, runTransaction, writeBatch, type Firestore, type Transaction } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { puede } from '../sesion/permisos';
 import { armarDocumento, describirCambios, nuevoIdFoto, textoEstable, type DatosProducto, type UltimaAccion } from './edicion';
@@ -86,7 +105,8 @@ export async function crearProducto(
     const partes = await partesResumen(db);
     const fotos = await prepararGaleria(db, id, datos.galeria);
     const base = { ...armarDocumento(id, datos, ultimaAccion), fechaAlta: ahora.toISOString() };
-    const nuevo = fotos ? sinFotosAdentro(base, fotos.ids) : base;
+    // Sin fotos: `fotosIds: []` dice "no tiene fotos" (nadie intenta descargarlas).
+    const nuevo = sinFotosAdentro(base, fotos ? fotos.ids : []);
     const lote = writeBatch(db);
     lote.set(doc(db, 'productos', id), nuevo);
     escribirEnResumen(lote, db, partes, id, nuevo);
@@ -109,10 +129,16 @@ export async function editarProducto(
   alAbrir: Producto,
   datos: DatosProducto,
   perfil: PerfilUsuario,
-  equipo: string
+  equipo: string,
+  /**
+   * Las fotos que se vieron al abrir (las que el formulario cargó de
+   * productosFotos). Solo si ahí había fotos y ahora no hay ninguna se
+   * borran; si no se pudieron cargar, una galería vacía no borra nada.
+   */
+  fotosAlAbrir: FotoProducto[] = alAbrir.galeria
 ): Promise<string | null> {
   if (sinConexion()) return 'Sin conexión a internet. Para guardar productos se necesita conexión.';
-  const cambios = describirCambios(alAbrir, datos);
+  const cambios = describirCambios({ ...alAbrir, galeria: fotosAlAbrir }, datos);
   if (!cambios.length) return null; // nada que guardar
   const ahora = new Date();
   const ultimaAccion: UltimaAccion = { tipo: 'Editado', empleado: perfil.nombre, fecha: ahora.toISOString(), origen: `BRILLO (${equipo})` };
@@ -126,19 +152,25 @@ export async function editarProducto(
   const ref = doc(db, 'productos', alAbrir.id);
   try {
     const fotos = await prepararGaleria(db, alAbrir.id, datos.galeria);
+    const quitarFotos = !fotos && fotosAlAbrir.some(f => f.src);
     await runTransaction(db, async tx => {
       const snap = await tx.get(ref);
+      const snapIndice = await tx.get(doc(db, 'productosFotos', alAbrir.id));
       if (!snap.exists()) throw new Error('no-existe');
       const actual = snap.data();
       if (!mismoProducto(alAbrir, actual)) {
         throw new Error('cambio-externo');
       }
       const partes = await partesResumenTx(tx, db);
+      const idsAntes = idsAparte(snapIndice.exists() ? snapIndice.data() : null, alAbrir.fotosIds ?? []);
       const base = armarDocumento(alAbrir.id, datos, ultimaAccion, actual);
-      const nuevo = fotos ? sinFotosAdentro(base, fotos.ids) : base;
+      // Sin fotos nuevas ni quitadas (o no se pudieron cargar): las del servidor se quedan como están.
+      const conFotosDeAntes = { ...base, galeria: actual.galeria ?? [], imagen: actual.imagen ?? '', ...(Array.isArray(actual.fotosIds) ? { fotosIds: actual.fotosIds } : {}) };
+      const nuevo = fotos ? sinFotosAdentro(base, fotos.ids) : quitarFotos ? sinFotosAdentro(base, []) : conFotosDeAntes;
       tx.set(ref, nuevo);
       escribirEnResumen(tx, db, partes, alAbrir.id, nuevo);
-      if (fotos) escribirIndiceGaleria(tx, db, alAbrir.id, fotos.indice, fotos.miniatura, alAbrir.fotosIds ?? [], fotos.ids);
+      if (fotos) escribirIndiceGaleria(tx, db, alAbrir.id, fotos.indice, fotos.miniatura, idsAntes, fotos.ids);
+      else if (quitarFotos) borrarGaleria(tx, db, alAbrir.id, idsAntes);
       tx.set(doc(db, 'auditoria', registro.id), registro);
     });
     return null;

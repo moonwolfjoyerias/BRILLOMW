@@ -1,4 +1,4 @@
-import { useGaleria } from '../pagina/fotosProducto';
+import { olvidarFotos, useGaleria } from '../pagina/fotosProducto';
 import { esCuentaCompartida } from '../sesion/actor';
 import { AccionesModal } from './Modal';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
@@ -180,11 +180,13 @@ export function ProductoForm({
     setGuardando(true);
     const equipo = equipoActual();
     if (producto) {
-      const err = await editarProducto(db, producto, r.datos, perfil, equipo);
+      // Las fotos que se vieron al abrir: solo si había y se quitaron todas, se borran.
+      const fotosAlAbrir = producto.galeria.length ? producto.galeria : galeriaGuardada ?? [];
+      const err = await editarProducto(db, producto, r.datos, perfil, equipo, fotosAlAbrir);
       const errFotos = err ? null : await guardarFotosVariantes(db, producto.id, soloDeVariantes(r.datos.variantes));
       setGuardando(false);
       if (err || errFotos) setError(err || errFotos);
-      else onCerrar(true);
+      else { olvidarFotos(producto.id); onCerrar(true); }
       return;
     }
     const x = await crearProducto(db, r.datos, perfil, equipo);

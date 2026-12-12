@@ -2210,3 +2210,6 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .corte-general header { flex-wrap: wrap; gap: 8px; }
 .corte-general header h2 { flex: 1 1 auto; margin: 0; }
 .selector-lugar select { min-height: 40px; }
+
+/* Índice del catálogo → Reparar fotos: la lista se desplaza; el resumen y el botón quedan a la vista. */
+.lista-reparar { max-height: 45vh; overflow-y: auto; }
