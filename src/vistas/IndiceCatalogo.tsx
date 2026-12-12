@@ -3,13 +3,15 @@
 //   día cuando Admin abre BRILLO. Si falla, aviso visible (nunca en silencio).
 // - "Productos duplicados": al terminar la revisión, si hay productos con el
 //   mismo código, se abre el modal para elegir cuál se queda.
+// - "Recuperar fotos de duplicados": copia las fotos de los respaldos a los
+//   productos que se quedaron sin fotos al resolver un duplicado.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { revisarIndiceCatalogo, textoResultado } from '../pagina/revisarIndice';
-import { fichaDuplicado, gruposDuplicados, propuestoQueda, motivoNoEliminar, resolverDuplicado, usoDeProducto, type UsoProducto } from '../pagina/duplicados';
+import { buscarFotosPorRecuperar, fichaDuplicado, gruposDuplicados, propuestoQueda, motivoNoEliminar, recuperarFotos, resolverDuplicado, usoDeProducto, type FotosPorRecuperar, type UsoProducto } from '../pagina/duplicados';
 import type { Producto } from '../pagina/producto';
 import { AccionesModal, MarcoModal } from './Modal';
 
@@ -23,13 +25,16 @@ interface Estado {
   error: boolean;
   /** El modal de duplicados está abierto. */
   duplicados: boolean;
+  /** El modal de recuperar fotos está abierto. */
+  recuperar: boolean;
 }
-let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false };
+let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false };
 const oyentes = new Set<() => void>();
 const cambiar = (c: Partial<Estado>) => { estado = { ...estado, ...c }; oyentes.forEach(f => f()); };
 const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
 
 export const abrirDuplicados = () => cambiar({ duplicados: true });
+export const abrirRecuperarFotos = () => cambiar({ recuperar: true });
 
 /** Corre la revisión completa. `abrirSiHay`: al terminar, abre el modal si hay duplicados. */
 export async function correrRevision(abrirSiHay = true): Promise<void> {
@@ -85,6 +90,7 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
         </div>
       )}
       {e.duplicados && <ModalDuplicados perfil={perfil} onCerrar={() => cambiar({ duplicados: false })} />}
+      {e.recuperar && <ModalRecuperarFotos perfil={perfil} onCerrar={() => cambiar({ recuperar: false })} />}
     </>
   );
 }
@@ -97,6 +103,7 @@ export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
     <>
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRevision()}>{e.corriendo ? 'Revisando índice…' : 'Revisar índice del catálogo'}</button>
       <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
+      <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
     </>
   );
 }
@@ -112,8 +119,9 @@ export function ModalDuplicados({ perfil, onCerrar }: { perfil: PerfilUsuario; o
   return (
     <MarcoModal titulo="Productos duplicados" onCerrar={onCerrar} clase="modal-amplio" sinConfirmar>
       <p className="muted small">
-        Productos con el mismo código (sin contar el prefijo del lector "]C1", espacios ni mayúsculas). Elige cuál se queda: el otro se guarda en un respaldo
-        y se elimina. Si el que se iba a eliminar tiene ventas o apartados, no se elimina.
+        Productos con el mismo código (sin contar el prefijo del lector "]C1", espacios ni mayúsculas). Elige cuál se queda y, aparte, con qué existencia:
+        el otro se guarda en un respaldo y se elimina. Si el que se queda no tiene fotos, recibe las del otro. Si el que se iba a eliminar tiene ventas
+        o apartados, no se elimina.
       </p>
       {catalogo.estado !== 'listo' ? <p className="muted">Cargando catálogo…</p>
         : !grupos.length ? <p className="aviso-ok">No hay productos duplicados.</p>
@@ -126,28 +134,35 @@ export function ModalDuplicados({ perfil, onCerrar }: { perfil: PerfilUsuario; o
   );
 }
 
+/** Existencia de un producto por etiqueta de variante ("Única", "Oro · 7"…). */
+const existenciaDe = (p: Producto) => Object.fromEntries(fichaDuplicado(p).variantes.map(v => [v.etiqueta, String(v.stock)]));
+
 export function GrupoDuplicado({ clave, productos, perfil, usosIniciales = {} }: { clave: string; productos: Producto[]; perfil: PerfilUsuario; usosIniciales?: Record<string, UsoProducto | null> }) {
   const [queda, setQueda] = useState(() => propuestoQueda(productos).id);
   const [usos, setUsos] = useState<Record<string, UsoProducto | null>>(usosIniciales);
-  const [existencia, setExistencia] = useState<Record<string, string>>(() => Object.fromEntries(propuestoQueda(productos).variantes.map(v => [v.id, String(v.stock)])));
+  // Existencia por variante (etiqueta "Color · Talla"), aparte de cuál se queda:
+  // cambiar cuál se queda no borra lo que se escribió.
+  const [existencia, setExistencia] = useState<Record<string, string>>(() => existenciaDe(propuestoQueda(productos)));
   const [limpiar, setLimpiar] = useState(true);
   const [enviando, setEnviando] = useState(false);
   const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(null);
   const elegido = productos.find(p => p.id === queda) ?? productos[0];
   const ficha = fichaDuplicado(elegido);
+  const variantesQueda = ficha.variantes;
 
   useEffect(() => {
     let vivo = true;
     productos.forEach(p => void usoDeProducto(db, p.id).then(u => vivo && setUsos(x => ({ ...x, [p.id]: u }))).catch(() => vivo && setUsos(x => ({ ...x, [p.id]: null }))));
     return () => { vivo = false; };
   }, [productos]);
-  // Al cambiar cuál se queda, la existencia propuesta es la suya.
-  useEffect(() => { setExistencia(Object.fromEntries(elegido.variantes.map(v => [v.id, String(v.stock)]))); }, [queda]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Al cambiar cuál se queda, se conserva la existencia escrita; solo se llenan sus variantes que no estaban.
+  useEffect(() => { setExistencia(x => ({ ...existenciaDe(elegido), ...x })); }, [queda]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const salen = productos.filter(p => p.id !== queda);
   const bloqueos = salen.map(p => (usos[p.id] ? motivoNoEliminar(p.nombre, usos[p.id]!) : null)).filter((x): x is string => !!x);
   const cargandoUsos = productos.some(p => !(p.id in usos));
-  const existenciaValida = Object.values(existencia).every(v => /^\d+$/.test(v.trim()));
+  const existenciaValida = variantesQueda.every(v => /^\d+$/.test((existencia[v.etiqueta] ?? '').trim()));
+  const pasanFotos = !ficha.fotos && salen.some(p => fichaDuplicado(p).fotos);
 
   async function resolver() {
     setEnviando(true);
@@ -155,17 +170,18 @@ export function GrupoDuplicado({ clave, productos, perfil, usosIniciales = {} }:
     for (const p of salen) {
       const err = await resolverDuplicado(db, {
         quedaId: queda, saleId: p.id, limpiarCodigo: ficha.conPrefijo && limpiar,
-        existencia: Object.fromEntries(Object.entries(existencia).map(([k, v]) => [k, Number(v)]))
+        existencia: Object.fromEntries(variantesQueda.map(v => [v.id, Number(existencia[v.etiqueta])]))
       }, perfil, equipoActual()).catch((e: unknown) => `No se pudo resolver: ${String((e as Error)?.message ?? e)}`);
       if (err) { setEnviando(false); setResultado({ ok: false, texto: err }); return; }
     }
     setEnviando(false);
-    setResultado({ ok: true, texto: `Listo: se quedó "${elegido.nombre}" y se eliminó${salen.length > 1 ? 'n' : ''} ${salen.length} duplicado${salen.length > 1 ? 's' : ''} (con respaldo).` });
+    setResultado({ ok: true, texto: `Listo: se quedó "${elegido.nombre}"${pasanFotos ? ' (con las fotos del otro)' : ''} y se eliminó${salen.length > 1 ? 'n' : ''} ${salen.length} duplicado${salen.length > 1 ? 's' : ''} (con respaldo).` });
   }
 
   return (
     <section className="grupo-duplicado">
       <h3>Código <code>{clave}</code></h3>
+      <p className="small"><strong>1. ¿Cuál se queda?</strong></p>
       <div className="duplicados-lado">
         {productos.map(p => {
           const f = fichaDuplicado(p);
@@ -173,6 +189,7 @@ export function GrupoDuplicado({ clave, productos, perfil, usosIniciales = {} }:
           return (
             <label key={p.id} className={`duplicado-ficha${p.id === queda ? ' queda' : ''}`}>
               <span className="duplicado-elegir"><input type="radio" name={`queda-${clave}`} checked={p.id === queda} onChange={() => setQueda(p.id)} disabled={enviando} /> {p.id === queda ? 'Se queda' : 'Se elimina'}</span>
+              {p.id !== queda && f.fotos && !ficha.fotos && <span className="aviso-ok small">Sus fotos pasan al que se queda</span>}
               <dl className="datos">
                 <dt>Código</dt><dd className="mono">{f.codigo}{f.conPrefijo && <span className="chip pendiente"> trae "]C1"</span>}</dd>
                 <dt>Nombre</dt><dd><strong>{f.nombre}</strong></dd>
@@ -190,13 +207,20 @@ export function GrupoDuplicado({ clave, productos, perfil, usosIniciales = {} }:
         })}
       </div>
       <div className="duplicado-final">
-        <span className="small"><strong>Existencia final</strong> de "{elegido.nombre}":</span>
-        {elegido.variantes.map(v => (
+        <span className="small"><strong>2. Existencia final</strong> de "{elegido.nombre}" (escríbela o copia la de alguno):</span>
+        {variantesQueda.map(v => (
           <label key={v.id} className="campo campo-mini">
-            <span>{fichaDuplicado(elegido).variantes.find(x => x.id === v.id)?.etiqueta}</span>
-            <input inputMode="numeric" value={existencia[v.id] ?? ''} onChange={e => setExistencia(x => ({ ...x, [v.id]: e.target.value }))} disabled={enviando} />
+            <span>{v.etiqueta}</span>
+            <input inputMode="numeric" value={existencia[v.etiqueta] ?? ''} onChange={e => setExistencia(x => ({ ...x, [v.etiqueta]: e.target.value }))} disabled={enviando} />
           </label>
         ))}
+        <span className="acciones izquierda sin-margen">
+          {productos.map((p, i) => (
+            <button key={p.id} type="button" className="btn mini" disabled={enviando} onClick={() => setExistencia(x => ({ ...x, ...existenciaDe(p) }))}>
+              Usar la {p.id === queda ? 'del que se queda' : productos.length > 2 ? `del que se elimina (${i + 1})` : 'del que se elimina'} ({fichaDuplicado(p).variantes.map(v => v.stock).join(' · ')})
+            </button>
+          ))}
+        </span>
         {ficha.conPrefijo && (
           <label className="check"><input type="checkbox" checked={limpiar} onChange={e => setLimpiar(e.target.checked)} disabled={enviando} /> Guardar su código limpio ({ficha.codigo.replace(/^\][A-Za-z][0-9]/, '')})</label>
         )}
@@ -211,5 +235,69 @@ export function GrupoDuplicado({ clave, productos, perfil, usosIniciales = {} }:
         </div>
       )}
     </section>
+  );
+}
+
+// ------------------------------------------------------------ recuperar fotos de duplicados
+
+export function ModalRecuperarFotos({ perfil, onCerrar, buscar = () => buscarFotosPorRecuperar(db) }: { perfil: PerfilUsuario; onCerrar: () => void; buscar?: () => Promise<FotosPorRecuperar[]> }) {
+  const [lista, setLista] = useState<FotosPorRecuperar[] | null>(null);
+  const [errorLectura, setErrorLectura] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [resultados, setResultados] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    let vivo = true;
+    buscar().then(l => vivo && setLista(l)).catch((e: unknown) => vivo && setErrorLectura(String((e as Error)?.message ?? e)));
+    return () => { vivo = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pendientes = (lista ?? []).filter(x => !(x.respaldoId in resultados) || resultados[x.respaldoId] !== null);
+  async function recuperar() {
+    setEnviando(true);
+    for (const x of pendientes) {
+      const err = await recuperarFotos(db, x, perfil, equipoActual());
+      setResultados(r => ({ ...r, [x.respaldoId]: err }));
+    }
+    setEnviando(false);
+  }
+  const hechos = Object.values(resultados).filter(v => v === null).length;
+
+  return (
+    <MarcoModal titulo="Recuperar fotos de duplicados" onCerrar={onCerrar} clase="modal-amplio" sinConfirmar>
+      <p className="muted small">
+        Productos que se quedaron sin fotos al resolver un duplicado, mientras el que se eliminó sí tenía. Sus fotos siguen en el respaldo: se copian al
+        producto que se quedó (queda en Actividad). Los respaldos no se borran.
+      </p>
+      {errorLectura ? <p className="error" role="alert">No se pudieron leer los respaldos: {errorLectura}</p>
+        : !lista ? <p className="muted">Buscando en los respaldos…</p>
+          : !lista.length ? <p className="aviso-ok">No hay fotos por recuperar.</p>
+            : (
+              <table className="tabla">
+                <thead><tr><th>Producto</th><th>Código</th><th>Fotos</th><th>Se eliminó</th><th /></tr></thead>
+                <tbody>
+                  {lista.map(x => {
+                    const r = resultados[x.respaldoId];
+                    return (
+                      <tr key={x.respaldoId}>
+                        <td><strong>{x.nombre}</strong><span className="muted small mono bloque">{x.quedaId}</span></td>
+                        <td className="mono">{x.codigo}</td>
+                        <td>{x.fotos}</td>
+                        <td className="muted small mono">{x.saleId}</td>
+                        <td>{r === undefined ? (enviando ? '…' : '') : r === null ? <span className="aviso-ok small">Recuperadas</span> : <span className="error small">{r}</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+      {hechos > 0 && !enviando && <p className="aviso-ok" role="status">Listo: se recuperaron las fotos de {hechos} producto{hechos === 1 ? '' : 's'}.</p>}
+      <AccionesModal>
+        {!!pendientes.length && (
+          <button className="btn primario" disabled={enviando} onClick={() => void recuperar()}>
+            {enviando ? 'Recuperando…' : `Recuperar fotos (${pendientes.length} producto${pendientes.length === 1 ? '' : 's'})`}
+          </button>
+        )}
+      </AccionesModal>
+    </MarcoModal>
   );
 }

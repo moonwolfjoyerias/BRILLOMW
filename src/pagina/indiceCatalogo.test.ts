@@ -6,7 +6,7 @@ vi.mock('../firebase', () => ({ db: {} }));
 
 const { compararIndice, revisarIndiceCatalogo } = await import('./revisarIndice');
 const { parteResumen, productoLigero } = await import('./resumenCatalogo');
-const { claveCodigo, gruposDuplicados, motivoNoEliminar, resolverDuplicado, COL_RESPALDOS } = await import('./duplicados');
+const { buscarFotosPorRecuperar, claveCodigo, gruposDuplicados, motivoNoEliminar, recuperarFotos, resolverDuplicado, COL_RESPALDOS } = await import('./duplicados');
 const { aplicarMachote } = await import('../importar/aplicar');
 const { limpiarCodigo, normalCodigo, quitarPrefijoAim } = await import('./codigoProducto');
 const { buscarPorCodigo, normalizarProducto } = await import('./producto');
@@ -130,5 +130,83 @@ describe('productos duplicados', () => {
     expect((F.datos.get('productos/prod-1')!.variantes as { stock: number }[])[0].stock).toBe(5);
     const movs = [...F.datos.entries()].filter(([k]) => k.startsWith('brilloMovimientosStock/')).map(([, v]) => v);
     expect(movs).toEqual([expect.objectContaining({ productoId: 'prod-1', tipo: 'ajuste', antes: 2, despues: 5, cantidad: 3 })]);
+  });
+
+  describe('fotos del que se elimina', () => {
+    const FOTOS = [{ id: 'f1', src: 'data:image/jpeg;base64,AAA' }, { id: 'f2', src: 'data:image/jpeg;base64,BBB' }];
+    const conDuplicadoConFotos = (galeria = FOTOS) => {
+      sembrar();
+      F.datos.set('productos/prod-1', prod('prod-1', { fotosIds: [] }));
+      F.datos.set('productos/dup', prod('dup', { codigo: 'C-prod-1', fotosIds: galeria.map(f => f.id) }));
+      F.datos.set('productosFotos/dup', { galeria });
+      F.datos.set('productosMiniaturas/dup', { src: 'mini-dup' });
+    };
+    const resolver = () => resolverDuplicado({} as never, { quedaId: 'prod-1', saleId: 'dup', existencia: { v1: 2 }, limpiarCodigo: false }, PERFIL, 'PC');
+    const auditoria = () => [...F.datos.entries()].filter(([k]) => k.startsWith('auditoria/')).map(([, v]) => String(v.descripcion));
+
+    it('el que se queda no tiene fotos: recibe las del que se elimina (índice, miniatura, fotosIds y resumen)', async () => {
+      conDuplicadoConFotos();
+      expect(await resolver()).toBeNull();
+      expect(F.datos.has('productos/dup')).toBe(false);
+      expect(F.datos.get('productos/prod-1')).toMatchObject({ fotosIds: ['f1', 'f2'], galeria: [], imagen: '' });
+      expect(F.datos.get('productosFotos/prod-1')).toEqual({ galeria: FOTOS });
+      expect(F.datos.get('productosMiniaturas/prod-1')).toEqual({ src: 'mini-dup' });
+      expect(enIndice('prod-1')).toMatchObject({ fotosIds: ['f1', 'f2'] });
+      expect(auditoria().some(d => /Fotos de duplicado: prod-1 .* recibe 2 fotos de dup/.test(d))).toBe(true);
+    });
+
+    it('galería grande: las fotos aparte también pasan', async () => {
+      const grandes = ['g1', 'g2', 'g3'].map(id => ({ id, src: 'data:image/jpeg;base64,' + id.repeat(150000) }));
+      conDuplicadoConFotos(grandes);
+      F.datos.set('productosFotos/dup', { galeria: grandes.slice(0, 1), aparte: true, fotos: ['g1', 'g2', 'g3'] });
+      grandes.slice(1).forEach(f => F.datos.set(`productosFotosGaleria/dup__${f.id}`, { productoId: 'dup', fotoId: f.id, src: f.src }));
+      expect(await resolver()).toBeNull();
+      expect(F.datos.get('productosFotos/prod-1')).toEqual({ galeria: grandes.slice(0, 1), aparte: true, fotos: ['g1', 'g2', 'g3'] });
+      expect(F.datos.get('productosFotosGaleria/prod-1__g3')).toMatchObject({ productoId: 'prod-1', src: grandes[2].src });
+    });
+
+    it('si el que se queda ya tiene fotos, no se juntan: se quedan las suyas', async () => {
+      conDuplicadoConFotos();
+      F.datos.set('productos/prod-1', prod('prod-1', { fotosIds: ['x'] }));
+      F.datos.set('productosFotos/prod-1', { galeria: [{ id: 'x', src: 'data:x' }] });
+      expect(await resolver()).toBeNull();
+      expect(F.datos.has('productos/dup')).toBe(false);
+      expect(F.datos.get('productos/prod-1')!.fotosIds).toEqual(['x']);
+      expect(F.datos.get('productosFotos/prod-1')).toEqual({ galeria: [{ id: 'x', src: 'data:x' }] });
+      expect(F.datos.has('productosMiniaturas/prod-1')).toBe(false);
+      expect(auditoria().some(d => d.includes('Fotos de duplicado'))).toBe(false);
+    });
+
+    it('si no se pueden pasar las fotos, no elimina nada', async () => {
+      const grandes = ['g1', 'g2'].map(id => ({ id, src: 'data:image/jpeg;base64,' + id.repeat(200000) }));
+      conDuplicadoConFotos(grandes);
+      F.control.fallarEnCommit = 1; // la escritura de las fotos aparte
+      const err = await resolver();
+      expect(err).toMatch(/No se pudieron pasar las fotos al que se queda, así que no se eliminó nada/);
+      expect(F.datos.has('productos/dup')).toBe(true);
+      expect(F.datos.get('productos/prod-1')!.fotosIds).toEqual([]);
+      expect(F.datos.has('productosFotos/prod-1')).toBe(false);
+    });
+
+    it('recuperar: encuentra el respaldo cuyo producto que se quedó no tiene fotos, las copia y no borra el respaldo', async () => {
+      sembrar();
+      F.datos.set('productos/prod-1', prod('prod-1', { fotosIds: [] }));
+      F.datos.set('productos/prod-2', prod('prod-2', { fotosIds: ['y'] })); // ya tiene: no sale
+      const respaldo = (sale: string, queda: string) => ({ productoId: sale, motivo: `Duplicado de ${queda} (código X)`, por: 'Admin', fecha: '2026-12-10T00:00:00.000Z', fotos: JSON.stringify({ galeria: FOTOS }) });
+      F.datos.set(`${COL_RESPALDOS}/dup__1__fotos`, respaldo('dup', 'prod-1'));
+      F.datos.set(`${COL_RESPALDOS}/dup__1`, { productoId: 'dup', motivo: 'Duplicado de prod-1', producto: '{}' });
+      F.datos.set(`${COL_RESPALDOS}/otro__1__fotos`, respaldo('otro', 'prod-2'));
+      F.datos.set(`${COL_RESPALDOS}/borrado__1__fotos`, respaldo('borrado', 'prod-no-existe'));
+      F.datos.set('productosMiniaturas/dup', { src: 'mini-dup' });
+      const lista = await buscarFotosPorRecuperar({} as never);
+      expect(lista).toEqual([{ respaldoId: 'dup__1__fotos', quedaId: 'prod-1', saleId: 'dup', nombre: 'prod-1', codigo: 'C-prod-1', fotos: 2 }]);
+      expect(await recuperarFotos({} as never, lista[0], PERFIL, 'PC')).toBeNull();
+      expect(F.datos.get('productos/prod-1')!.fotosIds).toEqual(['f1', 'f2']);
+      expect(F.datos.get('productosFotos/prod-1')).toEqual({ galeria: FOTOS });
+      expect(F.datos.get('productosMiniaturas/prod-1')).toEqual({ src: 'mini-dup' });
+      expect(auditoria().some(d => d.startsWith('Fotos recuperadas de duplicado: prod-1'))).toBe(true);
+      expect(F.datos.has(`${COL_RESPALDOS}/dup__1__fotos`)).toBe(true);
+      expect(await buscarFotosPorRecuperar({} as never)).toEqual([]);
+    });
   });
 });
