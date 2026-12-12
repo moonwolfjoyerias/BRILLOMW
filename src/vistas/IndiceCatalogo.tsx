@@ -3,6 +3,8 @@
 //   día cuando Admin abre BRILLO. Si falla, aviso visible (nunca en silencio).
 // - "Productos duplicados": al terminar la revisión, si hay productos con el
 //   mismo código, se abre el modal para elegir cuál se queda.
+// - "Reparar fotos que no se ven": pasa aparte las fotos que quedaron dentro
+//   del producto (sin fotosIds), para que Catálogo, Productos y la página las vean.
 // - "Recuperar fotos de duplicados": copia las fotos de los respaldos a los
 //   productos que se quedaron sin fotos al resolver un duplicado.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -13,6 +15,8 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { revisarIndiceCatalogo, textoResultado } from '../pagina/revisarIndice';
 import { buscarFotosPorRecuperar, fichaDuplicado, gruposDuplicados, propuestoQueda, motivoNoEliminar, recuperarFotos, resolverDuplicado, usoDeProducto, type FotosPorRecuperar, type UsoProducto } from '../pagina/duplicados';
 import type { Producto } from '../pagina/producto';
+import { olvidarFotos } from '../pagina/fotosProducto';
+import { buscarFotosDentro, repararFotos, type FotosPorReparar, type ResultadoReparacion } from '../pagina/repararFotos';
 import { AccionesModal, MarcoModal } from './Modal';
 
 // ------------------------------------------------------------ estado compartido
@@ -27,14 +31,17 @@ interface Estado {
   duplicados: boolean;
   /** El modal de recuperar fotos está abierto. */
   recuperar: boolean;
+  /** El modal de reparar fotos está abierto. */
+  reparar: boolean;
 }
-let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false };
+let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false };
 const oyentes = new Set<() => void>();
 const cambiar = (c: Partial<Estado>) => { estado = { ...estado, ...c }; oyentes.forEach(f => f()); };
 const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
 
 export const abrirDuplicados = () => cambiar({ duplicados: true });
 export const abrirRecuperarFotos = () => cambiar({ recuperar: true });
+export const abrirRepararFotos = () => cambiar({ reparar: true });
 
 /** Corre la revisión completa. `abrirSiHay`: al terminar, abre el modal si hay duplicados. */
 export async function correrRevision(abrirSiHay = true): Promise<void> {
@@ -91,6 +98,7 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
       )}
       {e.duplicados && <ModalDuplicados perfil={perfil} onCerrar={() => cambiar({ duplicados: false })} />}
       {e.recuperar && <ModalRecuperarFotos perfil={perfil} onCerrar={() => cambiar({ recuperar: false })} />}
+      {e.reparar && <ModalRepararFotos perfil={perfil} onCerrar={() => cambiar({ reparar: false })} />}
     </>
   );
 }
@@ -103,6 +111,7 @@ export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
     <>
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRevision()}>{e.corriendo ? 'Revisando índice…' : 'Revisar índice del catálogo'}</button>
       <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
+      <button className="btn" onClick={abrirRepararFotos}>Reparar fotos que no se ven</button>
       <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
     </>
   );
@@ -295,6 +304,85 @@ export function ModalRecuperarFotos({ perfil, onCerrar, buscar = () => buscarFot
         {!!pendientes.length && (
           <button className="btn primario" disabled={enviando} onClick={() => void recuperar()}>
             {enviando ? 'Recuperando…' : `Recuperar fotos (${pendientes.length} producto${pendientes.length === 1 ? '' : 's'})`}
+          </button>
+        )}
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+// ------------------------------------------------------------ reparar fotos que no se ven
+
+export function ModalRepararFotos({ perfil, onCerrar, buscar = () => buscarFotosDentro(db) }: { perfil: PerfilUsuario; onCerrar: () => void; buscar?: () => Promise<FotosPorReparar[]> }) {
+  const [lista, setLista] = useState<FotosPorReparar[] | null>(null);
+  const [errorLectura, setErrorLectura] = useState<string | null>(null);
+  const [avance, setAvance] = useState<{ hechos: number; total: number } | null>(null);
+  const [resultado, setResultado] = useState<ResultadoReparacion | null>(null);
+  const enviando = !!avance && !resultado;
+  useEffect(() => {
+    let vivo = true;
+    buscar().then(l => vivo && setLista(l)).catch((e: unknown) => vivo && setErrorLectura(String((e as Error)?.message ?? e)));
+    return () => { vivo = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** La primera vez, todos; después, solo los que fallaron. */
+  const porHacer = !lista ? [] : resultado ? lista.filter(x => resultado.fallidos.some(f => f.id === x.id)) : lista;
+  const fotos = porHacer.reduce((n, x) => n + x.fotos, 0);
+  async function reparar() {
+    const objetivo = porHacer;
+    setResultado(null);
+    setAvance({ hechos: 0, total: objetivo.length });
+    const r = await repararFotos(db, objetivo, perfil, equipoActual(), { alAvanzar: setAvance });
+    [...r.movidos, ...r.yaEstaban].forEach(olvidarFotos);
+    setResultado(r);
+  }
+  const estadoDe = (id: string) => (!resultado ? null : resultado.movidos.includes(id) || resultado.yaEstaban.includes(id) ? 'ok' : resultado.fallidos.find(f => f.id === id)?.error ?? null);
+
+  return (
+    <MarcoModal titulo="Reparar fotos que no se ven" onCerrar={onCerrar} clase="modal-amplio" sinConfirmar sinCerrar={enviando}>
+      <p className="muted small">
+        Productos que tienen fotos guardadas dentro del producto, sin la lista de fotos (fotosIds), así que Catálogo, Productos, Compartir y la página no
+        las encuentran. Se pasan aparte, como se guardan hoy. No cambia precios, existencias ni nada más; queda en Actividad.
+      </p>
+      {errorLectura ? <p className="error" role="alert">No se pudieron leer los productos: {errorLectura}</p>
+        : !lista ? <p className="muted">Buscando productos con fotos que no se ven…</p>
+          : !lista.length ? <p className="aviso-ok">No hay fotos por reparar: todas se ven.</p>
+            : (
+              <>
+                <p><strong>{lista.length.toLocaleString('es-MX')}</strong> producto{lista.length === 1 ? '' : 's'} · {lista.reduce((n, x) => n + x.fotos, 0).toLocaleString('es-MX')} fotos</p>
+                <div className="tabla-scroll lista-reparar">
+                  <table className="tabla">
+                    <thead><tr><th>Producto</th><th>Código</th><th className="num">Fotos</th><th /></tr></thead>
+                    <tbody>
+                      {lista.map(x => {
+                        const e = estadoDe(x.id);
+                        return (
+                          <tr key={x.id}>
+                            <td><strong>{x.nombre || 'Sin nombre'}</strong><span className="muted small mono bloque">{x.id}</span></td>
+                            <td className="mono">{x.codigo}</td>
+                            <td className="num">{x.fotos}</td>
+                            <td>{e === 'ok' ? <span className="aviso-ok small">Reparado</span> : e ? <span className="error small">{e}</span> : null}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+      {enviando && avance && <p className="aviso-indice" role="status">⟳ Reparando… {avance.hechos} de {avance.total}</p>}
+      {resultado && (
+        resultado.fallidos.length
+          ? <div className="error" role="alert">
+              Se repararon {resultado.movidos.length + resultado.yaEstaban.length}. No se pudieron reparar {resultado.fallidos.length}:
+              <ul>{resultado.fallidos.map(f => <li key={f.id}><strong>{f.nombre || f.id}</strong>: {f.error}</li>)}</ul>
+            </div>
+          : <p className="aviso-ok" role="status">Listo: se repararon las fotos de {resultado.movidos.length + resultado.yaEstaban.length} producto{resultado.movidos.length + resultado.yaEstaban.length === 1 ? '' : 's'}.</p>
+      )}
+      <AccionesModal>
+        {!!porHacer.length && (
+          <button className="btn primario" disabled={enviando} onClick={() => void reparar()}>
+            {enviando ? 'Reparando…' : resultado ? `Reintentar los que fallaron (${porHacer.length})` : `Reparar ${porHacer.length} producto${porHacer.length === 1 ? '' : 's'} (${fotos} fotos)`}
           </button>
         )}
       </AccionesModal>

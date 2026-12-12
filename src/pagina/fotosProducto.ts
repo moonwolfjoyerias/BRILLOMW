@@ -19,12 +19,22 @@ const embebidas = (p: ConFotos) => p.galeria.filter(f => f.src);
 /** El producto dice que no tiene fotos (fotosIds vacío): no hay nada que descargar. */
 const sinFotos = (p: ConFotos) => Array.isArray(p.fotosIds) && !p.fotosIds.length;
 
+/** Las fotos que el producto trae dentro (productos/{id}.galeria). */
+async function galeriaDentro(id: string): Promise<FotoProducto[]> {
+  const s = await getDoc(doc(db, 'productos', id));
+  const g = s.exists() && Array.isArray(s.data().galeria) ? (s.data().galeria as { id?: unknown; src?: unknown }[]) : [];
+  return g.filter(f => typeof f?.src === 'string' && f.src).map((f, i) => ({ id: String(f.id ?? `foto-${i}`), src: String(f.src) }));
+}
+
 export function cargarGaleria(p: ConFotos): Promise<FotoProducto[]> {
   if (embebidas(p).length) return Promise.resolve(embebidas(p));
   if (sinFotos(p)) return Promise.resolve([]);
   let pendiente = galerias.get(p.id);
   if (!pendiente) {
     pendiente = leerGaleriaServidor(db, p.id)
+      // Sin productosFotos ni fotosIds: puede ser de los que BRILLO guardó con
+      // las fotos DENTRO del producto (antes de "fotos siempre aparte"); se leen de ahí.
+      .then(g => (g.length || Array.isArray(p.fotosIds) ? g : galeriaDentro(p.id)))
       .catch(() => {
         galerias.delete(p.id); // se puede reintentar después
         return [];
