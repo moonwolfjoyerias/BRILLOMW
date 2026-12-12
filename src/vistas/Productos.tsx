@@ -1,7 +1,8 @@
 // Productos: TODO lo que está a la venta en la joyería (el Catálogo muestra
 // solo lo premium, marcado "Mostrar en catálogo"). Aquí se ve cada pieza con
-// su existencia, se prende o apaga si va al catálogo, se edita y se ve su
-// historial de existencia.
+// su existencia, se prende o apaga si va al catálogo, se edita, se ve su
+// historial de existencia y se comparte su imagen con precio (también las de
+// "Solo tienda", que las emprendedoras no ven).
 import { Miniatura } from './Miniatura';
 import { puede } from '../sesion/permisos';
 import { useMemo, useState } from 'react';
@@ -19,6 +20,7 @@ import { estadoStock, minimoDe } from '../stock/modelo';
 import { useStockMinimo } from '../stock/acciones';
 import { ProductoForm } from './ProductoForm';
 import { HistorialModal } from './Stock';
+import { CompartirPieza } from './CompartirPieza';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { descargarProductos } from '../exportar/productos';
@@ -28,7 +30,7 @@ import { AccionesModal, MarcoModal } from './Modal';
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario; /** Dentro de otra sección con pestañas: el título va como h2. */ embebido?: boolean }) {
+export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' }: { perfil: PerfilUsuario; /** Dentro de otra sección con pestañas: el título va como h2. */ embebido?: boolean; vistaInicial?: 'catalogo' | 'inventario' }) {
   const Titulo = embebido ? 'h2' : 'h1';
   const catalogo = useCatalogo();
   const minimo = useStockMinimo(db);
@@ -39,9 +41,10 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
   const [existencia, setExistencia] = useState<'' | 'con' | 'sin'>('');
   const [nombres, setNombres] = useState<'' | 'falta'>('');
   /** "Catálogo" (en catálogo y completo) o "Inventario e incompletos" (solo tienda, importado o le falta algo). */
-  const [vista, setVista] = useState<'catalogo' | 'inventario'>('catalogo');
+  const [vista, setVista] = useState<'catalogo' | 'inventario'>(vistaInicial);
   const [editando, setEditando] = useState<string | null | undefined>(undefined);
   const [historial, setHistorial] = useState<Producto | null>(null);
+  const [compartir, setCompartir] = useState<Producto | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
   const [porEliminar, setPorEliminar] = useState<Producto | null>(null);
@@ -177,6 +180,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
                     <td><div className="acciones-fila">
                       {puede(perfil, 'editarProductos') && <button className="btn mini" onClick={() => setEditando(p.id)}>Editar</button>}
                       <button className="btn mini" onClick={() => setHistorial(p)}>Historial</button>
+                      <button className="btn mini" onClick={() => setCompartir(p)}>Compartir</button>
                       {puede(perfil, 'editarProductos') && <button className="btn mini peligro" onClick={() => { setErrorEliminar(null); setPorEliminar(p); }}>Eliminar</button>}
                     </div></td>
                   </tr>
@@ -199,6 +203,7 @@ export function Productos({ perfil, embebido = false }: { perfil: PerfilUsuario;
         />
       )}
       {historial && <HistorialModal producto={historial} onCerrar={() => setHistorial(null)} />}
+      {compartir && <CompartirPieza producto={compartir} perfil={perfil} onCerrar={() => setCompartir(null)} />}
       {porEliminar && (
         <MarcoModal titulo="Eliminar producto" onCerrar={() => setPorEliminar(null)} enviando={eliminando}>
           <p>

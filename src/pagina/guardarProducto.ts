@@ -20,7 +20,8 @@ const sinFotosAdentro = (d: Record<string, unknown>, ids: string[]) => ({ ...d, 
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDocs, runTransaction, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { armarDocumento, describirCambios, textoEstable, type DatosProducto, type UltimaAccion } from './edicion';
+import { puede } from '../sesion/permisos';
+import { armarDocumento, describirCambios, nuevoIdFoto, textoEstable, type DatosProducto, type UltimaAccion } from './edicion';
 import { normalizarProducto, type Producto } from './producto';
 import { nuevoRegistroActividad, type RegistroActividad } from './actividad';
 
@@ -144,6 +145,72 @@ export async function editarProducto(
   } catch (e) {
     if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
     return mensajeError(e);
+  }
+}
+
+/** ¿El producto ya tiene fotos? (dentro, en `fotosIds` o en productosFotos/{id}). `fotosIds: []` = no tiene. */
+function yaTieneFotos(datos: Record<string, unknown>, indice: Record<string, unknown> | null): boolean {
+  const conSrc = (g: unknown) => Array.isArray(g) && g.some(f => typeof (f as { src?: unknown } | null)?.src === 'string' && (f as { src: string }).src);
+  if (conSrc(datos.galeria) || (typeof datos.imagen === 'string' && datos.imagen)) return true;
+  if (Array.isArray(datos.fotosIds)) return datos.fotosIds.length > 0;
+  return conSrc(indice?.galeria) || (!!indice?.aparte && Array.isArray(indice.fotos) && indice.fotos.length > 0);
+}
+
+/**
+ * Compartir → la pieza no tiene foto: se le agrega una (ya comprimida con
+ * comprimirFoto) por el camino de la galería: productosFotos (con
+ * escribirIndiceGaleria), miniatura, `fotosIds` en el producto y el resumen
+ * del catálogo, con su registro en Actividad, todo en una transacción. No
+ * cambia nada más del producto (mostrarEnCatalogo, precio, existencia…).
+ * Si mientras tanto alguien le puso foto, no la reemplaza.
+ */
+export async function agregarFotoAlCompartir(
+  db: Firestore,
+  alAbrir: Producto,
+  src: string,
+  perfil: PerfilUsuario,
+  equipo: string
+): Promise<{ ok: true; galeria: FotoProducto[] } | { ok: false; error: string }> {
+  if (!puede(perfil, 'editarProductos')) return { ok: false, error: 'Pide a Encargado o Staff que le agregue foto.' };
+  if (sinConexion()) return { ok: false, error: 'Sin conexión a internet. Para guardar la foto se necesita conexión.' };
+  if (!src) return { ok: false, error: 'No llegó ninguna foto.' };
+  const ahora = new Date();
+  const galeria: FotoProducto[] = [{ id: nuevoIdFoto(), src }];
+  const ids = galeria.map(f => f.id);
+  const registro = registroActividad(
+    perfil,
+    'editar_producto',
+    `Foto agregada al compartir: ${alAbrir.nombre}${alAbrir.codigo ? ` (${alAbrir.codigo})` : ''} · desde BRILLO (${equipo})`,
+    equipo,
+    ahora
+  );
+  const ref = doc(db, 'productos', alAbrir.id);
+  const refIndice = doc(db, 'productosFotos', alAbrir.id);
+  try {
+    const reparto = repartirGaleria(galeria);
+    await escribirFotosAparte(db, alAbrir.id, reparto.aparte);
+    const miniatura = await miniaturaDe(src);
+    await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      const snapIndice = await tx.get(refIndice);
+      if (!snap.exists()) throw new Error('no-existe');
+      const actual = snap.data();
+      const indiceAntes = snapIndice.exists() ? (snapIndice.data() as Record<string, unknown>) : null;
+      if (yaTieneFotos(actual, indiceAntes)) throw new Error('ya-tiene-foto');
+      const partes = await partesResumenTx(tx, db);
+      const idsAntes = indiceAntes?.aparte && Array.isArray(indiceAntes.fotos) ? (indiceAntes.fotos as unknown[]).map(String) : [];
+      const ultimaAccion: UltimaAccion = { tipo: 'Editado', empleado: perfil.nombre, fecha: ahora.toISOString(), origen: `BRILLO (${equipo}) · compartir` };
+      const nuevo = sinFotosAdentro({ ...actual, ultimaAccion }, ids);
+      tx.set(ref, nuevo);
+      escribirEnResumen(tx, db, partes, alAbrir.id, nuevo);
+      escribirIndiceGaleria(tx, db, alAbrir.id, reparto.indice, miniatura, idsAntes, ids);
+      tx.set(doc(db, 'auditoria', registro.id), registro);
+    });
+    return { ok: true, galeria };
+  } catch (e) {
+    if (e instanceof Error && e.message === 'ya-tiene-foto') return { ok: false, error: 'Esta pieza ya tiene foto (alguien se la acaba de poner). Cierra y vuelve a abrir Compartir.' };
+    if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
+    return { ok: false, error: mensajeError(e) };
   }
 }
 
