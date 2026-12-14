@@ -227,7 +227,8 @@ function ComprasPersona({ p, perfil, soloLectura, onCerrar }: { p: PersonaAdmin;
         nombre={p.nombre}
         perfil={perfil}
         soloLectura={soloLectura}
-        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c.ventanaId, c.piezaId) : 'pendiente', ventanaId: c.ventanaId }))}
+        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c.ventanaId, c.piezaId) : 'pendiente', ventanaId: c.ventanaId, noCuenta: (lb?.pieza(c.ventanaId, c.piezaId) as { noCuenta?: { motivo: string } } | null)?.noCuenta?.motivo }))}
+        libro={lb}
       />
     </MarcoModal>
   );

@@ -56,6 +56,8 @@ export async function confirmarCompras(db: Firestore, piezas: PiezaARevisar[], p
     for (const r of refs) actuales.push(await tx.get(r));
     // Si alguien ya la confirmó mientras tanto, no se toca (su fecha se queda).
     const nuevas = piezas.filter((_, i) => !(actuales[i].exists() && actuales[i].data()?.estado === 'confirmada'));
+    // Las que Administración marcó "No cuenta" solo las vuelve a contar Administración (Historial de compras).
+    if (perfil.rol !== 'admin' && piezas.some((_, i) => actuales[i].exists() && actuales[i].data()?.noCuenta)) throw new ErrorCompra('Administración marcó que alguna de esas compras no cuenta: solo Administración puede volver a contarla.');
     if (!nuevas.length) throw new ErrorCompra('Esas compras ya estaban confirmadas.');
     const quien = { nombre: perfil.nombre, rol: perfil.rol };
     nuevas.forEach(p => tx.set(doc(db, COL_COMPRAS, idCompraPieza(p.ventana.id, p.pieza.id)), docPieza(p, 'confirmada', 'pagina', quien, ahora)));

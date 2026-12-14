@@ -2213,3 +2213,13 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 
 /* Índice del catálogo → Reparar fotos: la lista se desplaza; el resumen y el botón quedan a la vista. */
 .lista-reparar { max-height: 45vh; overflow-y: auto; }
+
+/* Correcciones de Administración en apartados */
+.cambios-correccion { list-style: none; margin: 4px 0 12px; padding: 12px 14px; background: var(--mw-lilac-soft); border-radius: 8px; display: grid; gap: 6px; }
+.cambios-correccion strong { color: var(--mw-purple); font-variant-numeric: tabular-nums; }
+.creditos-apartados { margin-top: 20px; background: var(--surface); border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 0 16px; }
+.creditos-apartados summary { cursor: pointer; min-height: var(--toque); display: flex; align-items: center; font-weight: 600; color: var(--mw-purple); }
+.creditos-apartados ul { list-style: none; margin: 0; padding: 0 0 12px; display: grid; gap: 8px; }
+.creditos-apartados li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--fondo-suave); }
+.creditos-apartados li > span:first-child { flex: 1; min-width: 0; }
+.creditos-apartados .monto { font-weight: 600; font-variant-numeric: tabular-nums; }
