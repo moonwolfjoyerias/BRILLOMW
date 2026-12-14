@@ -29,6 +29,8 @@ import {
   piezaOcultaDeLaVista,
   alternarOculta,
   aplicarExcedente,
+  avisoLiquidarEnCero,
+  planExcedente,
   aprobarVip,
   avisosDeVencimiento,
   calcularLiquidar,
@@ -190,6 +192,7 @@ type Modal =
   | { tipo: 'vencida'; v: Ventana }
   | { tipo: 'fechas'; v: Ventana }
   | { tipo: 'excedente'; v: Ventana }
+  | { tipo: 'aplicarExcedente'; v: Ventana }
   | { tipo: 'confirmar'; c: Confirmacion };
 
 export type Correr = (
@@ -370,6 +373,7 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
       {modal?.tipo === 'comprobante' && <PedirComprobante v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'vencida' && <ContactoVencida v={modal.v} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'fechas' && <FechasApartado v={ventanas.find(x => x.id === modal.v.id) ?? modal.v} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === 'aplicarExcedente' && <AplicarExcedente v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'excedente' && <AgregarExcedente v={modal.v} ventanas={ventanas} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'confirmar' && <Confirmar c={modal.c} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
     </section>
@@ -473,16 +477,7 @@ function FilaVentana({
           <button
             key="exc"
             className="btn mini"
-            onClick={() =>
-              onConfirmar({
-                titulo: 'Aplicar excedente de depósito',
-                mensaje: `Vas a aplicar el excedente de depósito de "${v.usuarioNombre}" (${dinero(v.depositoExcedente)}) al saldo pendiente de sus piezas activas.`,
-                textoBoton: 'Aplicar excedente',
-                ventanaId: v.id,
-                accion: (a, u) => aplicarExcedente(a, u),
-                exito: 'Excedente aplicado.'
-              })
-            }
+            onClick={() => onModal({ tipo: 'aplicarExcedente', v })}
           >
             Aplicar excedente ({dinero(v.depositoExcedente)})
           </button>
@@ -931,7 +926,7 @@ function useSaldoPersona(personaId: string): number {
   return saldo;
 }
 
-function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo = 0 }: {
+export function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo = 0 }: {
   metodo: MetodoApartado;
   setMetodo: (m: MetodoApartado) => void;
   referencia: string;
@@ -1013,9 +1008,12 @@ function ConfirmarDeposito({ v, ventanas, perfil, correr, onCerrar }: { v: Venta
   );
 }
 
+export const NOTA_PAGO_LOCAL_EXCEDENTE = 'Solo dinero que entró hoy a la caja. Si es su saldo a favor, elige Saldo a favor.';
+
 /** La e/l ya tiene su apartado activo y manda más dinero: se suma como excedente. */
 function AgregarExcedente({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; ventanas: Ventana[]; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void }) {
   const [monto, setMonto] = useState('');
+  const saldo = useSaldoPersona(v.usuarioId);
   const [metodo, setMetodo] = useState<MetodoApartado>('transferencia');
   const [referencia, setReferencia] = useState('');
   const { enviando, error, setError, enviar } = useEnvio();
@@ -1024,6 +1022,7 @@ function AgregarExcedente({ v, ventanas, perfil, correr, onCerrar }: { v: Ventan
     e.preventDefault();
     const m = leerMonto(monto);
     if (m === null || m <= 0) return setError('Escribe el monto recibido.');
+    if (metodo === 'saldo_favor' && m > saldo) return setError(`Su saldo a favor es de ${dinero(saldo)}.`);
     const ref = metodo === 'transferencia' ? referencia.trim() : '';
     if (metodo === 'transferencia' && !ref) return setError('La referencia es obligatoria para una transferencia.');
     if (ref && referenciaUsada(ventanas, ref)) return setError('Ese número de referencia ya se usó en otro apartado.');
@@ -1032,9 +1031,11 @@ function AgregarExcedente({ v, ventanas, perfil, correr, onCerrar }: { v: Ventan
         {
           ventanaId: v.id,
           referencia: ref ? { metodo: 'transferencia', referencia: ref, monto: m } : undefined,
+          // Con saldo a favor SÍ se descuenta de su saldo (igual que el depósito).
+          usarSaldo: metodo === 'saldo_favor' ? { personaId: v.usuarioId, nombre: v.usuarioNombre, monto: m } : undefined,
           accion: a => (a ? agregarExcedente(a, { monto: m, metodo, referencia: ref || null }, perfil.nombre) : { ok: false, error: 'Ese apartado ya no existe.' })
         },
-        `Excedente de ${dinero(m)} agregado.`
+        metodo === 'saldo_favor' ? `Excedente de ${dinero(m)} agregado con su saldo a favor (se descontó de su saldo).` : `Excedente de ${dinero(m)} agregado.`
       )
     );
   }
@@ -1047,10 +1048,48 @@ function AgregarExcedente({ v, ventanas, perfil, correr, onCerrar }: { v: Ventan
         <span>Monto recibido</span>
         <input value={monto} onChange={e => setMonto(e.target.value)} inputMode="decimal" placeholder="Ej. 300" autoFocus />
       </label>
-      <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} />
+      <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />
+      {metodo === 'local' && <p className="nota-apartado">{NOTA_PAGO_LOCAL_EXCEDENTE}</p>}
+      {metodo === 'saldo_favor' && <p className="muted small">Se descuenta de su saldo a favor ({dinero(saldo)}) y queda en su depósito como excedente.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Agregar excedente'}</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+/** Aplicar excedente: muestra a qué piezas va cuánto y deja quitar piezas antes de confirmar. */
+export function AplicarExcedente({ v, perfil, correr, onCerrar }: { v: Ventana; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void }) {
+  const [excluir, setExcluir] = useState<string[]>([]);
+  const { enviando, error, enviar } = useEnvio();
+  const plan = planExcedente(v, excluir);
+  const conSaldo = piezasActivas(v).filter(p => p.saldo > 0);
+  return (
+    <MarcoModal titulo="Aplicar excedente de depósito" onCerrar={onCerrar} enviando={enviando} sinConfirmar>
+      <p className="muted">{v.usuarioNombre} · excedente {dinero(v.depositoExcedente)}</p>
+      <p className="small">Así se reparte entre sus piezas. Quita las que no deban recibirlo (por ejemplo, si ya se cobraron en caja).</p>
+      <ul className="reparto-excedente">
+        {conSaldo.map(p => {
+          const a = plan.asignaciones.find(x => x.pieza.id === p.id);
+          const fuera = excluir.includes(p.id);
+          return (
+            <li key={p.id} className={fuera ? 'fuera' : ''}>
+              <span className="re-nombre">{p.producto}{p.variante ? ` · ${p.variante}` : ''}<span className="muted small bloque">Debe {dinero(p.saldo)}</span></span>
+              <strong className="re-monto">{fuera ? 'Quitada' : a ? `${dinero(a.monto)}${a.deSaldo > 0 ? ' (saldo a favor)' : ''}` : '—'}</strong>
+              <button type="button" className="btn mini" onClick={() => setExcluir(x => (fuera ? x.filter(y => y !== p.id) : [...x, p.id]))}>{fuera ? 'Regresar' : 'Quitar'}</button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="resumen-cobro">Se aplican {dinero(plan.aplicado)}{plan.restante > 0 ? ` · quedan ${dinero(plan.restante)} de excedente` : ''}</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
+        <button className="btn primario" disabled={enviando || !plan.asignaciones.length} onClick={() => void enviar(() => correr(
+          { ventanaId: v.id, accion: a => (a ? aplicarExcedente(a, perfil.nombre, new Date(), excluir) : { ok: false, error: 'Ese apartado ya no existe.' }) },
+          `Excedente aplicado: ${dinero(plan.aplicado)}.`
+        ))}>{enviando ? 'Aplicando…' : `Aplicar ${dinero(plan.aplicado)}`}</button>
       </AccionesModal>
     </MarcoModal>
   );
@@ -1129,6 +1168,8 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
   const [referencia, setReferencia] = useState('');
   const { enviando, error, setError, enviar } = useEnvio();
   const calc = calcularLiquidar(v, elegidas, decision);
+  const avisoCero = avisoLiquidarEnCero(v, elegidas);
+  const [revisado, setRevisado] = useState(false);
 
   function alternar(id: string) {
     setElegidas(es => (es.includes(id) ? es.filter(x => x !== id) : [...es, id]));
@@ -1137,6 +1178,7 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
   function guardar(e: FormEvent) {
     e.preventDefault();
     if (!elegidas.length) return setError('Elige al menos una pieza para liquidar.');
+    if (avisoCero && !revisado) return setError('Marca que ya revisaste que no se cobraron en caja.');
     const cobra = calc.monto > 0;
     const ref = cobra && metodo === 'transferencia' ? referencia.trim() : '';
     if (cobra && metodo === 'transferencia' && !ref) return setError('La referencia es obligatoria para una transferencia.');
@@ -1186,10 +1228,16 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
         </fieldset>
       )}
       <p className="resumen-cobro">Monto a cobrar: {dinero(calc.monto)}</p>
+      {avisoCero && (
+        <div className="aviso-doble-cobro" role="alert">
+          <p>{avisoCero}</p>
+          <label className="check"><input type="checkbox" checked={revisado} onChange={e => setRevisado(e.target.checked)} /> Ya revisé: no se cobraron en caja</label>
+        </div>
+      )}
       {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
-        <button type="submit" className="btn primario" disabled={enviando || !elegidas.length}>{enviando ? 'Guardando…' : 'Confirmar liquidación'}</button>
+        <button type="submit" className="btn primario" disabled={enviando || !elegidas.length || (!!avisoCero && !revisado)}>{enviando ? 'Guardando…' : 'Confirmar liquidación'}</button>
       </AccionesModal>
     </MarcoModal>
   );

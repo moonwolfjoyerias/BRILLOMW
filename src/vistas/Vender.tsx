@@ -1,5 +1,8 @@
 import { Miniatura } from './Miniatura';
-import { doc, getDoc } from '../datos/firestore';
+import { doc, getDoc, setDoc } from '../datos/firestore';
+import { useApartados } from '../apartados/acciones';
+import { bloqueadas, piezasEnApartado, textoPiezaEnApartado, type PiezaEnApartado } from '../apartados/enCaja';
+import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_TARJETAS, leerCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta } from '../tarjetas/modelo';
 import { pagosEnCaja, terminarPagoEnCaja, usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import { sonar } from '../caja/sonidos';
@@ -139,6 +142,18 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const cajaAbierta = turno?.estado === 'abierta';
   // Pagos de la página que el equipo mandó a esta caja: el cajero termina la venta y el ticket.
   const pedidosPagados = usePedidosPagados(db);
+  // Piezas que están en un apartado: no se cobran dos veces (ver apartados/enCaja.ts).
+  const apartadosCaja = useApartados(db);
+  const ventanasCaja = apartadosCaja.estado === 'listo' ? apartadosCaja.ventanas : [];
+  const enApartado = (lineas: typeof carrito) => piezasEnApartado(lineas, cliente.tipo !== 'publico' ? cliente.personaId : null, ventanasCaja, pedidosPagados.estado === 'listo' ? pedidosPagados.pedidos : []);
+  const [autorizadas, setAutorizadas] = useState<Set<string>>(new Set());
+  const [bloqueo, setBloqueo] = useState<PiezaEnApartado[] | null>(null);
+  function intentarCobrar() {
+    if (cambio && !cambio.id) return setAviso('El cambio físico todavía no tiene dueña: elige a la emprendedora o líder antes de cobrar.');
+    const b = bloqueadas(enApartado(carrito)).filter(x => !autorizadas.has(`${x.dueñaId}|${x.clave}`));
+    if (b.length) return setBloqueo(b);
+    setCobrando(true);
+  }
   const pagosPagina = pedidosPagados.estado === 'listo' ? pagosEnCaja(pedidosPagados.pedidos, caja) : [];
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null);
   const [pospuestos, setPospuestos] = useState<Set<string>>(new Set());
@@ -242,11 +257,12 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
 
   function agregar(l: LineaCarrito) {
     const r = agregarLinea(carrito, l);
-    sonar(r.error ? 'error' : 'aceptado');
+    const ap = r.error ? undefined : enApartado([l])[0];
+    sonar(r.error || ap?.mismaPersona ? 'error' : 'aceptado');
     // La última pieza escaneada se muestra hasta arriba (la lista se ve al revés).
     const lista = r.error ? r.carrito : [...r.carrito.filter(x => x.clave !== l.clave), ...r.carrito.filter(x => x.clave === l.clave)];
     setCarrito(lista);
-    setAviso(r.error ?? null);
+    setAviso(r.error ?? (ap ? textoPiezaEnApartado(ap) : null));
   }
   const [precioDe, setPrecioDe] = useState<string | null>(null);
 
@@ -420,7 +436,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <button className="btn" onClick={() => { if (window.confirm('¿Vaciar la venta? Se quitarán todas las piezas y la clienta.')) vaciar(); }} disabled={!hayVenta || reasignandoCambio}>
                 Vaciar
               </button>
-              <button className="btn primario cobrar" onClick={() => (cambio && !cambio.id ? setAviso('El cambio físico todavía no tiene dueña: elige a la emprendedora o líder antes de cobrar.') : setCobrando(true))} disabled={!hayVenta || reasignandoCambio}>
+              <button className="btn primario cobrar" onClick={intentarCobrar} disabled={!hayVenta || reasignandoCambio}>
                 Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
               </button>
             </AccionesModal>
@@ -536,6 +552,23 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         </>
       )}
 
+      {bloqueo && (
+        <PiezasEnApartado
+          piezas={bloqueo}
+          perfil={perfil}
+          onCerrar={() => setBloqueo(null)}
+          onSeguir={async motivo => {
+            const ahora = new Date();
+            const r = nuevoRegistroActividad(perfil, 'caja', 'cobrar_pieza_de_apartado',
+              conOrigen(`Se cobró en caja ${bloqueo.length === 1 ? 'una pieza' : `${bloqueo.length} piezas`} que está${bloqueo.length === 1 ? '' : 'n'} en el apartado de ${bloqueo[0].dueña}: ${bloqueo.map(b => b.producto).join(', ')}. Motivo: ${motivo}`, equipoActual()), equipoActual(), ahora);
+            try { await setDoc(doc(db, 'auditoria', r.id), r); } catch { return 'No se pudo guardar el motivo. Revisa la conexión.'; }
+            setAutorizadas(x => new Set([...x, ...bloqueo.map(b => `${b.dueñaId}|${b.clave}`)]));
+            setBloqueo(null);
+            setCobrando(true);
+            return null;
+          }}
+        />
+      )}
       {cobrando && (
         <Cobro
           total={totales.total}
@@ -1512,5 +1545,28 @@ function CampoTarjetaRegalo({ valor, falta, onCodigo, onMonto }: { valor: string
       <BotonCamara titulo="Escanear tarjeta de regalo" etiqueta="📷" className="btn mini" onCodigo={t => onCodigo(t)} />
       {info && info.codigo === codigo && <span className={info.ok ? 'chip ok' : 'error small'}>{info.texto}</span>}
     </span>
+  );
+}
+
+/** Piezas del ticket que están en el apartado de la misma persona: se cobran desde Apartados. Solo Administración sigue, con motivo. */
+export function PiezasEnApartado({ piezas, perfil, onCerrar, onSeguir }: { piezas: PiezaEnApartado[]; perfil: PerfilUsuario; onCerrar: () => void; onSeguir: (motivo: string) => Promise<string | null> }) {
+  const [motivo, setMotivo] = useState('');
+  const { enviando, error, enviar } = useEnvio();
+  const admin = perfil.rol === 'admin';
+  return (
+    <MarcoModal titulo="Esta pieza está en un apartado" onCerrar={onCerrar} enviando={enviando} sinConfirmar>
+      <ul className="piezas-en-apartado">{piezas.map(p => <li key={p.clave}>{textoPiezaEnApartado(p)}</li>)}</ul>
+      <p className="small">Cobrarla aquí sería un cobro doble y contaría doble para Plan MW. Quítala de la venta y cóbrala desde Apartados.</p>
+      {admin && (
+        <label className="campo">Solo Administración: motivo para cobrarla aquí de todos modos (queda en la bitácora)
+          <input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={200} placeholder="Ej. Se quitó de su apartado y la compra aquí" />
+        </label>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button className="btn primario" onClick={onCerrar} disabled={enviando}>Entendido</button>
+        {admin && <button className="btn peligro" disabled={enviando || !motivo.trim()} onClick={() => void enviar(() => onSeguir(motivo.trim()))}>Cobrar de todos modos</button>}
+      </AccionesModal>
+    </MarcoModal>
   );
 }
