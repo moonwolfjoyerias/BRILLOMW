@@ -51,9 +51,9 @@ export function cssAjuste80(a: Ajuste80): string {
 
 const PX_A_MM = 25.4 / 96;
 
-/** Alto de la hoja (mm) para un ticket de `altoPx` pixeles CSS, con un pequeño margen para el corte. */
-export function altoHojaMm(altoPx: number): number {
-  return Math.ceil(altoPx * PX_A_MM) + 6;
+/** Alto de la hoja (mm) para un ticket, con margen para el corte y espacio para que quede vertical. */
+export function altoHojaMm(altoPx: number, ancho: AnchoTicket): number {
+  return Math.max(Math.ceil(altoPx * PX_A_MM) + 6, ancho + 20);
 }
 
 /** El ticket que está listo para imprimirse (el último con contenido). */
@@ -206,7 +206,7 @@ function imprimirEn(ancho: AnchoTicket, html: string) {
     const hoja = doc.getElementById('hoja-ticket');
     if (hoja) {
       hoja.textContent += `
-  @page { size: ${ancho}mm ${altoHojaMm(alto)}mm; margin: 0; }
+  @page { size: ${ancho}mm ${altoHojaMm(alto, ancho)}mm; margin: 0; }
   @media print { html, body { width: ${ancho}mm; } }`;
     }
     win.addEventListener('afterprint', quitar);
