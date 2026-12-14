@@ -11,13 +11,18 @@ import { leerVenta } from '../venta/accionesVenta';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import { DetalleVenta } from './HistorialVentas';
 import { diaTienda } from '../compras/puntos';
+import { etiquetaMes } from '../arbol/modelo';
+import type { ComprasBrillo } from '../compras/modelo';
+import { marcarNoCuenta, planMWAntesDespues, puedeCorregirApartados, textoCambioPlan, volverAContar } from '../apartados/correcciones';
+import { equipoActual } from '../plataforma';
+import { ConfirmarCambio } from './CorreccionesApartados';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const fechaLarga = (dia: string) => (dia ? new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
-export interface PiezaApartadoHistorial { clave: string; producto: string; total: number; fecha: string; estado: 'confirmada' | 'rechazada' | 'pendiente'; ventanaId: string }
+export interface PiezaApartadoHistorial { clave: string; producto: string; total: number; fecha: string; estado: 'confirmada' | 'rechazada' | 'pendiente'; ventanaId: string; /** Motivo, si Administración la marcó "No cuenta". */ noCuenta?: string }
 
 type Tipo = 'todas' | 'tienda' | 'en_linea' | 'apartado';
 interface Fila { clave: string; dia: string; tipo: Exclude<Tipo, 'todas'>; titulo: string; total: number; cancelada: boolean; piezas: { nombre: string; codigo: string; variante: string; cantidad: number; importe: number }[]; folio?: string; nota?: string }
@@ -36,7 +41,25 @@ function mesesEntre(desde: string, hasta: string): string[] {
 const hoyTienda = () => diaTienda(new Date().toISOString());
 const haceMeses = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() - n); return diaTienda(d.toISOString()).slice(0, 8) + '01'; };
 
-export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, soloLectura = false }: { personaId: string; nombre: string; perfil: PerfilUsuario; apartados: PiezaApartadoHistorial[]; soloLectura?: boolean }) {
+/** Texto de cada apartado liquidado según si cuenta para Plan MW. */
+export function notaApartado(a: Pick<PiezaApartadoHistorial, 'estado' | 'noCuenta'>): string {
+  if (a.estado === 'confirmada') return 'Cuenta para Plan MW';
+  if (a.estado === 'rechazada') return a.noCuenta ? `No cuenta: ${a.noCuenta}` : 'No se confirmó: no cuenta';
+  return 'Por confirmar';
+}
+
+/** Qué botón de corrección lleva un apartado liquidado (solo Administración y con las compras cargadas). */
+export function botonCorreccion(perfil: Pick<PerfilUsuario, 'rol'>, soloLectura: boolean, hayLibro: boolean, a: Pick<PiezaApartadoHistorial, 'estado' | 'noCuenta'> | undefined): 'no_cuenta' | 'volver' | null {
+  if (!puedeCorregirApartados(perfil) || soloLectura || !hayLibro || !a) return null;
+  if (a.estado === 'confirmada') return 'no_cuenta';
+  if (a.estado === 'rechazada' && a.noCuenta) return 'volver';
+  return null;
+}
+
+export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, soloLectura = false, libro = null }: { personaId: string; nombre: string; perfil: PerfilUsuario; apartados: PiezaApartadoHistorial[]; soloLectura?: boolean; /** Compras de Plan MW: con ellas Administración corrige qué apartados cuentan. */ libro?: ComprasBrillo | null }) {
+  const [corrigiendo, setCorrigiendo] = useState<{ a: PiezaApartadoHistorial; cuenta: boolean } | null>(null);
+  const [avisoCorreccion, setAvisoCorreccion] = useState<string | null>(null);
+
   const [desde, setDesde] = useState(haceMeses(2));
   const [hasta, setHasta] = useState(hoyTienda());
   const [texto, setTexto] = useState('');
@@ -74,7 +97,7 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
           out.push({
             clave: a.clave, dia, tipo: 'apartado', titulo: 'Apartado liquidado', total: a.total, cancelada: false,
             piezas: [{ nombre: a.producto, codigo: '', variante: '', cantidad: 1, importe: a.total }],
-            nota: a.estado === 'confirmada' ? 'Cuenta para Plan MW' : a.estado === 'rechazada' ? 'No se confirmó: no cuenta' : 'Por confirmar'
+            nota: notaApartado(a)
           });
         }
       }
@@ -121,18 +144,49 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
             {filas.map(f => (
               <li key={f.clave} className={f.cancelada ? 'cancelada' : ''}>
                 <div className="fila-titulo">
-                  <span><strong>{fechaLarga(f.dia)}</strong> · {f.titulo}{f.folio ? ` · ${f.folio}` : ''} {f.cancelada && <span className="chip peligro">Cancelada</span>}{f.nota && <span className="muted small"> · {f.nota}</span>}</span>
+                  <span><strong>{fechaLarga(f.dia)}</strong> · {f.titulo}{f.folio ? ` · ${f.folio}` : ''} {f.cancelada && <span className="chip peligro">Cancelada</span>}{(() => { const a = f.tipo === 'apartado' ? apartados.find(x => x.clave === f.clave) : undefined; const n = a ? notaApartado(a) : f.nota; return n ? <span className="muted small"> · {n}</span> : null; })()}</span>
                   <strong>{$(f.total)}</strong>
                 </div>
                 <ul className="piezas-historial small">
                   {f.piezas.map((p, i) => <li key={i}>{p.cantidad > 1 ? `${p.cantidad} × ` : ''}{p.nombre}{p.variante ? ` (${p.variante})` : ''}{p.codigo ? <span className="muted"> · {p.codigo}</span> : null} — {$(p.importe)}</li>)}
                 </ul>
                 {f.folio && <button className="btn mini" onClick={() => void verTicket(f.folio!)}>Ver ticket</button>}
+                {f.tipo === 'apartado' && (() => {
+                  const a = apartados.find(x => x.clave === f.clave);
+                  const b = botonCorreccion(perfil, soloLectura, !!libro, a);
+                  if (!a || !b) return null;
+                  return b === 'no_cuenta'
+                    ? <button className="btn mini peligro" onClick={() => setCorrigiendo({ a, cuenta: false })}>No cuenta</button>
+                    : <button className="btn mini" onClick={() => setCorrigiendo({ a, cuenta: true })}>Volver a contar</button>;
+                })()}
               </li>
             ))}
           </ul>
         </>
       )}
+      {avisoCorreccion && <p className="aviso-ok" role="status">{avisoCorreccion}</p>}
+      {corrigiendo && libro && (() => {
+        const id = `pz__${corrigiendo.a.clave}`;
+        const plan = planMWAntesDespues(libro.docs, id, corrigiendo.cuenta);
+        const linea = plan ? `${textoCambioPlan(plan)} (${etiquetaMes(plan.mk)})` : 'Plan MW: no cambia (la compra no tiene mes de Plan MW)';
+        return (
+          <ConfirmarCambio
+            titulo={corrigiendo.cuenta ? `Volver a contar: ${corrigiendo.a.producto}` : `No cuenta: ${corrigiendo.a.producto}`}
+            cambios={[corrigiendo.cuenta ? 'Compra: No cuenta → Cuenta para Plan MW' : 'Compra: Cuenta para Plan MW → No cuenta', linea]}
+            nota={corrigiendo.cuenta ? `Vuelve a contar en su fecha original. Se había quitado por: ${corrigiendo.a.noCuenta}.` : 'Solo deja de sumar en Plan MW. No cambia el apartado, saldo a favor, tickets, existencias ni comisiones ya pagadas.'}
+            pedirMotivo={!corrigiendo.cuenta}
+            boton={corrigiendo.cuenta ? 'Volver a contar' : 'Marcar que no cuenta'}
+            onCerrar={() => setCorrigiendo(null)}
+            onGuardar={async motivo => {
+              const err = corrigiendo.cuenta
+                ? await volverAContar(db, id, perfil, equipoActual())
+                : await marcarNoCuenta(db, id, motivo, perfil, equipoActual());
+              if (!err) { setAvisoCorreccion(`${corrigiendo.a.producto}: ${corrigiendo.cuenta ? 'vuelve a contar' : 'ya no cuenta'} para Plan MW.`); setCorrigiendo(null); }
+              return err;
+            }}
+          />
+        );
+      })()}
       {abierta && <DetalleVenta venta={abierta} perfil={perfil} hoy={hoyTienda()} soloLectura={soloLectura} onCambio={v => setAbierta(v)} onCerrar={() => setAbierta(null)} />}
     </section>
   );

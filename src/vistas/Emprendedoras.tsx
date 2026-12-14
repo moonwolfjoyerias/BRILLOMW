@@ -664,7 +664,8 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
         personaId={p.id}
         nombre={p.nombre}
         perfil={perfil}
-        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c) : 'pendiente', ventanaId: c.ventanaId }))}
+        apartados={compras.map(c => ({ clave: `${c.ventanaId}__${c.piezaId}`, producto: c.producto, total: c.total, fecha: c.fecha, estado: lb ? estado(c) : 'pendiente', ventanaId: c.ventanaId, noCuenta: (lb?.pieza(c.ventanaId, c.piezaId) as { noCuenta?: { motivo: string } } | null)?.noCuenta?.motivo }))}
+        libro={lb}
       />
       {error && <p className="error">{error}</p>}
       {compras.length > 0 && <AccionesModal>
