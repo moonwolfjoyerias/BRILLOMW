@@ -8,16 +8,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { fijarPedirIdentidad, fijarSesionCompartida, nuevoGesto } from '../datos/identidad';
 import { actorDe, esCuentaCompartida, type Actor } from '../sesion/actor';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { NO_COMPARTIDA, verificarCuentaStaff, type ResultadoVerificar } from '../sesion/verificarStaff';
+import { verificarCuentaStaff, type ResultadoVerificar } from '../sesion/verificarStaff';
 import { PersonaIdentificada } from './personaIdentificada';
 
 type Verificar = (usuario: string, contrasena: string) => Promise<ResultadoVerificar>;
-
-/** La cuenta compartida no sirve para identificarse: tiene que ser la cuenta personal. */
-export const sinLaCompartida = (verificar: Verificar, sesionUid: string): Verificar => async (u, c) => {
-  const r = await verificar(u, c);
-  return r.ok && r.actor.uid === sesionUid ? { ok: false, error: NO_COMPARTIDA } : r;
-};
 
 /** Formulario de identificación (el mismo en el modal y en las pantallas personales). */
 export function FormIdentificar({ titulo, texto, pie = 'Se registra a tu nombre. Tu contraseña no se guarda.', onListo, onCancelar, verificar = verificarCuentaStaff }: {
@@ -111,7 +105,8 @@ export function QuienHace({ perfil, verificar }: { perfil: PerfilUsuario; verifi
           texto="Escribe tu usuario y contraseña de Staff para guardar este cambio a tu nombre."
           onListo={terminar}
           onCancelar={() => terminar(null)}
-          verificar={sinLaCompartida(verificar ?? verificarCuentaStaff, perfil.uid)}
+          // Cualquier cuenta de Staff activa, también la misma de la sesión (la contraseña ya comprueba quién es).
+          verificar={verificar ?? verificarCuentaStaff}
         />
       </div>
     </div>
@@ -155,7 +150,7 @@ export function PantallaPersonal({ perfil, titulo, children, verificar, espera =
   if (!persona) {
     return (
       <section className="pantalla-personal">
-        <FormIdentificar titulo={titulo} texto="Es información personal: escribe tu usuario y contraseña de Staff para verla. Se oculta sola tras 2 minutos sin uso." pie="Tu contraseña no se guarda." onListo={setPersona} verificar={sinLaCompartida(verificar ?? verificarCuentaStaff, perfil.uid)} />
+        <FormIdentificar titulo={titulo} texto="Es información personal: escribe tu usuario y contraseña de Staff para verla. Se oculta sola tras 2 minutos sin uso." pie="Tu contraseña no se guarda." onListo={setPersona} verificar={verificar ?? verificarCuentaStaff} />
       </section>
     );
   }
