@@ -1,6 +1,7 @@
 // Apartados: el MISMO panel que Staff, Encargado y Admin tienen en la
 // página (portal/*/…-apartados.html), sobre las mismas ventanas en
 // Firestore. Lo que se haga aquí se ve al instante en la página y al revés.
+import { CreditosApartados } from './CorreccionesApartados';
 import { Miniatura } from './Miniatura';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { db } from '../firebase';
@@ -355,6 +356,8 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
           )}
         </>
       )}
+
+      {perfil.rol === 'admin' && <CreditosApartados creditos={creditos} ventanas={ventanas} perfil={perfil} onAviso={setAviso} />}
 
       {modal?.tipo === 'nueva' && (
         <NuevaVentana

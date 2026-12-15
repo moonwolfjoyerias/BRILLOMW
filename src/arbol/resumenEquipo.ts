@@ -8,6 +8,8 @@
 //  - programarResumenes: después de guardar el árbol en MW, en segundo plano
 //    y juntando los guardados seguidos (5 s). Si falla, solo console.warn.
 // Nunca lleva viewPassword, correo ni otros datos de la cuenta.
+// `arbol` (versión 2): la persona y su subárbol en el formato de
+// brilloArbol/arbol, para que el portal calcule con su copia de modelo.ts.
 import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, sistema, type Firestore } from '../datos/firestore';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { equipoActual } from '../plataforma';
@@ -22,7 +24,9 @@ import {
   reglasPlan,
   subarbolConLinea,
   type ComisionPeriodo,
-  type Miembro
+  type Miembro,
+  type PuntosMes,
+  type RangoKey
 } from './modelo';
 
 export const COL_RESUMEN = 'resumenEquipo';
@@ -30,6 +34,8 @@ export const COL_RESUMEN_META = 'resumenEquipoMeta';
 export const DOC_HASHES = 'hashes';
 export const MESES_RESUMEN = 6;
 export const MESES_SI_ES_GRANDE = 3;
+/** Meses de pointsHistory que quedan en `arbol` si el documento es muy grande. */
+export const MESES_ARBOL_SI_ES_GRANDE = 6;
 export const MAX_BYTES = 800 * 1024;
 export const LOTE = 400;
 export const ESPERA_MS = 5000;
@@ -61,14 +67,34 @@ export interface IntegranteResumen {
   telefono?: string;
   meses: { mes: string; p1: number; p2: number; activa: boolean; calificada: { p1: boolean; p2: boolean } }[];
 }
+/**
+ * Una persona del pedazo de árbol, en el mismo formato que brilloArbol/arbol
+ * pero solo con lo que hace falta para calcular rangos, comisiones y boletos.
+ */
+export interface PersonaArbolResumen {
+  id: string;
+  /** null para la persona del resumen (la raíz). */
+  leaderId: string | null;
+  /** Nombre de la cuenta, o "Sin cuenta". */
+  fullName: string;
+  /** Solo si tiene cuenta. */
+  portalPersonaId?: string;
+  pointsHistory: Record<string, PuntosMes>;
+  /** Solo si tiene. */
+  manualRank?: Record<string, RangoKey>;
+}
 export interface ResumenEquipo {
   personaId: string;
   nombre: string;
-  version: 1;
+  version: 2;
   actualizado: string;
   miLider: { nombre: string } | null;
   meses: MesResumen[];
   equipo?: IntegranteResumen[];
+  /** La persona (raíz, leaderId null) y todo su subárbol. Nunca su línea de arriba ni otras ramas. */
+  arbol: PersonaArbolResumen[];
+  /** Solo si el documento era muy grande y el pointsHistory de `arbol` se recortó. */
+  arbolRecortado?: { meses: number };
   /** Solo si el documento era muy grande y el equipo se recortó. */
   equipoRecortado?: { meses: number };
   /** Ya no tiene cuenta o ya no está en el árbol: el resumen se vació (las reglas no dejan borrar). */
@@ -99,6 +125,17 @@ export function mesesDelResumen(miembros: Miembro[], hoy: Date): string[] {
   return [...new Set([...mesesConPuntos(miembros, hoy), ...manuales])].filter(mk => mk <= actual).sort().reverse().slice(0, MESES_RESUMEN);
 }
 
+const ES_MES = /^\d{4}-\d{2}$/;
+
+/** pointsHistory con solo {p1, p2}, de los meses hasta `hasta` (incluido) y desde `desde` si se da. */
+function puntosHasta(m: Miembro, hasta: string, desde = ''): Record<string, PuntosMes> {
+  const ph = m.pointsHistory ?? {};
+  return Object.fromEntries(
+    Object.keys(ph).filter(mk => ES_MES.test(mk) && mk <= hasta && mk >= desde).sort()
+      .map(mk => [mk, { p1: ph[mk]?.p1 ?? null, p2: ph[mk]?.p2 ?? null }])
+  );
+}
+
 /**
  * Un resumen por cada miembro con una cuenta que existe. Si dos miembros
  * apuntan a la misma cuenta, cuenta el primero.
@@ -110,6 +147,7 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
   };
   const porId = new Map(miembros.map(m => [m.id, m]));
   const meses = mesesDelResumen(miembros, hoy);
+  const mesActual = mesKey(hoy);
   const actualizado = hoy.toISOString();
   const vistas = new Set<string>();
   const out: ResumenEquipo[] = [];
@@ -151,10 +189,23 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
     const resumen: ResumenEquipo = {
       personaId: cuenta.id,
       nombre: cuenta.nombre,
-      version: 1,
+      version: 2,
       actualizado,
       miLider: lider ? { nombre: cuentaLider?.nombre ?? SIN_CUENTA } : null,
-      meses: mesesPersona
+      meses: mesesPersona,
+      // Ella primero (raíz), luego su subárbol en el orden del árbol.
+      arbol: [m, ...miembros.filter(x => x.id !== m.id && prof.has(x.id))].map(x => {
+        const cx = cuentaDe(x);
+        const p: PersonaArbolResumen = {
+          id: x.id,
+          leaderId: x.id === m.id ? null : x.leaderId ?? null,
+          fullName: cx?.nombre || SIN_CUENTA,
+          ...(cx ? { portalPersonaId: cx.id } : {}),
+          pointsHistory: puntosHasta(x, mesActual)
+        };
+        if (x.manualRank && Object.keys(x.manualRank).length) p.manualRank = { ...x.manualRank };
+        return p;
+      })
     };
 
     if (tieneEquipo) {
@@ -189,13 +240,37 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
 
 export const bytesDe = (r: ResumenEquipo) => new TextEncoder().encode(JSON.stringify(r)).length;
 
-/** Si pasaría de 800 KB: el equipo queda con los últimos 3 meses. */
+/** Primer mes (AAAA-MM) de los últimos `n` meses que terminan en `mk`. */
+const mesesAtras = (mk: string, n: number) => {
+  const [a, m] = mk.split('-').map(Number);
+  return mesKey(new Date(a, m - n, 1));
+};
+
+/**
+ * Si pasaría de 800 KB: primero `arbol` queda con los últimos 6 meses de
+ * pointsHistory (manualRank se queda completo); si aún no cabe, el equipo
+ * queda con los últimos 3 meses.
+ */
 export function recortarSiEsGrande(r: ResumenEquipo): { resumen: ResumenEquipo; recortado: boolean } {
-  if (!r.equipo || bytesDe(r) <= MAX_BYTES) return { resumen: r, recortado: false };
-  return {
-    resumen: { ...r, equipo: r.equipo.map(x => ({ ...x, meses: x.meses.slice(0, MESES_SI_ES_GRANDE) })), equipoRecortado: { meses: MESES_SI_ES_GRANDE } },
-    recortado: true
-  };
+  if (bytesDe(r) <= MAX_BYTES) return { resumen: r, recortado: false };
+  let out = r;
+  if (r.arbol?.length) {
+    const fecha = new Date(r.actualizado);
+    const ultimo = !Number.isNaN(fecha.getTime())
+      ? mesKey(fecha)
+      : r.arbol.flatMap(x => Object.keys(x.pointsHistory)).sort().pop() ?? '';
+    const desde = ultimo ? mesesAtras(ultimo, MESES_ARBOL_SI_ES_GRANDE) : '';
+    out = {
+      ...r,
+      arbol: r.arbol.map(x => ({ ...x, pointsHistory: Object.fromEntries(Object.entries(x.pointsHistory).filter(([mk]) => mk >= desde)) })),
+      arbolRecortado: { meses: MESES_ARBOL_SI_ES_GRANDE }
+    };
+    if (bytesDe(out) <= MAX_BYTES) return { resumen: out, recortado: true };
+  }
+  if (out.equipo) {
+    out = { ...out, equipo: out.equipo.map(x => ({ ...x, meses: x.meses.slice(0, MESES_SI_ES_GRANDE) })), equipoRecortado: { meses: MESES_SI_ES_GRANDE } };
+  }
+  return { resumen: out, recortado: out !== r };
 }
 
 /** Hash del contenido (sin "actualizado", que cambia siempre). cyrb53. */
@@ -223,7 +298,7 @@ export const HASH_VACIO = 'vacio';
 
 /** Resumen sin datos para quien ya no debe tener uno (sin cuenta o fuera del árbol). */
 export const resumenVacio = (personaId: string, actualizado: string): ResumenEquipo =>
-  ({ personaId, nombre: '', version: 1, actualizado, miLider: null, meses: [], sinDatos: true });
+  ({ personaId, nombre: '', version: 2, actualizado, miLider: null, meses: [], arbol: [], sinDatos: true });
 
 export interface ResultadoResumenes { total: number; escritos: number; vaciados: number; recortados: string[] }
 
@@ -334,7 +409,7 @@ export function escucharCuentasParaResumenes(db: Firestore, alCambiar: () => voi
 }
 
 export const TEXTO_RECORTADOS = (nombres: string[]) =>
-  `Resumen de equipo muy grande (más de 800 KB): el equipo se guardó solo con los últimos ${MESES_SI_ES_GRANDE} meses para ${nombres.join(', ')}.`;
+  `Resumen de equipo muy grande (más de 800 KB): el árbol se guardó solo con los últimos ${MESES_ARBOL_SI_ES_GRANDE} meses de puntos (y, si no alcanzó, el equipo con los últimos ${MESES_SI_ES_GRANDE} meses) para ${nombres.join(', ')}.`;
 
 export type RegistrarActividad = (accion: string, descripcion: string) => Promise<void>;
 
