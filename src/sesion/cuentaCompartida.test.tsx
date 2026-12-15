@@ -48,9 +48,8 @@ const { actorDeStaff, NO_ES_STAFF, mensajeVerificar } = await import('./verifica
 const { nuevoRegistroActividad } = await import('../pagina/actividad');
 const { nuevoMovimiento } = await import('../stock/modelo');
 const { saludoInicio } = await import('../vistas/Inicio');
-const { PantallaPersonal, QuienHace, empiezaAccion, sinLaCompartida } = await import('../vistas/QuienHace');
+const { PantallaPersonal, QuienHace, empiezaAccion } = await import('../vistas/QuienHace');
 const { correrEnvio } = await import('../vistas/Modal');
-const { NO_COMPARTIDA } = await import('./verificarStaff');
 import type { PerfilUsuario } from './perfil';
 import type { Actor } from './actor';
 
@@ -235,10 +234,28 @@ describe('¿quién hace esto?', () => {
     expect(escritas.filter(e => e.ruta.startsWith('auditoria/'))).toHaveLength(1);
   });
 
-  it('la cuenta compartida no sirve para identificarse', async () => {
-    const verificar = sinLaCompartida(async u => ({ ok: true, actor: u === 'tienda' ? { uid: STAFF.uid, usuario: 'tienda', nombre: 'Aria' } : LUPE }), STAFF.uid);
-    expect(await verificar('tienda', 'x')).toEqual({ ok: false, error: NO_COMPARTIDA });
-    expect(await verificar('lupe', 'x')).toEqual({ ok: true, actor: LUPE });
+  it('identificarse con la MISMA cuenta de la sesión sí funciona y la acción queda a su nombre', async () => {
+    // Alberto abre BRILLO con su propia cuenta de Staff en su celular y se identifica con esa misma cuenta.
+    const ALBERTO: PerfilUsuario = { uid: 'uid-alberto', usuario: 'Alberto', nombre: 'JESUS ALBERTO BLANCO OVIEDO', rol: 'staff', cuentaId: 'int-alberto' };
+    const mismo = { uid: ALBERTO.uid, usuario: ALBERTO.usuario, nombre: ALBERTO.nombre, cuentaId: 'int-alberto' };
+    const pedir = vi.fn(async () => mismo);
+    I.fijarSesionCompartida({ uid: ALBERTO.uid, usuario: ALBERTO.usuario, nombre: ALBERTO.nombre, cuentaId: 'int-alberto' });
+    I.fijarPedirIdentidad(pedir);
+    const reg = nuevoRegistroActividad(ALBERTO, 'catalogo', 'editar', 'Editó Anillo Luna', 'PC', new Date('2026-12-15T18:00:00Z'));
+    await I.enAccion(async () => {
+      await F.setDoc(F.doc(db, 'productos', 'p1'), { nombre: 'Anillo Luna', ultimaAccion: { tipo: 'Editado', empleado: ALBERTO.nombre } });
+      await F.setDoc(F.doc(db, 'auditoria', reg.id), reg);
+    });
+    expect(pedir).toHaveBeenCalledTimes(1); // sí se pide identificarse
+    const de = (r: string) => escritas.find(e => e.ruta.startsWith(r))!.datos as Record<string, any>;
+    expect(de('productos/').ultimaAccion.empleado).toBe('JESUS ALBERTO BLANCO OVIEDO');
+    expect(de('auditoria/')).toMatchObject({ usuarioId: 'Alberto', usuarioNombre: 'JESUS ALBERTO BLANCO OVIEDO', rol: 'staff' });
+  });
+
+  it('el modal de "¿Quién hace esto?" ya no rechaza la cuenta de la sesión', async () => {
+    // La verificación es la misma de siempre: solo Staff activo (actorDeStaff); ya no hay un filtro aparte.
+    expect(actorDeStaff('uid-tienda', { rol: 'staff', usuario: 'tienda', nombre: 'Aria' })).toEqual({ ok: true, actor: expect.objectContaining({ uid: 'uid-tienda', usuario: 'tienda' }) });
+    expect(actorDeStaff('uid-tienda', { rol: 'staff', usuario: 'tienda', activa: false })).toEqual({ ok: false, error: NO_ES_STAFF });
   });
 
   it('en una pantalla personal (Mi cuenta) lo que se guarda va a nombre de esa persona, sin volver a preguntar', async () => {
