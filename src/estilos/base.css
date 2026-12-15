@@ -2235,3 +2235,9 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .creditos-apartados li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--fondo-suave); }
 .creditos-apartados li > span:first-child { flex: 1; min-width: 0; }
 .creditos-apartados .monto { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Nueva ventana de apartado: buscador de producto con cámara */
+.buscar-con-camara { display: flex; gap: 8px; align-items: stretch; }
+.buscar-con-camara input { flex: 1; min-width: 0; }
+.buscar-con-camara .btn { flex: none; white-space: nowrap; }
+.codigo-elegido { margin: 4px 0 0; }
