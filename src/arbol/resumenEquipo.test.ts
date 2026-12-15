@@ -648,18 +648,18 @@ describe('cuando cambian las cuentas de personas/ (Codex P1)', () => {
     expect(huellaCuentas(snap({ 'c-ana': BASE['c-ana'] }).docs)).not.toBe(h);                                      // cuenta borrada
   });
 
-  it('al abrir refresca una vez; después solo si cambia una cuenta (nueva, borrada, nombre o teléfono)', () => {
+  it('al abrir NO refresca (solo guarda la huella); después solo si cambia una cuenta (nueva, borrada, nombre o teléfono)', () => {
     const alCambiar = vi.fn();
     const dejar = escucharCuentasParaResumenes(db, alCambiar);
     expect(falsa.oyente.col).toBe('personas');
     falsa.oyente.f!(snap(BASE));
-    expect(alCambiar).toHaveBeenCalledTimes(1);                                       // al abrir
+    expect(alCambiar).toHaveBeenCalledTimes(0);                                       // al abrir: solo la huella
     falsa.oyente.f!(snap({ ...BASE, 'c-ana': { ...BASE['c-ana'], saldo: 50 } }));
-    expect(alCambiar).toHaveBeenCalledTimes(1);                                       // saldo: nada
+    expect(alCambiar).toHaveBeenCalledTimes(0);                                       // saldo: nada
     falsa.oyente.f!(snap({ ...BASE, 'c-nueva': { nombre: 'Cuenta', apellidos: 'Nueva' } }));
-    expect(alCambiar).toHaveBeenCalledTimes(2);                                       // cuenta nueva vinculada
+    expect(alCambiar).toHaveBeenCalledTimes(1);                                       // cuenta nueva vinculada
     falsa.oyente.f!(snap({ 'c-nueva': { nombre: 'Cuenta', apellidos: 'Nueva' }, 'c-bety': BASE['c-bety'] }));
-    expect(alCambiar).toHaveBeenCalledTimes(3);                                       // se borró c-ana
+    expect(alCambiar).toHaveBeenCalledTimes(2);                                       // se borró c-ana
     dejar();
     expect(falsa.oyente.cortado).toBe(true);
   });
@@ -667,7 +667,8 @@ describe('cuando cambian las cuentas de personas/ (Codex P1)', () => {
   it('si alCambiar falla, solo console.warn (no rompe el oyente)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     escucharCuentasParaResumenes(db, () => { throw new Error('x'); });
-    expect(() => falsa.oyente.f!(snap(BASE))).not.toThrow();
+    falsa.oyente.f!(snap(BASE));                                                       // al abrir: solo la huella
+    expect(() => falsa.oyente.f!(snap({ ...BASE, 'c-nueva': { nombre: 'Cuenta', apellidos: 'Nueva' } }))).not.toThrow();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });

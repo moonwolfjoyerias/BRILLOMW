@@ -16,8 +16,8 @@ import { useCajas } from '../caja/cajas';
 import { puede, veModulo } from '../sesion/permisos';
 import { db } from '../firebase';
 import { Inicio } from './Inicio';
-import { escucharCuentasParaResumenes, fijarRegistroResumenes, registroConPerfil } from '../arbol/resumenEquipo';
-import { refrescarResumenes } from '../arbol/fuente';
+import { ESPERA_MS, escucharCuentasParaResumenes, fijarRegistroResumenes, registroConPerfil, revisarResumenesAlAbrir, usarEsperaResumenes, usarLectorArbolResumenes } from '../arbol/resumenEquipo';
+import { leerArbolParaResumenes, refrescarResumenes } from '../arbol/fuente';
 import { useTema } from '../tema';
 import { PILOTO } from '../piloto';
 import { useTablasTarjetas } from './tablasTarjetas';
@@ -173,6 +173,11 @@ const IconoSol = () => (
   </svg>
 );
 
+// Resúmenes de equipo: en BRILLO se esperan 60 s para juntar ventas seguidas en una sola vuelta.
+usarEsperaResumenes(ESPERA_MS);
+// El árbol guardado se lee solo con arbol/fuente.ts.
+usarLectorArbolResumenes(() => leerArbolParaResumenes());
+
 export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   const [saliendo, setSaliendo] = useState(false);
   const [tema, alternarTema] = useTema();
@@ -200,6 +205,11 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   useEffect(() => {
     if (perfil.rol !== 'admin' && perfil.rol !== 'encargado') return;
     return escucharCuentasParaResumenes(db, () => void refrescarResumenes());
+  }, [perfil.rol]);
+  // Al abrir (Admin y Encargado): solo si el árbol es más nuevo que el último cálculo, una vuelta (en el worker).
+  useEffect(() => {
+    if (perfil.rol !== 'admin' && perfil.rol !== 'encargado') return;
+    void revisarResumenesAlAbrir(db);
   }, [perfil.rol]);
   // En pantallas táctiles pequeñas, el menú se abre y cierra como panel.
   const [menuAbierto, setMenuAbierto] = useState(false);

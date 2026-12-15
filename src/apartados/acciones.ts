@@ -11,20 +11,24 @@ import {
   collection,
   deleteField,
   doc,
+  getDoc,
   onSnapshot,
+  query,
+  where,
   runTransaction,
   serverTimestamp,
   type DocumentReference,
   type Firestore,
   sistema
 } from '../datos/firestore';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { anotarMovimiento } from '../stock/acciones';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { normalizarReferencia } from '../venta/carrito';
 import { nuevoAviso } from '../pagina/avisos';
-import { COL_PEDIDOS_PAGADOS, pagadoDesdeApartado } from '../pedidos/pagados';
+import { COL_PEDIDOS_PAGADOS, pagadoDesdeApartado, type PedidoPagado } from '../pedidos/pagados';
+import { VENTANA_ABIERTA, idsVentanasSinEntregar } from './enCaja';
 import { normalizarVentana, piezasActivas, type Aviso, type Resultado, type Ventana } from './modelo';
 import { COL_COMPRAS, docPieza, idCompraPieza, piezasRecienLiquidadas } from '../compras/modelo';
 
@@ -38,6 +42,37 @@ export type EstadoApartados =
   | { estado: 'cargando' }
   | { estado: 'error'; mensaje: string }
   | { estado: 'listo'; ventanas: Ventana[]; creditos: Record<string, number> };
+
+/**
+ * Caja: solo lo que piezasEnApartado necesita, sin bajar toda la colección
+ * (la mayoría de las ventanas están cerradas):
+ *  - las ventanas abiertas (estado en VENTANA_ABIERTA), en vivo;
+ *  - las ventanas de pedidos de apartado sin entregar que no vinieron ahí
+ *    (sus piezas liquidadas siguen "en apartado"), leídas una vez, y otra vez
+ *    solo si cambia esa lista de ventanas.
+ */
+export function useApartadosParaCaja(db: Firestore, pedidos: Pick<PedidoPagado, 'origen' | 'ventanaId' | 'estado'>[] | null): Ventana[] {
+  const [abiertas, setAbiertas] = useState<Ventana[]>([]);
+  const [extra, setExtra] = useState<Ventana[]>([]);
+  useEffect(
+    () => onSnapshot(
+      query(collection(db, COL_VENTANAS), where('estado', 'in', VENTANA_ABIERTA)),
+      s => setAbiertas(s.docs.map(d => normalizarVentana(d.id, d.data()))),
+      () => setAbiertas([])
+    ),
+    [db]
+  );
+  const ids = useMemo(() => idsVentanasSinEntregar(pedidos ?? [], new Set(abiertas.map(v => v.id))).join('|'), [pedidos, abiertas]);
+  useEffect(() => {
+    if (!ids) { setExtra([]); return; }
+    let vigente = true;
+    void Promise.all(ids.split('|').map(id =>
+      getDoc(doc(db, COL_VENTANAS, id)).then(s => (s.exists() ? normalizarVentana(id, s.data()) : null)).catch(() => null)
+    )).then(l => { if (vigente) setExtra(l.filter((v): v is Ventana => !!v)); });
+    return () => { vigente = false; };
+  }, [db, ids]);
+  return useMemo(() => [...abiertas, ...extra.filter(v => !abiertas.some(a => a.id === v.id))], [abiertas, extra]);
+}
 
 export function useApartados(db: Firestore): EstadoApartados {
   const [ventanas, setVentanas] = useState<Ventana[] | null>(null);
