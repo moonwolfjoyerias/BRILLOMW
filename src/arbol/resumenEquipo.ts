@@ -6,7 +6,11 @@
 //  - escribirResumenes: solo escribe los que cambiaron (hash en
 //    resumenEquipoMeta/hashes), en lotes de máximo 400.
 //  - programarResumenes: después de guardar el árbol en MW, en segundo plano
-//    y juntando los guardados seguidos (5 s). Si falla, solo console.warn.
+//    y juntando los guardados seguidos (60 s en BRILLO), una sola vuelta a la
+//    vez. El cálculo pesado corre en un Web Worker (resumenEquipoSegundoPlano.ts);
+//    aquí solo se compara y se escribe. Si falla, solo console.warn.
+//  - revisarResumenesAlAbrir: al abrir, solo si el árbol es más nuevo que el
+//    último cálculo (_arbolUpdatedAt en resumenEquipoMeta/hashes).
 // Nunca lleva viewPassword, correo ni otros datos de la cuenta.
 // `arbol` (versión 2): la persona y su subárbol en el formato de
 // brilloArbol/arbol, para que el portal calcule con su copia de modelo.ts.
@@ -14,291 +18,16 @@ import { collection, deleteField, doc, getDoc, getDocs, onSnapshot, setDoc, sist
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
+import { leerMiembros, type Miembro } from './modelo';
+import { calcularEnSegundoPlano } from './resumenEquipoSegundoPlano';
 import {
-  comisionesDelMes,
-  leerMiembros,
-  mesKey,
-  mesesConPuntos,
-  puntosPeriodo,
-  rangoDelMes,
-  reglasPlan,
-  subarbolConLinea,
-  type ComisionPeriodo,
-  type Miembro,
-  type PuntosMes,
-  type RangoKey
-} from './modelo';
+  COL_RESUMEN, COL_RESUMEN_META, DOC_HASHES, HASH_VACIO, LOTE, MESES_ARBOL_SI_ES_GRANDE, MESES_SI_ES_GRANDE,
+  hashResumen, recortarSiEsGrande, resumenVacio,
+  type CuentaResumen, type ResumenCalculado, type ResumenEquipo
+} from './resumenEquipoCalculo';
 
-export const COL_RESUMEN = 'resumenEquipo';
-export const COL_RESUMEN_META = 'resumenEquipoMeta';
-export const DOC_HASHES = 'hashes';
-export const MESES_RESUMEN = 6;
-export const MESES_SI_ES_GRANDE = 3;
-/** Meses de pointsHistory que quedan en `arbol` si el documento es muy grande. */
-export const MESES_ARBOL_SI_ES_GRANDE = 6;
-export const MAX_BYTES = 800 * 1024;
-export const LOTE = 400;
-export const ESPERA_MS = 5000;
-export const SIN_CUENTA = 'Sin cuenta';
-
-/** Lo único que se usa de la cuenta (personas/). */
-export interface CuentaResumen { id: string; nombre: string; telefono?: string }
-
-export interface ComisionLineaResumen { linea: string; personas: number; puntos: number; tasa: number; bruta: number; iva: number; neta: number }
-export interface ComisionPeriodoResumen { porLinea: ComisionLineaResumen[]; bruta: number; iva: number; neta: number; sinCompraMinima: boolean; compraMinima: number }
-export interface MesResumen {
-  mes: string;
-  p1: number;
-  p2: number;
-  /** El rango que Plan MW muestra para el mes (el que se paga): logrado el mes anterior o capturado a mano. */
-  rango: { key: string; nombre: string; manual: boolean };
-  /** Solo si tiene equipo. */
-  rangoLogrado?: { key: string; nombre: string };
-  activas?: number;
-  calificadas?: number;
-  produccion?: { p1: number; p2: number; total: number };
-  compraLider?: { p1: number; p2: number };
-  comision?: { p1: ComisionPeriodoResumen; p2: ComisionPeriodoResumen; bruta: number; iva: number; neta: number };
-}
-export interface IntegranteResumen {
-  nombre: string;
-  linea: number;
-  lider: string;
-  telefono?: string;
-  meses: { mes: string; p1: number; p2: number; activa: boolean; calificada: { p1: boolean; p2: boolean } }[];
-}
-/**
- * Una persona del pedazo de árbol, en el mismo formato que brilloArbol/arbol
- * pero solo con lo que hace falta para calcular rangos, comisiones y boletos.
- */
-export interface PersonaArbolResumen {
-  id: string;
-  /** null para la persona del resumen (la raíz). */
-  leaderId: string | null;
-  /** Nombre de la cuenta, o "Sin cuenta". */
-  fullName: string;
-  /** Solo si tiene cuenta. */
-  portalPersonaId?: string;
-  pointsHistory: Record<string, PuntosMes>;
-  /** Solo si tiene. */
-  manualRank?: Record<string, RangoKey>;
-}
-export interface ResumenEquipo {
-  personaId: string;
-  nombre: string;
-  version: 2;
-  actualizado: string;
-  miLider: { nombre: string } | null;
-  meses: MesResumen[];
-  equipo?: IntegranteResumen[];
-  /** La persona (raíz, leaderId null) y todo su subárbol. Nunca su línea de arriba ni otras ramas. */
-  arbol: PersonaArbolResumen[];
-  /** Solo si el documento era muy grande y el pointsHistory de `arbol` se recortó. */
-  arbolRecortado?: { meses: number };
-  /** Solo si el documento era muy grande y el equipo se recortó. */
-  equipoRecortado?: { meses: number };
-  /** Ya no tiene cuenta o ya no está en el árbol: el resumen se vació (las reglas no dejan borrar). */
-  sinDatos?: true;
-}
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
-
-function periodo(p: ComisionPeriodo): ComisionPeriodoResumen {
-  return {
-    porLinea: p.resumenLineas.map(l => ({ linea: l.linea, personas: l.personas, puntos: r2(l.puntos), tasa: l.rate, bruta: r2(l.comisionBruta), iva: r2(l.comisionBruta - l.comision), neta: r2(l.comision) })),
-    bruta: r2(p.totalBruta),
-    iva: r2(p.totalIva),
-    neta: r2(p.totalComision),
-    sinCompraMinima: p.gated,
-    compraMinima: p.minRequerido
-  };
-}
-
-/**
- * Meses del resumen: los que tienen puntos (y los que tienen un rango manual,
- * que Plan MW respeta aunque no haya puntos), hasta el actual, máximo los
- * últimos 6, del más reciente al más antiguo.
- */
-export function mesesDelResumen(miembros: Miembro[], hoy: Date): string[] {
-  const actual = mesKey(hoy);
-  const manuales = miembros.flatMap(m => Object.keys(m.manualRank ?? {})).filter(mk => /^\d{4}-\d{2}$/.test(mk));
-  return [...new Set([...mesesConPuntos(miembros, hoy), ...manuales])].filter(mk => mk <= actual).sort().reverse().slice(0, MESES_RESUMEN);
-}
-
-const ES_MES = /^\d{4}-\d{2}$/;
-
-/** pointsHistory con solo {p1, p2}, de los meses hasta `hasta` (incluido) y desde `desde` si se da. */
-function puntosHasta(m: Miembro, hasta: string, desde = ''): Record<string, PuntosMes> {
-  const ph = m.pointsHistory ?? {};
-  return Object.fromEntries(
-    Object.keys(ph).filter(mk => ES_MES.test(mk) && mk <= hasta && mk >= desde).sort()
-      .map(mk => [mk, { p1: ph[mk]?.p1 ?? null, p2: ph[mk]?.p2 ?? null }])
-  );
-}
-
-/**
- * Un resumen por cada miembro con una cuenta que existe. Si dos miembros
- * apuntan a la misma cuenta, cuenta el primero.
- */
-export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaResumen>, hoy: Date): ResumenEquipo[] {
-  const cuentaDe = (m: Miembro | undefined) => {
-    const id = String(m?.portalPersonaId ?? '').trim();
-    return id ? cuentas.get(id) ?? null : null;
-  };
-  const porId = new Map(miembros.map(m => [m.id, m]));
-  const meses = mesesDelResumen(miembros, hoy);
-  const mesActual = mesKey(hoy);
-  const actualizado = hoy.toISOString();
-  const vistas = new Set<string>();
-  const out: ResumenEquipo[] = [];
-
-  for (const m of miembros) {
-    const cuenta = cuentaDe(m);
-    if (!cuenta || vistas.has(cuenta.id)) continue;
-    vistas.add(cuenta.id);
-
-    const prof = subarbolConLinea(miembros, m.id);
-    const tieneEquipo = prof.size > 1;
-    const lider = m.leaderId ? porId.get(m.leaderId) : undefined;
-    const cuentaLider = cuentaDe(lider);
-
-    const mesesPersona: MesResumen[] = meses.map(mk => {
-      const pt = puntosPeriodo(m, mk);
-      const c = comisionesDelMes(miembros, m.id, mk)!;
-      const base: MesResumen = {
-        mes: mk,
-        p1: pt.p1,
-        p2: pt.p2,
-        rango: { key: c.rangoInfo.rango.key, nombre: c.rangoInfo.rango.label, manual: c.esManual }
-      };
-      if (!tieneEquipo) return base;
-      const info = rangoDelMes(miembros, m.id, mk);
-      const p1 = periodo(c.periodo1);
-      const p2 = periodo(c.periodo2);
-      return {
-        ...base,
-        rangoLogrado: { key: info.rango.key, nombre: info.rango.label },
-        activas: info.activas,
-        calificadas: info.calificadas,
-        produccion: { p1: r2(info.produccionP1), p2: r2(info.produccionP2), total: r2(info.produccion) },
-        compraLider: { p1: info.compraP1, p2: info.compraP2 },
-        comision: { p1, p2, bruta: r2(p1.bruta + p2.bruta), iva: r2(p1.iva + p2.iva), neta: r2(c.total) }
-      };
-    });
-
-    const resumen: ResumenEquipo = {
-      personaId: cuenta.id,
-      nombre: cuenta.nombre,
-      version: 2,
-      actualizado,
-      miLider: lider ? { nombre: cuentaLider?.nombre ?? SIN_CUENTA } : null,
-      meses: mesesPersona,
-      // Ella primero (raíz), luego su subárbol en el orden del árbol.
-      arbol: [m, ...miembros.filter(x => x.id !== m.id && prof.has(x.id))].map(x => {
-        const cx = cuentaDe(x);
-        const p: PersonaArbolResumen = {
-          id: x.id,
-          leaderId: x.id === m.id ? null : x.leaderId ?? null,
-          fullName: cx?.nombre || SIN_CUENTA,
-          ...(cx ? { portalPersonaId: cx.id } : {}),
-          pointsHistory: puntosHasta(x, mesActual)
-        };
-        if (x.manualRank && Object.keys(x.manualRank).length) p.manualRank = { ...x.manualRank };
-        return p;
-      })
-    };
-
-    if (tieneEquipo) {
-      const reglas = new Map(meses.map(mk => [mk, reglasPlan(mk)]));
-      resumen.equipo = miembros
-        .filter(x => x.id !== m.id && prof.has(x.id))
-        .map(x => {
-          const linea = prof.get(x.id)!;
-          const cx = cuentaDe(x);
-          const integrante: IntegranteResumen = {
-            nombre: cx?.nombre ?? SIN_CUENTA,
-            linea,
-            lider: cuentaDe(x.leaderId ? porId.get(x.leaderId) : undefined)?.nombre ?? SIN_CUENTA,
-            meses: meses.map(mk => {
-              const p = puntosPeriodo(x, mk);
-              const R = reglas.get(mk)!;
-              return { mes: mk, p1: p.p1, p2: p.p2, activa: p.p1 + p.p2 >= R.activaMes, calificada: { p1: p.p1 >= R.calificadaP1, p2: p.p2 >= R.calificadaP2 } };
-            })
-          };
-          // Teléfono: solo de su línea 1 (sus directas).
-          if (linea === 1 && cx?.telefono) integrante.telefono = cx.telefono;
-          return integrante;
-        })
-        .sort((a, b) => a.linea - b.linea || a.nombre.localeCompare(b.nombre));
-    }
-    out.push(resumen);
-  }
-  return out;
-}
-
-// ------------------------------------------------------------ tamaño y hash
-
-export const bytesDe = (r: ResumenEquipo) => new TextEncoder().encode(JSON.stringify(r)).length;
-
-/** Primer mes (AAAA-MM) de los últimos `n` meses que terminan en `mk`. */
-const mesesAtras = (mk: string, n: number) => {
-  const [a, m] = mk.split('-').map(Number);
-  return mesKey(new Date(a, m - n, 1));
-};
-
-/**
- * Si pasaría de 800 KB: primero `arbol` queda con los últimos 6 meses de
- * pointsHistory (manualRank se queda completo); si aún no cabe, el equipo
- * queda con los últimos 3 meses.
- */
-export function recortarSiEsGrande(r: ResumenEquipo): { resumen: ResumenEquipo; recortado: boolean } {
-  if (bytesDe(r) <= MAX_BYTES) return { resumen: r, recortado: false };
-  let out = r;
-  if (r.arbol?.length) {
-    const fecha = new Date(r.actualizado);
-    const ultimo = !Number.isNaN(fecha.getTime())
-      ? mesKey(fecha)
-      : r.arbol.flatMap(x => Object.keys(x.pointsHistory)).sort().pop() ?? '';
-    const desde = ultimo ? mesesAtras(ultimo, MESES_ARBOL_SI_ES_GRANDE) : '';
-    out = {
-      ...r,
-      arbol: r.arbol.map(x => ({ ...x, pointsHistory: Object.fromEntries(Object.entries(x.pointsHistory).filter(([mk]) => mk >= desde)) })),
-      arbolRecortado: { meses: MESES_ARBOL_SI_ES_GRANDE }
-    };
-    if (bytesDe(out) <= MAX_BYTES) return { resumen: out, recortado: true };
-  }
-  if (out.equipo) {
-    out = { ...out, equipo: out.equipo.map(x => ({ ...x, meses: x.meses.slice(0, MESES_SI_ES_GRANDE) })), equipoRecortado: { meses: MESES_SI_ES_GRANDE } };
-  }
-  return { resumen: out, recortado: out !== r };
-}
-
-/** Hash del contenido (sin "actualizado", que cambia siempre). cyrb53. */
-export function hashResumen(r: ResumenEquipo): string {
-  const { actualizado: _, ...resto } = r;
-  const s = JSON.stringify(resto);
-  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
-
-// ------------------------------------------------------------ escribir
-
-/**
- * Marca vieja de "resumen ya vaciado" en el mapa de hashes. Ya no se escribe
- * (al vaciar, la llave se quita del mapa); si quedó alguna, se limpia.
- */
-export const HASH_VACIO = 'vacio';
-
-/** Resumen sin datos para quien ya no debe tener uno (sin cuenta o fuera del árbol). */
-export const resumenVacio = (personaId: string, actualizado: string): ResumenEquipo =>
-  ({ personaId, nombre: '', version: 2, actualizado, miLider: null, meses: [], arbol: [], sinDatos: true });
+// Lo puro (tipos, constantes y cálculo) vive en resumenEquipoCalculo.ts: se exporta igual desde aquí.
+export * from './resumenEquipoCalculo';
 
 export interface ResultadoResumenes { total: number; escritos: number; vaciados: number; recortados: string[] }
 
@@ -317,6 +46,28 @@ export async function escribirResumenes(
   resumenes: ResumenEquipo[],
   opciones: { forzar?: boolean; ahora?: string } = {}
 ): Promise<ResultadoResumenes> {
+  // Calcular (recorte y hash) y escribir: lo mismo de siempre, en dos pasos.
+  const calculados = resumenes.map(original => {
+    const { resumen, recortado } = recortarSiEsGrande(original);
+    return { personaId: resumen.personaId, resumen, hash: hashResumen(resumen), recortado };
+  });
+  return escribirCalculados(db, calculados, opciones);
+}
+
+/** Llaves del mapa de hashes que NO son una persona (p. ej. _arbolUpdatedAt). */
+export const esLlaveMeta = (k: string) => k.startsWith('_');
+export const LLAVE_ARBOL_UPDATED = '_arbolUpdatedAt';
+
+/**
+ * Escribe resúmenes ya calculados (resumen recortado + hash), igual que
+ * escribirResumenes. `arbolUpdatedAt`: con qué versión del árbol se
+ * calcularon; se guarda en el mapa de hashes como _arbolUpdatedAt.
+ */
+export async function escribirCalculados(
+  db: Firestore,
+  calculados: ResumenCalculado[],
+  opciones: { forzar?: boolean; ahora?: string; arbolUpdatedAt?: string } = {}
+): Promise<ResultadoResumenes> {
   const ahora = opciones.ahora ?? new Date().toISOString();
   const metaRef = doc(db, COL_RESUMEN_META, DOC_HASHES);
   const s = await getDoc(metaRef);
@@ -325,34 +76,37 @@ export async function escribirResumenes(
   /** hash null = se vacía y su llave se quita del mapa. */
   const cambios: { id: string; r: ResumenEquipo; hash: string | null }[] = [];
   const vigentes = new Set<string>();
-  for (const original of resumenes) {
-    const { resumen, recortado } = recortarSiEsGrande(original);
+  for (const { resumen, recortado, hash } of calculados) {
     vigentes.add(resumen.personaId);
     if (recortado) recortados.push(resumen.nombre);
-    const hash = hashResumen(resumen);
     if (opciones.forzar || antes[resumen.personaId] !== hash) cambios.push({ id: resumen.personaId, r: resumen, hash });
   }
   // Obsoletos: tenían resumen y ya no. Con `forzar` también los que existan
-  // sin estar en los hashes (y que no estén ya vacíos).
-  const obsoletos = new Set(Object.keys(antes).filter(id => !vigentes.has(id) && antes[id] !== HASH_VACIO));
+  // sin estar en los hashes (y que no estén ya vacíos). Las llaves "_…" no son personas.
+  const obsoletos = new Set(Object.keys(antes).filter(id => !esLlaveMeta(id) && !vigentes.has(id) && antes[id] !== HASH_VACIO));
   if (opciones.forzar) (await getDocs(collection(db, COL_RESUMEN))).docs.forEach(d => { if (!vigentes.has(d.id) && (d.data() as { sinDatos?: boolean })?.sinDatos !== true) obsoletos.add(d.id); });
   for (const id of obsoletos) cambios.push({ id, r: resumenVacio(id, ahora), hash: null });
   // Llaves viejas ya vaciadas (marca HASH_VACIO): solo se quitan del mapa.
-  const viejas = Object.keys(antes).filter(id => !vigentes.has(id) && antes[id] === HASH_VACIO);
+  const viejas = Object.keys(antes).filter(id => !esLlaveMeta(id) && !vigentes.has(id) && antes[id] === HASH_VACIO);
+  // Con qué árbol se calculó (solo si cambió): va en el primer lote.
+  const marcaArbol = opciones.arbolUpdatedAt !== undefined && antes[LLAVE_ARBOL_UPDATED] !== opciones.arbolUpdatedAt
+    ? { [LLAVE_ARBOL_UPDATED]: opciones.arbolUpdatedAt } : {};
 
   const quitar = deleteField();
-  for (let i = 0; i < cambios.length || (i === 0 && viejas.length); i += LOTE) {
+  const hayMarca = Object.keys(marcaArbol).length > 0;
+  for (let i = 0; i < cambios.length || (i === 0 && (viejas.length || hayMarca)); i += LOTE) {
     const parte = cambios.slice(i, i + LOTE);
     // Los resúmenes son datos calculados (no los "hace" nadie): nunca piden identificarse.
     const b = sistema.writeBatch(db);
     for (const { id, r } of parte) b.set(doc(db, COL_RESUMEN, id), r);
     b.set(metaRef, {
       ...(i === 0 ? Object.fromEntries(viejas.map(id => [id, quitar])) : {}),
-      ...Object.fromEntries(parte.map(x => [x.id, x.hash ?? quitar]))
+      ...Object.fromEntries(parte.map(x => [x.id, x.hash ?? quitar])),
+      ...(i === 0 ? marcaArbol : {})
     }, { merge: true });
     await b.commit();
   }
-  return { total: resumenes.length, escritos: cambios.length - obsoletos.size, vaciados: obsoletos.size, recortados };
+  return { total: calculados.length, escritos: cambios.length - obsoletos.size, vaciados: obsoletos.size, recortados };
 }
 
 /** Lo único que el resumen toma de una cuenta de personas/: nombre y teléfono. */
@@ -368,6 +122,28 @@ export async function leerCuentasResumen(db: Firestore): Promise<Map<string, Cue
   return new Map(s.docs.map(d => [d.id, cuentaResumenDe(d.id, d.data() as Record<string, unknown>)]));
 }
 
+/** Cuánto se guardan en memoria las cuentas para los recálculos en segundo plano. */
+export const MEMORIA_CUENTAS_MS = 10 * 60 * 1000;
+const memoriaCuentas = new Map<Firestore, { cuentas: Map<string, CuentaResumen>; en: number }>();
+
+/**
+ * Como leerCuentasResumen, pero guardadas en memoria 10 minutos: así no se
+ * baja toda la colección personas/ (~2 MB) en cada venta. Si cambia el
+ * nombre o teléfono de una cuenta, escucharCuentasParaResumenes la invalida.
+ */
+export async function leerCuentasConMemoria(db: Firestore, ahora = Date.now()): Promise<Map<string, CuentaResumen>> {
+  const m = memoriaCuentas.get(db);
+  if (m && ahora - m.en < MEMORIA_CUENTAS_MS) return m.cuentas;
+  const cuentas = await leerCuentasResumen(db);
+  memoriaCuentas.set(db, { cuentas, en: ahora });
+  return cuentas;
+}
+
+/** Olvida las cuentas guardadas en memoria (cambió alguna, o para pruebas). */
+export function invalidarCuentasResumen(db?: Firestore): void {
+  if (db) memoriaCuentas.delete(db); else memoriaCuentas.clear();
+}
+
 /**
  * Huella de lo que los resúmenes usan de personas/: qué cuentas existen y su
  * nombre y teléfono. Cambios en otros campos (saldo, foto, etc.) no la mueven.
@@ -380,9 +156,9 @@ export function huellaCuentas(docs: { id: string; data: () => unknown }[]): stri
 }
 
 /**
- * Escucha personas/ (desde BRILLO o desde el portal): al abrir, y cada vez
- * que se crea o borra una cuenta o cambia su nombre o teléfono, llama a
- * `alCambiar` para refrescar los resúmenes (que solo reescriben lo que cambia
+ * Escucha personas/ (desde BRILLO o desde el portal): cada vez que se crea
+ * o borra una cuenta o cambia su nombre o teléfono (NO al abrir: el primer
+ * snapshot solo guarda la huella), llama a `alCambiar` para refrescar los resúmenes (que solo reescriben lo que cambia
  * de hash). Nunca lanza; regresa la función para dejar de escuchar.
  */
 export function escucharCuentasParaResumenes(db: Firestore, alCambiar: () => void): () => void {
@@ -394,7 +170,11 @@ export function escucharCuentasParaResumenes(db: Firestore, alCambiar: () => voi
         try {
           const huella = huellaCuentas(s.docs);
           if (huella === anterior) return;
+          const primera = anterior === null;
           anterior = huella;
+          // Al abrir solo se guarda la huella: recalcular al abrir lo decide revisarResumenesAlAbrir.
+          if (primera) return;
+          invalidarCuentasResumen(db);
           alCambiar();
         } catch (e) {
           console.warn('Resúmenes de equipo: no se pudieron revisar las cuentas', e);
@@ -417,11 +197,14 @@ export type RegistrarActividad = (accion: string, descripcion: string) => Promis
 export async function actualizarResumenes(
   db: Firestore,
   miembros: Miembro[],
-  opciones: { forzar?: boolean; hoy?: Date; registrar?: RegistrarActividad } = {}
+  opciones: { forzar?: boolean; hoy?: Date; registrar?: RegistrarActividad; arbolUpdatedAt?: string; cuentasEnMemoria?: boolean } = {}
 ): Promise<ResultadoResumenes> {
-  const cuentas = await leerCuentasResumen(db);
+  // En segundo plano las cuentas salen de la memoria (10 min); "Recalcular resúmenes" las lee frescas.
+  const cuentas = opciones.cuentasEnMemoria ? await leerCuentasConMemoria(db) : await leerCuentasResumen(db);
   const hoy = opciones.hoy ?? new Date();
-  const r = await escribirResumenes(db, armarResumenes(miembros, cuentas, hoy), { forzar: opciones.forzar, ahora: hoy.toISOString() });
+  // El cálculo pesado (armar, recortar y hash) va en el worker; aquí solo se compara y se escribe.
+  const calculados = await calcularEnSegundoPlano(miembros, [...cuentas.values()], hoy);
+  const r = await escribirCalculados(db, calculados, { forzar: opciones.forzar, ahora: hoy.toISOString(), arbolUpdatedAt: opciones.arbolUpdatedAt });
   if (r.recortados.length) {
     const texto = TEXTO_RECORTADOS(r.recortados);
     // Sin quién registre (nadie con sesión): no se pierde en silencio.
@@ -440,7 +223,11 @@ type Trabajo = (db: Firestore, miembros: Miembro[], registrar?: RegistrarActivid
  * cambia o se cierra antes de que corra, lo pendiente no se queda sin quién
  * anote (ver registroParaCorrer).
  */
-const pendientes = new Map<Firestore, { texto: string; reloj: ReturnType<typeof setTimeout>; registrar?: RegistrarActividad }>();
+interface Pendiente { texto: string; registrar?: RegistrarActividad; trabajo: Trabajo }
+const pendientes = new Map<Firestore, Pendiente & { reloj: ReturnType<typeof setTimeout> }>();
+/** Una sola vuelta a la vez por base: lo que llegue mientras corre espera aquí (la más nueva). */
+const corriendo = new Set<Firestore>();
+const otraVuelta = new Map<Firestore, Pendiente>();
 
 /**
  * Quién anota en Actividad cuando el trabajo por fin corre: quien tenga la
@@ -449,13 +236,35 @@ const pendientes = new Map<Firestore, { texto: string; reloj: ReturnType<typeof 
  */
 export const registroParaCorrer = (alProgramar?: RegistrarActividad): RegistrarActividad | undefined => registroPorDefecto ?? alProgramar;
 
+/** Corre una vuelta; si ya hay una corriendo, queda como "otra vuelta pendiente" (la más nueva). */
+function correrVuelta(db: Firestore, p: Pendiente): void {
+  if (corriendo.has(db)) { otraVuelta.set(db, p); return; }
+  corriendo.add(db);
+  Promise.resolve()
+    .then(() => p.trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar)))
+    .catch(e => console.warn('No se pudieron actualizar los resúmenes de equipo', e))
+    .finally(() => {
+      corriendo.delete(db);
+      const sig = otraVuelta.get(db);
+      if (sig) { otraVuelta.delete(db); correrVuelta(db, sig); }
+    });
+}
+
 /**
- * Después de cada guardado del árbol en MW: espera 5 s (los guardados
- * seguidos en la MISMA base se juntan en uno solo, con el último árbol) y
- * actualiza los resúmenes de esa base. Nunca lanza: si algo falla, solo
- * console.warn.
+ * Después de cada guardado del árbol en MW: espera (ESPERA_MS, 60 s, en
+ * BRILLO; los guardados seguidos en la MISMA base se juntan en uno solo,
+ * con el último árbol) y actualiza los resúmenes de esa base. Nunca dos
+ * vueltas a la vez: si una ya corre, la nueva espera a que termine. Nunca
+ * lanza: si algo falla, solo console.warn. Sin `espera`, la fijada con
+ * usarEsperaResumenes (5 s si nadie la fijó).
  */
-export function programarResumenes(db: Firestore, textoArbol: string, trabajo: Trabajo = trabajoPorDefecto, espera = ESPERA_MS): void {
+let esperaActual = 5000;
+/** BRILLO fija la espera real (ESPERA_MS, 60 s) al arrancar; sin fijarla (pruebas) son 5 s, como antes. */
+export function usarEsperaResumenes(ms: number): void {
+  esperaActual = ms;
+}
+
+export function programarResumenes(db: Firestore, textoArbol: string, trabajo: Trabajo = trabajoPorDefecto, espera = esperaActual): void {
   try {
     const antes = pendientes.get(db);
     if (antes) clearTimeout(antes.reloj);
@@ -463,14 +272,50 @@ export function programarResumenes(db: Firestore, textoArbol: string, trabajo: T
       const p = pendientes.get(db);
       pendientes.delete(db);
       if (!p) return;
-      Promise.resolve()
-        .then(() => trabajo(db, leerMiembros(p.texto), registroParaCorrer(p.registrar)))
-        .catch(e => console.warn('No se pudieron actualizar los resúmenes de equipo', e));
+      correrVuelta(db, p);
     }, espera);
     // Quien registra ahora (o, si en este momento no hay nadie, quien ya estaba guardado).
-    pendientes.set(db, { texto: textoArbol, reloj, registrar: registroPorDefecto ?? antes?.registrar });
+    pendientes.set(db, { texto: textoArbol, reloj, trabajo, registrar: registroPorDefecto ?? antes?.registrar });
   } catch (e) {
     console.warn('No se pudieron programar los resúmenes de equipo', e);
+  }
+}
+
+/** Cómo se lee el árbol guardado (texto y updatedAt). Lo pone BRILLO con arbol/fuente.ts, el único que toca esos documentos. */
+export type LectorArbol = (db: Firestore) => Promise<{ texto: string; updatedAt: unknown } | null>;
+let lectorArbol: LectorArbol | null = null;
+export function usarLectorArbolResumenes(f: LectorArbol | null): void {
+  lectorArbol = f;
+}
+
+/** Marca de tiempo comparable (Timestamp de Firestore, {seconds}, texto o nada). */
+export function marcaTiempo(v: unknown): string {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  const t = v as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+  if (typeof t.toMillis === 'function') return String(t.toMillis());
+  if (typeof t.seconds === 'number') return String(t.seconds * 1000 + Math.floor((t.nanoseconds ?? 0) / 1e6));
+  return '';
+}
+
+/**
+ * Al abrir BRILLO (Admin y Encargado): recalcula UNA vez, y solo si el árbol
+ * es más nuevo que el último cálculo (el updatedAt del árbol guardado distinto
+ * de _arbolUpdatedAt en el mapa de hashes). Así no se pierde una vuelta si una
+ * caja se cerró antes de terminar. Corre por la misma cola (nunca dos a la vez).
+ */
+export async function revisarResumenesAlAbrir(db: Firestore, trabajo: Trabajo = trabajoPorDefecto, leer: LectorArbol | null = lectorArbol): Promise<boolean> {
+  try {
+    if (!leer) return false;
+    const [arbol, meta] = await Promise.all([leer(db), getDoc(doc(db, COL_RESUMEN_META, DOC_HASHES))]);
+    if (!arbol || !arbol.texto.trim()) return false;
+    const usado = meta.exists() ? String((meta.data() as Record<string, unknown>)[LLAVE_ARBOL_UPDATED] ?? '') : '';
+    if (marcaTiempo(arbol.updatedAt) === usado) return false;
+    correrVuelta(db, { texto: arbol.texto, trabajo, registrar: registroPorDefecto });
+    return true;
+  } catch (e) {
+    console.warn('Resúmenes de equipo: no se pudo revisar al abrir', e);
+    return false;
   }
 }
 
@@ -478,6 +323,8 @@ export function programarResumenes(db: Firestore, textoArbol: string, trabajo: T
 export function cancelarResumenesProgramados(): void {
   pendientes.forEach(p => clearTimeout(p.reloj));
   pendientes.clear();
+  otraVuelta.clear();
+  corriendo.clear();
 }
 
 /** Tipos de la Configuración que cambian rangos o comisiones (los que lee reglasPlan). */
@@ -500,4 +347,19 @@ export const registroConPerfil = (db: Firestore, perfil: PerfilUsuario, automati
   await (automatico ? sistema.setDoc : setDoc)(doc(db, 'auditoria', reg.id), reg);
 };
 
-const trabajoPorDefecto: Trabajo = (db, miembros, registrar) => actualizarResumenes(db, miembros, { registrar });
+/**
+ * El trabajo de segundo plano: con el árbol MÁS NUEVO guardado (si se puede
+ * leer con el lector de fuente.ts; si no, con el que se programó) y
+ * anotando su updatedAt como _arbolUpdatedAt. Cuentas en memoria (10 min).
+ */
+const trabajoPorDefecto: Trabajo = async (db, miembros, registrar) => {
+  let lista = miembros;
+  let arbolUpdatedAt: string | undefined;
+  try {
+    const d = lectorArbol ? await lectorArbol(db) : null;
+    if (d && d.texto.trim()) { lista = leerMiembros(d.texto); arbolUpdatedAt = marcaTiempo(d.updatedAt); }
+  } catch {
+    /* sin árbol guardado legible: se usa el programado */
+  }
+  return actualizarResumenes(db, lista, { registrar, arbolUpdatedAt, cuentasEnMemoria: true });
+};

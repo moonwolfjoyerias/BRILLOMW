@@ -1,6 +1,6 @@
 import { Miniatura } from './Miniatura';
 import { doc, getDoc, setDoc } from '../datos/firestore';
-import { useApartados } from '../apartados/acciones';
+import { useApartadosParaCaja } from '../apartados/acciones';
 import { bloqueadas, piezasEnApartado, textoPiezaEnApartado, type PiezaEnApartado } from '../apartados/enCaja';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_TARJETAS, leerCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta } from '../tarjetas/modelo';
@@ -143,8 +143,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   // Pagos de la página que el equipo mandó a esta caja: el cajero termina la venta y el ticket.
   const pedidosPagados = usePedidosPagados(db);
   // Piezas que están en un apartado: no se cobran dos veces (ver apartados/enCaja.ts).
-  const apartadosCaja = useApartados(db);
-  const ventanasCaja = apartadosCaja.estado === 'listo' ? apartadosCaja.ventanas : [];
+  // Solo las ventanas abiertas y las de pedidos sin entregar (no toda la colección).
+  const ventanasCaja = useApartadosParaCaja(db, pedidosPagados.estado === 'listo' ? pedidosPagados.pedidos : null);
   const enApartado = (lineas: typeof carrito) => piezasEnApartado(lineas, cliente.tipo !== 'publico' ? cliente.personaId : null, ventanasCaja, pedidosPagados.estado === 'listo' ? pedidosPagados.pedidos : []);
   const [autorizadas, setAutorizadas] = useState<Set<string>>(new Set());
   const [bloqueo, setBloqueo] = useState<PiezaEnApartado[] | null>(null);

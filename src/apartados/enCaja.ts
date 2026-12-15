@@ -10,8 +10,23 @@
 import type { Ventana } from './modelo';
 import type { PedidoPagado } from '../pedidos/pagados';
 
-const VENTANA_ABIERTA = ['pendiente_deposito', 'pendiente_aprobacion', 'activa'];
+/** Ventanas abiertas: sus piezas activas están "en apartado". La caja solo escucha estas (useApartadosParaCaja). */
+export const VENTANA_ABIERTA = ['pendiente_deposito', 'pendiente_aprobacion', 'activa'];
 const PEDIDO_TERMINADO = ['entregado', 'cancelado', 'vencido'];
+
+/**
+ * Ventanas que la caja tiene que leer aparte (no vinieron en la consulta de
+ * abiertas): las de pedidos de apartado sin entregar, porque sus piezas
+ * liquidadas siguen "en apartado" aunque la ventana ya esté cerrada.
+ */
+export function idsVentanasSinEntregar(pedidos: Pick<PedidoPagado, 'origen' | 'ventanaId' | 'estado'>[], yaTraidas: ReadonlySet<string>): string[] {
+  const ids = new Set<string>();
+  for (const p of pedidos) {
+    if (p.origen !== 'apartado' || !p.ventanaId || PEDIDO_TERMINADO.includes(p.estado) || yaTraidas.has(p.ventanaId)) continue;
+    ids.add(p.ventanaId);
+  }
+  return [...ids].sort();
+}
 
 export interface PiezaEnApartado {
   /** Clave de la línea del carrito (productoId|varianteId). */

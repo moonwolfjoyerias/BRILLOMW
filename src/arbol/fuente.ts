@@ -188,13 +188,25 @@ export async function modificarArbol(
     return texto;
   });
   // Resúmenes por persona para el portal (resumenEquipo/): en segundo plano,
-  // con espera de 5 s para juntar guardados seguidos. Nunca lanza: si falla,
+  // con espera (60 s en BRILLO) para juntar guardados seguidos. Nunca lanza: si falla,
   // el árbol ya quedó guardado. Solo con la base real (`db`, donde están
   // personas/ y lee el portal); con otras conexiones (pruebas) no se programa.
   if (escrito !== null && c.mw === db) {
     try { programarResumenes(db, escrito); } catch (e) { console.warn('Resúmenes de equipo', e); }
   }
   return { escrito: escrito !== null };
+}
+
+/** El árbol guardado (texto y updatedAt) para los resúmenes de equipo; null si no hay. Nunca lanza. */
+export async function leerArbolParaResumenes(c: Conexiones = conexionesBrillo()): Promise<{ texto: string; updatedAt: unknown } | null> {
+  try {
+    const s = await getDoc(refArbol(c));
+    if (!s.exists()) return null;
+    const d = s.data() as { value?: unknown; updatedAt?: unknown };
+    return typeof d.value === 'string' ? { texto: d.value, updatedAt: d.updatedAt ?? null } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
