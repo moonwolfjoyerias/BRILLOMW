@@ -338,6 +338,8 @@ export function agregarExcedente(
   if (d.metodo === 'transferencia' && !d.referencia) return { ok: false, error: 'La referencia es obligatoria para una transferencia.' };
   const v = copia(ventana);
   fijarDeposito(v, Number(v.depositoApartadoDisponible || 0) + m);
+  // Lo que vino de su saldo a favor (ya se descontó del saldo): al aplicarlo a sus piezas se marca como saldo a favor.
+  if (d.metodo === 'saldo_favor') v.excedenteConSaldo = r2(Number(ventana.excedenteConSaldo || 0) + m);
   v.auditoria.push(historial(`Excedente de depósito agregado: $${m} (${NOMBRE_METODO[d.metodo] ?? d.metodo}${d.referencia ? ` — referencia ${d.referencia}` : ''})`, usuario, ahora));
   return {
     ok: true,
@@ -401,30 +403,55 @@ export function aprobarVip(ventana: Ventana, usuario: string, ahora = new Date()
   };
 }
 
-export function aplicarExcedente(ventana: Ventana, usuario: string, ahora = new Date()): Resultado {
+export interface AsignacionExcedente { pieza: Pieza; monto: number; deSaldo: number }
+
+/**
+ * A qué piezas va el excedente y cuánto, en el mismo orden en que se aplica.
+ * `excluir`: piezas que quien lo aplica quitó de la lista. `deSaldo` es la
+ * parte que vino de su saldo a favor (se registra con ese método).
+ */
+export function planExcedente(v: Ventana, excluir: string[] = []): { asignaciones: AsignacionExcedente[]; aplicado: number; restante: number } {
+  const disponible = Number(v.depositoExcedente || 0);
+  let restante = disponible;
+  let saldoRestante = v.metodoDeposito === 'saldo_favor' ? disponible : Math.min(disponible, Number(v.excedenteConSaldo || 0));
+  const asignaciones: AsignacionExcedente[] = [];
+  for (const p of piezasActivas(v).filter(x => x.saldo > 0 && !excluir.includes(x.id))) {
+    if (restante <= 0) break;
+    const monto = r2(Math.min(restante, p.saldo));
+    const deSaldo = r2(Math.min(monto, saldoRestante));
+    asignaciones.push({ pieza: p, monto, deSaldo });
+    restante = r2(restante - monto);
+    saldoRestante = r2(saldoRestante - deSaldo);
+  }
+  return { asignaciones, aplicado: r2(disponible - restante), restante };
+}
+
+export function aplicarExcedente(ventana: Ventana, usuario: string, ahora = new Date(), excluir: string[] = []): Resultado {
   const disponible = Number(ventana.depositoExcedente || 0);
   if (disponible <= 0) return { ok: false, error: 'No hay excedente de depósito disponible para aplicar.' };
   const v = copia(ventana);
-  const conSaldo = piezasActivas(v).filter(p => p.saldo > 0);
-  if (!conSaldo.length) return { ok: false, error: 'No hay saldo pendiente en piezas activas para aplicar el excedente.' };
-  let restante = disponible;
+  const plan = planExcedente(v, excluir);
+  if (!plan.asignaciones.length) return { ok: false, error: excluir.length ? 'Quitaste todas las piezas: elige al menos una para aplicar el excedente.' : 'No hay saldo pendiente en piezas activas para aplicar el excedente.' };
   const fecha = ahoraISO(ahora);
-  for (const p of conSaldo) {
-    if (restante <= 0) break;
-    const aplicado = Math.min(restante, p.saldo);
-    p.pagos.push({ monto: aplicado, tipo: 'excedente_aplicado', metodo: ventana.metodoDeposito === 'saldo_favor' ? 'saldo_favor' : null, referencia: null, fecha });
-    p.saldo -= aplicado;
-    restante -= aplicado;
+  let saldoUsado = 0;
+  for (const a of plan.asignaciones) {
+    const p = v.apartados.find(x => x.id === a.pieza.id)!;
+    if (a.deSaldo > 0) p.pagos.push({ monto: a.deSaldo, tipo: 'excedente_aplicado', metodo: 'saldo_favor', referencia: null, fecha });
+    if (a.monto - a.deSaldo > 0.001) p.pagos.push({ monto: r2(a.monto - a.deSaldo), tipo: 'excedente_aplicado', metodo: null, referencia: null, fecha });
+    p.saldo = r2(p.saldo - a.monto);
+    saldoUsado = r2(saldoUsado + a.deSaldo);
   }
-  const aplicadoTotal = disponible - restante;
-  v.depositoExcedente = restante;
+  v.depositoExcedente = plan.restante;
   v.depositoApartadoDisponible = v.depositoPiso + v.depositoExcedente;
+  if (v.excedenteConSaldo) v.excedenteConSaldo = Math.max(0, r2(Number(v.excedenteConSaldo) - saldoUsado));
+  const detalle = plan.asignaciones.map(a => a.pieza.producto + ' $' + a.monto).join(', ');
+  const n = plan.asignaciones.length;
   v.auditoria.push(historial(
-    `Excedente de depósito aplicado: $${aplicadoTotal} a saldo pendiente` + (restante > 0 ? ` ($${restante} sin aplicar — ya no quedó saldo pendiente)` : ''),
+    'Excedente de depósito aplicado: $' + plan.aplicado + ' a ' + n + ' pieza' + (n === 1 ? '' : 's') + ' (' + detalle + ')' + (plan.restante > 0 ? ' — $' + plan.restante + ' sin aplicar' : ''),
     usuario,
     ahora
   ));
-  return { ok: true, ventana: v, efectos: { actividad: { accion: 'aplicar_excedente_deposito', descripcion: `Excedente de depósito de ${v.usuarioNombre} aplicado: $${aplicadoTotal}` } } };
+  return { ok: true, ventana: v, efectos: { actividad: { accion: 'aplicar_excedente_deposito', descripcion: 'Excedente de depósito de ' + v.usuarioNombre + ' aplicado: $' + plan.aplicado } } };
 }
 
 // ------------------------------------------------------------ liquidar
@@ -447,6 +474,21 @@ export function calcularLiquidar(v: Ventana, idsElegidos: string[], decision: 'a
   const hayDeposito = cubreTodo && v.depositoApartadoDisponible > 0;
   const monto = hayDeposito && decision === 'aplicar' ? Math.max(0, r2(total - v.depositoApartadoDisponible)) : total;
   return { seleccionadas, total, cubreTodo, hayDeposito, monto };
+}
+
+/**
+ * Las piezas elegidas ya están en $0 y lo pagado vino de su saldo a favor:
+ * antes de liquidar hay que revisar que no se hayan cobrado también en caja
+ * (sería un cobro doble y contaría doble para Plan MW).
+ */
+export function avisoLiquidarEnCero(v: Ventana, idsElegidos: string[]): string | null {
+  const sel = piezasActivas(v).filter(p => idsElegidos.includes(p.id));
+  if (!sel.length || sel.some(p => p.saldo > 0.001)) return null;
+  const conSaldo = v.metodoDeposito === 'saldo_favor' || Number(v.depositoConSaldo || 0) > 0 || Number(v.excedenteConSaldo || 0) > 0
+    || sel.some(p => p.pagos.some(x => x.metodo === 'saldo_favor'));
+  if (!conSaldo) return null;
+  const quien = sel.length === 1 ? 'Esta pieza ya está pagada' : 'Estas ' + sel.length + ' piezas ya están pagadas';
+  return quien + ' ($0 por cobrar) con su saldo a favor. Antes de liquidar, revisa que no se hayan cobrado también en caja: si ya se cobraron ahí, sería un cobro doble y contaría doble para Plan MW.';
 }
 
 /**

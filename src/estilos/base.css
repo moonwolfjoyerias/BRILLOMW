@@ -2214,6 +2214,18 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 /* Índice del catálogo → Reparar fotos: la lista se desplaza; el resumen y el botón quedan a la vista. */
 .lista-reparar { max-height: 45vh; overflow-y: auto; }
 
+/* Apartados sin doble cobro */
+.reparto-excedente { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.reparto-excedente li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--mw-border); border-radius: 8px; }
+.reparto-excedente .re-nombre { flex: 1; min-width: 0; }
+.reparto-excedente .re-monto { color: var(--mw-purple); font-variant-numeric: tabular-nums; }
+.reparto-excedente li.fuera { opacity: 0.6; background: var(--fondo-suave); }
+.reparto-excedente li.fuera .re-monto { color: var(--mw-text-muted); }
+.aviso-doble-cobro { background: var(--mw-gold-soft); color: var(--alerta); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.aviso-doble-cobro p { margin: 0 0 6px; }
+.aviso-doble-cobro .check { white-space: normal; color: var(--mw-text); font-weight: 600; }
+.piezas-en-apartado { margin: 0 0 8px; padding-left: 18px; color: var(--danger); font-weight: 600; }
+
 /* Correcciones de Administración en apartados */
 .cambios-correccion { list-style: none; margin: 4px 0 12px; padding: 12px 14px; background: var(--mw-lilac-soft); border-radius: 8px; display: grid; gap: 6px; }
 .cambios-correccion strong { color: var(--mw-purple); font-variant-numeric: tabular-nums; }
