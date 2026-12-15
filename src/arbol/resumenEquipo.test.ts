@@ -66,6 +66,8 @@ import {
   HASH_VACIO,
   programarResumenes,
   recortarSiEsGrande,
+  bytesDe,
+  MAX_BYTES,
   SIN_CUENTA,
   type CuentaResumen,
   type ResumenEquipo
@@ -132,7 +134,7 @@ describe('armarResumenes', () => {
 
   it('emprendedora sin equipo: solo sus datos y miLider (con el nombre de la CUENTA de su líder)', () => {
     const emma = de(armarResumenes(arbol(), cuentas(), HOY), 'c-emma');
-    expect(emma).toMatchObject({ personaId: 'c-emma', nombre: 'Emma Cuenta', version: 1, actualizado: HOY.toISOString(), miLider: { nombre: 'Lía Cuenta' } });
+    expect(emma).toMatchObject({ personaId: 'c-emma', nombre: 'Emma Cuenta', version: 2, actualizado: HOY.toISOString(), miLider: { nombre: 'Lía Cuenta' } });
     expect(Object.keys(emma.miLider!)).toEqual(['nombre']);
     expect(emma.equipo).toBeUndefined();
     expect(emma.meses.map(m => m.mes)).toEqual([DIC, NOV]);
@@ -226,6 +228,131 @@ describe('armarResumenes', () => {
   });
 });
 
+describe('arbol (versión 2): su pedazo del árbol para el portal', () => {
+  /** Lía con datos que NUNCA deben salir en el resumen. */
+  function arbolConPrivados(): Miembro[] {
+    return arbol().map(m => ({
+      ...m,
+      clientCode: `CC-${m.id}`,
+      ticketNumber: `T-${m.id}`,
+      joinedAt: '2025-01-01',
+      telefono: '5559999999',
+      phone: '5558888888',
+      correo: `${m.id}@correo.com`,
+      email: `${m.id}@email.com`,
+      viewPassword: `pw-${m.id}`
+    }));
+  }
+
+  it('trae solo a ella y su subárbol (ni su línea de arriba ni otras ramas)', () => {
+    const lia = de(armarResumenes(arbol(), cuentas(), HOY), 'c-lia');
+    const ids = lia.arbol.map(p => p.id);
+    expect(ids[0]).toBe('L');
+    expect([...ids].sort()).toEqual(['E', 'L', ...[1, 2, 3, 4, 5, 6].flatMap(i => [`d${i}`, `d${i}n`])].sort());
+    expect(ids).not.toContain('R');                      // su líder
+    expect(ids).not.toContain('X');                      // otra rama
+
+    // Una directa: solo ella y su nieta.
+    expect(de(armarResumenes(arbol(), cuentas(), HOY), 'c-d2').arbol.map(p => p.id)).toEqual(['d2', 'd2n']);
+  });
+
+  it('su leaderId es null (es la raíz); los demás conservan su líder', () => {
+    const lia = de(armarResumenes(arbol(), cuentas(), HOY), 'c-lia');
+    expect(lia.arbol[0]).toMatchObject({ id: 'L', leaderId: null });
+    expect(lia.arbol.filter(p => p.leaderId === null)).toHaveLength(1);
+    expect(lia.arbol.find(p => p.id === 'd3n')!.leaderId).toBe('d3');
+    expect(lia.arbol.find(p => p.id === 'd3')!.leaderId).toBe('L');
+  });
+
+  it('nombre de la cuenta (o "Sin cuenta"), portalPersonaId solo con cuenta, puntos {p1, p2} hasta el mes actual, manualRank solo si tiene', () => {
+    const l = arbol();
+    const d1 = l.find(m => m.id === 'd1')!;
+    d1.manualRank = { [NOV]: 'oro' };
+    d1.pointsHistory = { ...d1.pointsHistory, [NOV]: { p1: 2000, p2: 2000, extra: 'x' } as never, '2027-01': { p1: 9, p2: 9 } };
+    const lia = de(armarResumenes(l, cuentas(), HOY), 'c-lia');
+    const p = (id: string) => lia.arbol.find(x => x.id === id)!;
+
+    expect(p('d1')).toEqual({
+      id: 'd1', leaderId: 'L', fullName: 'Directa Cuenta 1', portalPersonaId: 'c-d1',
+      pointsHistory: { [NOV]: { p1: 2000, p2: 2000 }, [DIC]: { p1: 1000, p2: null } },
+      manualRank: { [NOV]: 'oro' }
+    });
+    expect(p('d6')).toEqual({ id: 'd6', leaderId: 'L', fullName: SIN_CUENTA, pointsHistory: pts(2000) });
+    expect(p('d1n').fullName).toBe(SIN_CUENTA);
+    expect(p('d1n')).not.toHaveProperty('portalPersonaId');
+    expect(p('L')).not.toHaveProperty('manualRank');
+    expect(p('L').fullName).toBe('Lía Cuenta');
+  });
+
+  it('no trae teléfono, correo, viewPassword, clientCode, ticketNumber ni joinedAt', () => {
+    const rs = armarResumenes(arbolConPrivados(), cuentas(), HOY);
+    for (const r of rs) {
+      for (const p of r.arbol) expect(Object.keys(p).sort()).toEqual(expect.arrayContaining(['fullName', 'id', 'leaderId', 'pointsHistory']));
+      for (const p of r.arbol) for (const k of Object.keys(p)) expect(['id', 'leaderId', 'fullName', 'portalPersonaId', 'pointsHistory', 'manualRank']).toContain(k);
+      const texto = JSON.stringify(r.arbol);
+      for (const prohibido of ['telefono', 'phone', 'correo', 'email', 'viewPassword', 'pw-', 'clientCode', 'CC-', 'ticketNumber', 'joinedAt', '555']) expect(texto).not.toContain(prohibido);
+    }
+  });
+
+  it('una persona sin equipo trae arbol con 1 elemento (ella misma)', () => {
+    const emma = de(armarResumenes(arbol(), cuentas(), HOY), 'c-emma');
+    expect(emma.equipo).toBeUndefined();
+    expect(emma.arbol).toEqual([{ id: 'E', leaderId: null, fullName: 'Emma Cuenta', portalPersonaId: 'c-emma', pointsHistory: { [NOV]: { p1: 800, p2: 300 } } }]);
+  });
+
+  it('versión 2 y el resumen vacío trae arbol: []', async () => {
+    expect(armarResumenes(arbol(), cuentas(), HOY).every(r => r.version === 2)).toBe(true);
+    falsa.docs.set(`${COL_RESUMEN_META}/hashes`, { 'c-se-fue': 'abc' });
+    await escribirResumenes(db, [], { ahora: 'AHORA' });
+    expect(falsa.docs.get(`${COL_RESUMEN}/c-se-fue`)).toMatchObject({ version: 2, arbol: [], sinDatos: true });
+  });
+
+  /** Raíz + n personas, cada una con 36 meses de puntos (2024-01 … 2026-12). */
+  function arbolGrande(n: number, conEquipo: boolean): ResumenEquipo {
+    const meses36 = Array.from({ length: 36 }, (_, i) => `${2024 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`);
+    const ph = Object.fromEntries(meses36.map(mk => [mk, { p1: 1234, p2: 1234 }]));
+    const mesesEquipo = Array.from({ length: 6 }, (_, i) => ({ mes: `2026-${String(12 - i).padStart(2, '0')}`, p1: 1, p2: 1, activa: false, calificada: { p1: false, p2: false } }));
+    return {
+      personaId: 'c-grande', nombre: 'Líder Grande', version: 2, actualizado: HOY.toISOString(), miLider: null, meses: [],
+      arbol: [
+        { id: 'G', leaderId: null, fullName: 'Líder Grande', portalPersonaId: 'c-grande', pointsHistory: ph, manualRank: { '2024-03': 'plata', [NOV]: 'oro' } },
+        ...Array.from({ length: n }, (_, i) => ({ id: `g${i}`, leaderId: 'G', fullName: SIN_CUENTA, pointsHistory: ph }))
+      ],
+      ...(conEquipo ? { equipo: Array.from({ length: n }, (_, i) => ({ nombre: `Integrante con nombre largo ${i}`, linea: 1, lider: 'Líder Grande', meses: mesesEquipo })) } : {})
+    };
+  }
+
+  it('recorte: si pasa de 800 KB, primero el arbol queda con los últimos 6 meses (manualRank completo) y el equipo no se toca', () => {
+    const grande = arbolGrande(600, true);
+    expect(bytesDe(grande)).toBeGreaterThan(MAX_BYTES);
+    const { resumen, recortado } = recortarSiEsGrande(grande);
+    expect(recortado).toBe(true);
+    expect(bytesDe(resumen)).toBeLessThanOrEqual(MAX_BYTES);
+    expect(resumen.arbolRecortado).toEqual({ meses: 6 });
+    for (const p of resumen.arbol) expect(Object.keys(p.pointsHistory)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', NOV, DIC]);
+    expect(resumen.arbol[0].manualRank).toEqual({ '2024-03': 'plata', [NOV]: 'oro' });
+    expect(resumen.equipoRecortado).toBeUndefined();
+    expect(resumen.equipo![0].meses).toHaveLength(6);
+    // No cambia el original.
+    expect(Object.keys(grande.arbol[1].pointsHistory)).toHaveLength(36);
+  });
+
+  it('recorte: si con 6 meses en el arbol aún no cabe, después el equipo queda con 3 meses', () => {
+    const { resumen, recortado } = recortarSiEsGrande(arbolGrande(1000, true));
+    expect(bytesDe(resumen)).toBeLessThanOrEqual(MAX_BYTES);
+    expect(recortado).toBe(true);
+    expect(resumen.arbolRecortado).toEqual({ meses: 6 });
+    expect(Object.keys(resumen.arbol[5].pointsHistory)).toHaveLength(6);
+    expect(resumen.equipoRecortado).toEqual({ meses: 3 });
+    expect(resumen.equipo![0].meses).toHaveLength(3);
+  });
+
+  it('recorte: si cabe, no se toca nada', () => {
+    const chica = arbolGrande(10, true);
+    expect(recortarSiEsGrande(chica)).toEqual({ resumen: chica, recortado: false });
+  });
+});
+
 describe('escribir solo lo que cambió', () => {
   it('la primera vez escribe todos; después, solo los que cambian de hash', async () => {
     const l = arbol();
@@ -249,7 +376,7 @@ describe('escribir solo lo que cambió', () => {
   });
 
   it('lotes de máximo 400', async () => {
-    const muchos: ResumenEquipo[] = Array.from({ length: 950 }, (_, i) => ({ personaId: `p${i}`, nombre: `P${i}`, version: 1, actualizado: 'x', miLider: null, meses: [] }));
+    const muchos: ResumenEquipo[] = Array.from({ length: 950 }, (_, i) => ({ personaId: `p${i}`, nombre: `P${i}`, version: 2, actualizado: 'x', miLider: null, meses: [], arbol: [] }));
     await escribirResumenes(db, muchos);
     expect(falsa.lotes).toEqual([400, 400, 150]);
   });
@@ -261,7 +388,7 @@ describe('escribir solo lo que cambió', () => {
   });
 
   it('cada lote lleva sus hashes: si falla el 2.º, el 1.º queda completo y al reintentar solo va lo que faltó (Codex P2)', async () => {
-    const muchos: ResumenEquipo[] = Array.from({ length: 950 }, (_, i) => ({ personaId: `p${i}`, nombre: `P${i}`, version: 1, actualizado: 'x', miLider: null, meses: [] }));
+    const muchos: ResumenEquipo[] = Array.from({ length: 950 }, (_, i) => ({ personaId: `p${i}`, nombre: `P${i}`, version: 2, actualizado: 'x', miLider: null, meses: [], arbol: [] }));
     falsa.fallaLoteNumero = 1;
     await expect(escribirResumenes(db, muchos)).rejects.toThrow();
     const hashes = falsa.docs.get('resumenEquipoMeta/hashes')!;
@@ -284,7 +411,7 @@ describe('escribir solo lo que cambió', () => {
     const r = await escribirResumenes(db, armarResumenes(sinEmma, cuentas(), HOY), { ahora: 'AHORA' });
     expect(r.vaciados).toBe(2);
     for (const id of ['c-lia', 'c-emma']) {
-      expect(falsa.docs.get(`resumenEquipo/${id}`)).toEqual({ personaId: id, nombre: '', version: 1, actualizado: 'AHORA', miLider: null, meses: [], sinDatos: true });
+      expect(falsa.docs.get(`resumenEquipo/${id}`)).toEqual({ personaId: id, nombre: '', version: 2, actualizado: 'AHORA', miLider: null, meses: [], arbol: [], sinDatos: true });
       expect(falsa.docs.get('resumenEquipoMeta/hashes')).not.toHaveProperty(id);   // su llave sale del mapa (Codex P2)
     }
     // La siguiente vez ya no se vuelven a escribir.
@@ -335,7 +462,7 @@ describe('escribir solo lo que cambió', () => {
   it('si pasaría de 800 KB: el equipo queda con los últimos 3 meses y se anota en Actividad', async () => {
     const meses = Array.from({ length: 6 }, (_, i) => ({ mes: `2026-0${i + 1}`, p1: 1, p2: 1, activa: false, calificada: { p1: false, p2: false } }));
     const grande: ResumenEquipo = {
-      personaId: 'c-grande', nombre: 'Líder Grande', version: 1, actualizado: 'x', miLider: null, meses: [],
+      personaId: 'c-grande', nombre: 'Líder Grande', version: 2, actualizado: 'x', miLider: null, meses: [], arbol: [],
       equipo: Array.from({ length: 4000 }, (_, i) => ({ nombre: `Integrante con nombre largo ${i}`, linea: 2, lider: 'Alguien', meses }))
     };
     const { resumen, recortado } = recortarSiEsGrande(grande);
