@@ -1,6 +1,9 @@
 // Apartados: el MISMO panel que Staff, Encargado y Admin tienen en la
 // página (portal/*/…-apartados.html), sobre las mismas ventanas en
 // Firestore. Lo que se haga aquí se ve al instante en la página y al revés.
+import { BotonCamara } from '../escaner/EscanerQR';
+import { sonar } from '../caja/sonidos';
+import { resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA } from '../apartados/escanear';
 import { CreditosApartados } from './CorreccionesApartados';
 import { Miniatura } from './Miniatura';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -762,6 +765,7 @@ function NuevaVentana({
   const [productoId, setProductoId] = useState('');
   const [varianteId, setVarianteId] = useState('');
   const [precio, setPrecio] = useState('');
+  const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
 
   const sugerencias = persona ? [] : buscarPersonas(personas, nombre, 6);
@@ -792,6 +796,27 @@ function NuevaVentana({
     const vs = p ? p.variantes.filter(v => v.stock > 0) : [];
     setVarianteId(vs.length === 1 ? vs[0].id : '');
     setPrecio(p ? String(precioMayoreo(p)) : '');
+  }
+
+  // Código leído con la cámara o con el lector de mano (Enter en el buscador), como en la Caja.
+  function alEscanearPieza(texto: string) {
+    if (!texto.trim()) return;
+    const r = resolverCodigoApartado(productos, texto);
+    if (r.tipo === 'encontrado') {
+      elegirProducto(r.producto.id);
+      if (r.varianteId) setVarianteId(r.varianteId);
+      setQProducto('');
+      setAvisoCodigo(null);
+      return;
+    }
+    sonar('error');
+    if (r.tipo === 'sin_existencia') {
+      setQProducto('');
+      setAvisoCodigo(TEXTO_SIN_EXISTENCIA);
+    } else {
+      setQProducto(r.codigo);
+      setAvisoCodigo(TEXTO_NO_ENCONTRADO);
+    }
   }
 
   function guardar(e: FormEvent) {
@@ -878,10 +903,23 @@ function NuevaVentana({
           </select>
         </label>
       </div>
-      <label className="campo">
+      <div className="campo">
         <span>Producto *</span>
-        <input type="search" value={qProducto} onChange={e => setQProducto(e.target.value)} placeholder="Buscar por nombre o código" aria-label="Buscar producto" />
-      </label>
+        <div className="buscar-con-camara">
+          <input
+            type="search"
+            value={qProducto}
+            onChange={e => { setQProducto(e.target.value); setAvisoCodigo(null); }}
+            // El lector de mano termina con Enter: solo busca el código, nunca envía la ventana.
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); alEscanearPieza(qProducto); } }}
+            placeholder="Buscar por nombre o código"
+            aria-label="Buscar producto"
+            enterKeyHint="search"
+          />
+          <BotonCamara titulo="Escanear pieza" etiqueta="📷 Escanear" onCodigo={alEscanearPieza} />
+        </div>
+      </div>
+      {avisoCodigo && <p className="error" role="alert">{avisoCodigo}</p>}
       <select value={productoId} onChange={e => elegirProducto(e.target.value)} aria-label="Producto">
         <option value="">Selecciona un producto…</option>
         {producto && !disponibles.includes(producto) && <option value={producto.id}>{producto.nombre}</option>}
@@ -889,6 +927,16 @@ function NuevaVentana({
           <option key={p.id} value={p.id}>{p.nombre}{p.codigo ? ` (${p.codigo})` : ''} — {dinero(precioMayoreo(p))}</option>
         ))}
       </select>
+      {producto && (() => {
+        const v = producto.variantes.find(x => x.id === varianteId);
+        const propio = v?.codigo && v.codigo !== producto.codigo ? v.codigo : '';
+        return (producto.codigo || propio) ? (
+          <p className="muted small codigo-elegido">
+            {producto.codigo && <>Código: {producto.codigo}</>}
+            {propio && <>{producto.codigo ? ' · ' : ''}Código de la variante: {propio}</>}
+          </p>
+        ) : null;
+      })()}
       <div className="rejilla-form dos">
         <label className="campo">
           <span>Variante (color / talla) *</span>
