@@ -2244,3 +2244,44 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .buscar-con-camara input { flex: 1; min-width: 0; }
 .buscar-con-camara .btn { flex: none; white-space: nowrap; }
 .codigo-elegido { margin: 4px 0 0; }
+
+/* ------------------------------------------------------------ Avisar piezas nuevas / link para apartar */
+.avisar-controles { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-bottom: 16px; }
+.avisar-controles select { min-width: 0; }
+.avisar-elegidas, .avisar-previa, .avisar-historial { background: var(--surface); border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
+.avisar-elegidas h2, .avisar-previa h2, .avisar-historial h2 { font-size: 1.05rem; margin: 0 0 10px; display: flex; align-items: center; gap: 10px; }
+.avisar-orden { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.avisar-orden li { display: grid; grid-template-columns: 28px 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.avisar-num { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--mw-purple); color: #fff; font-size: .8rem; font-weight: 600; }
+.avisar-mini { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--mw-lilac-soft); display: block; }
+.avisar-nombre { display: flex; flex-direction: column; min-width: 0; }
+.avisar-nombre strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avisar-mover { display: flex; gap: 4px; }
+.avisar-botones { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.avisar-botones .btn { min-height: 44px; }
+.avisar-costo { margin: 0 0 12px; }
+.avisar-grid { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.avisar-pieza { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px; border: 2px solid var(--mw-border); border-radius: var(--radius); background: var(--surface); color: inherit; font: inherit; cursor: pointer; position: relative; }
+.avisar-pieza:hover:not(:disabled) { border-color: var(--mw-lilac); }
+.avisar-pieza.marcada { border-color: var(--mw-purple); background: var(--mw-lilac-soft); }
+.avisar-pieza:disabled { cursor: not-allowed; opacity: .6; }
+.avisar-pieza .chip { position: absolute; top: 12px; left: 12px; }
+.avisar-foto { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--mw-lilac-soft); display: block; margin-bottom: 4px; }
+.avisar-sin-foto { font-size: .78rem; color: var(--alerta); }
+/* Vista previa con forma de chat de WhatsApp. */
+.wa-burbuja { background: #efeae2; border-radius: 12px; padding: 14px; }
+.wa-texto { white-space: pre-line; background: #fff; color: #111b21; border-radius: 0 10px 10px 10px; padding: 10px 12px; margin: 0 0 10px; max-width: 420px; font-size: .92rem; line-height: 1.45; }
+.wa-carrusel { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
+.wa-tarjeta { flex: 0 0 210px; background: #fff; color: #111b21; border-radius: 10px; overflow: hidden; scroll-snap-align: start; display: flex; flex-direction: column; }
+.wa-foto { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #ddd; }
+.wa-tarjeta p { white-space: pre-line; font-size: .85rem; margin: 8px 10px; flex: 1; }
+.wa-boton { border-top: 1px solid #e9edef; text-align: center; color: #027eb5; padding: 9px; font-weight: 500; font-size: .9rem; }
+.link-apartar-persona { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; background: var(--mw-lilac-soft); border-radius: 10px; margin-bottom: 14px; }
+.link-apartar-resultados { list-style: none; margin: -6px 0 14px; padding: 0; border: 1px solid var(--mw-border); border-radius: 10px; overflow: hidden; }
+.link-apartar-resultados button { width: 100%; display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--surface); border: 0; border-bottom: 1px solid var(--mw-border); color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 44px; }
+.link-apartar-resultados li:last-child button { border-bottom: 0; }
+.link-apartar-resultados button:hover { background: var(--mw-lilac-soft); }
+.link-apartar-mensaje { white-space: pre-line; background: #efeae2; color: #111b21; border-radius: 10px; padding: 12px 14px; font-size: .92rem; line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; }
+.link-apartar-botones { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-bottom: 18px; }
+.link-apartar-botones .btn { min-height: 44px; }
+@media (max-width: 640px) { .avisar-orden li { grid-template-columns: 26px 40px minmax(0, 1fr); } .avisar-mover { grid-column: 1 / -1; justify-content: flex-end; } }
