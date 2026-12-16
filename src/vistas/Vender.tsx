@@ -52,7 +52,6 @@ import {
   TIPOS_SERVICIO,
   type TipoServicio,
   precioUnitario,
-  validarPagos,
   type ClienteVenta,
   type LineaCarrito,
   type MetodoPago,
@@ -65,7 +64,8 @@ import { aplicarPreciosVigentesAlCarrito, type PrecioDesactualizado } from '../v
 import { ModalComisionVenta, ResumenComisionVenta } from './ComisionVenta';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
-import { aplicarCreditos, pagosDeCreditos, piezasPorRegresar, valorCambio } from '../venta/cambios';
+import { aplicarCreditos, piezasPorRegresar, valorCambio } from '../venta/cambios';
+import { armarCobro, creditosDelCobro, errorSaldoParcial, maximoSaldo } from '../venta/cobroSaldo';
 import { RegresarInventarioModal, usePorRegresar } from './RegresarInventario';
 import { guardarCambio, leerVenta, useCambiosAbiertos, useSaldoAFavor } from '../venta/accionesVenta';
 import { CambioFisicoModal, CambiosAbiertosModal, GarantiaModal, TicketPresupuesto, TicketVerificacion } from './CajaExtras';
@@ -1164,11 +1164,19 @@ function Cobro({
   const [comentarios, setComentarios] = useState('');
   const [excedenteASaldo, setExcedenteASaldo] = useState(false);
   const [usarSaldo, setUsarSaldo] = useState(saldo > 0);
+  // Cuánto usar del saldo (una parte, si quieren): por omisión, todo lo que se puede.
+  const maxSaldo = maximoSaldo(totalVenta, aFavor, saldo);
+  const [montoSaldo, setMontoSaldo] = useState(() => (saldo > 0 ? String(maxSaldo) : ''));
   // El saldo puede llegar después de abrir el cobro: mientras el cajero no
-  // toque la casilla, sigue al saldo (antes se quedaba sin marcar).
+  // toque la casilla ni el monto, sigue al saldo (antes se quedaba sin marcar).
   const tocoSaldo = useRef(false);
-  useEffect(() => { if (!tocoSaldo.current) setUsarSaldo(saldo > 0); }, [saldo]);
-  const creditos = aplicarCreditos(totalVenta, aFavor, saldo, usarSaldo);
+  useEffect(() => {
+    if (tocoSaldo.current) return;
+    setUsarSaldo(saldo > 0);
+    setMontoSaldo(saldo > 0 ? String(maximoSaldo(totalVenta, aFavor, saldo)) : '');
+  }, [saldo, totalVenta, aFavor]);
+  const creditos = creditosDelCobro({ totalVenta, aFavor, saldo, usarSaldo, montoSaldo });
+  const errorSaldo = usarSaldo && saldo > 0 ? errorSaldoParcial(montoSaldo, maxSaldo) : null;
   // Lo que falta después del cambio físico y el saldo: es lo que se cobra en dinero.
   const total = creditos.porPagar;
   const [filas, setFilas] = useState<{ metodo: MetodoPago; monto: string; referencia: string }[]>([
@@ -1193,14 +1201,12 @@ function Cobro({
   async function confirmar(e: FormEvent) {
     e.preventDefault();
     if (!montosValidos) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
-    const guardar = excedenteASaldo && puedeGuardarSaldo && diferencia > 0;
-    const r = validarPagos(total, capturados, guardar);
+    // Mismo armado de siempre (cambio físico, saldo y demás pagos), con la parte del saldo que se eligió.
+    const r = armarCobro({ totalVenta, aFavor, saldo, usarSaldo, montoSaldo, capturados, excedenteASaldo, puedeGuardarSaldo });
     if (!r.ok) return setError(r.error);
     setError(null);
     setEnviando(true);
-    const creditosPagados = pagosDeCreditos(creditos);
-    const recibido = Math.round((r.recibido + creditos.usarCambio + creditos.usarSaldo) * 100) / 100;
-    const err = await onConfirmar([...creditosPagados, ...r.pagos], recibido, r.cambio, comentarios, r.excedente);
+    const err = await onConfirmar(r.pagos, r.recibido, r.cambio, comentarios, r.excedente);
     setEnviando(false);
     if (err) setError(err);
   }
@@ -1225,12 +1231,29 @@ function Cobro({
                     <input type="checkbox" checked={usarSaldo} onChange={e => {
                       tocoSaldo.current = true;
                       setUsarSaldo(e.target.checked);
-                      const c = aplicarCreditos(totalVenta, aFavor, saldo, e.target.checked);
+                      // Al marcarla vuelve a traer el máximo que se puede usar.
+                      setMontoSaldo(String(maxSaldo));
+                      const c = aplicarCreditos(totalVenta, aFavor, saldo, e.target.checked, maxSaldo);
                       setFilas([{ metodo: 'efectivo', monto: String(c.porPagar), referencia: '' }]);
                     }} /> Usar saldo a favor ({dinero(saldo)})
                   </label>
                 </dt>
                 <dd>{creditos.usarSaldo > 0 ? `−${dinero(creditos.usarSaldo)}` : ''}</dd>
+                {usarSaldo && (
+                  <dd className="saldo-parcial">
+                    <CampoSaldoParcial valor={montoSaldo} maximo={maxSaldo} onCambio={v => {
+                      tocoSaldo.current = true;
+                      setMontoSaldo(v);
+                      // Lo que falta en dinero se pone en la primera fila (las demás se quedan como están).
+                      const c = creditosDelCobro({ totalVenta, aFavor, saldo, usarSaldo: true, montoSaldo: v });
+                      setFilas(fs => {
+                        const otros = fs.slice(1).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0);
+                        const primera = Math.max(0, Math.round((c.porPagar - otros) * 100) / 100);
+                        return fs.map((f, i) => (i === 0 ? { ...f, monto: String(primera) } : f));
+                      });
+                    }} />
+                  </dd>
+                )}
               </>
             )}
           </dl>
@@ -1285,10 +1308,24 @@ function Cobro({
           <button type="button" className="btn primario" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         </AccionesModal>
         {/* Abajo, al final de la ventana: Enter también confirma. */}
-        <button type="submit" className="btn ancho boton-confirmar-cobro" disabled={enviando}>
+        <button type="submit" className="btn ancho boton-confirmar-cobro" disabled={enviando || !!errorSaldo}>
           {enviando ? 'Registrando…' : 'Confirmar cobro'}
         </button>
       </form>
+    </div>
+  );
+}
+
+/** "Cuánto usar del saldo": una parte del saldo a favor; lo demás se cobra con otro método. */
+export function CampoSaldoParcial({ valor, maximo, onCambio }: { valor: string; maximo: number; onCambio: (v: string) => void }) {
+  const error = errorSaldoParcial(valor, maximo);
+  return (
+    <div className="campo-saldo-parcial">
+      <label className="campo">
+        <span>Cuánto usar del saldo</span>
+        <input inputMode="decimal" value={valor} onChange={e => onCambio(e.target.value)} aria-label="Cuánto usar del saldo" aria-invalid={!!error} />
+      </label>
+      {error ? <p className="error small" role="alert">{error}</p> : <p className="muted small">Puedes usar solo una parte del saldo y cobrar el resto con otro método.</p>}
     </div>
   );
 }

@@ -181,3 +181,25 @@ describe('Garantía con varias piezas', () => {
     expect(G.validarCambio(2, g, ['pulx0002', 'AREX0003'])).toBeNull();
   });
 });
+
+describe('Saldo a favor parcial (tope)', () => {
+  it('usa solo la parte que pide el cajero', () => {
+    expect(C.aplicarCreditos(400, 0, 1000, true, 150)).toEqual({ usarCambio: 0, usarSaldo: 150, sobrante: 0, porPagar: 250 });
+  });
+  it('un tope mayor que lo que falta se limita a lo que falta', () => {
+    expect(C.aplicarCreditos(400, 0, 1000, true, 900).usarSaldo).toBe(400);
+    expect(C.aplicarCreditos(400, 0, 300, true, 900).usarSaldo).toBe(300);
+  });
+  it('tope 0 (o negativo) = no usa saldo', () => {
+    expect(C.aplicarCreditos(400, 0, 1000, true, 0)).toEqual({ usarCambio: 0, usarSaldo: 0, sobrante: 0, porPagar: 400 });
+    expect(C.aplicarCreditos(400, 0, 1000, true, -50).usarSaldo).toBe(0);
+  });
+  it('con cambio físico: el tope aplica sobre lo que falta después del cambio', () => {
+    expect(C.aplicarCreditos(400, 100, 1000, true, 150)).toEqual({ usarCambio: 100, usarSaldo: 150, sobrante: 0, porPagar: 150 });
+    expect(C.aplicarCreditos(400, 100, 1000, true, 500).usarSaldo).toBe(300);
+  });
+  it('sin tope funciona como siempre', () => {
+    expect(C.aplicarCreditos(400, 0, 1000, true)).toEqual(C.aplicarCreditos(400, 0, 1000, true, undefined));
+    expect(C.aplicarCreditos(400, 0, 1000, true).usarSaldo).toBe(400);
+  });
+});
