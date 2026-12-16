@@ -55,6 +55,11 @@ describe('corte de caja', () => {
     expect(c).toMatchObject({ retiros: 300, ingresos: 100, efectivoEsperado: 850 });
   });
 
+  it('un depósito de efectivo (botón de la caja) suma al efectivo esperado', () => {
+    const c = calcularCorte({ fondoInicial: 1255, movimientos: [mov('ingreso', 500)] }, []);
+    expect(c).toMatchObject({ ingresos: 500, efectivoEsperado: 1755 });
+  });
+
   it('lo pagado de más a saldo a favor: entra completo a la caja y se ve aparte', () => {
     const v = { folio: '26-200-000009', totales: tot(300), pagos: [{ metodo: 'efectivo' as const, monto: 350, referencia: null }], cambio: 0, cliente: emp, estado: 'completada' as const, excedenteASaldo: 50 };
     const c = calcularCorte({ fondoInicial: 500, movimientos: [] }, [v]);

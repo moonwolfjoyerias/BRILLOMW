@@ -120,7 +120,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const [revisionPrecios, setRevisionPrecios] = useState<PrecioDesactualizado[] | null>(null);
   const [ticket, setTicket] = useState<VentaRegistrada | null>(null);
   // Venta de la que salió el ticket: al terminar se cierra esa pestaña.
-  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro' | 'tickets'>(null);
+  const [extra, setExtra] = useState<null | 'cambio' | 'abiertos' | 'garantia' | 'saldo' | 'regresar' | 'retiro' | 'deposito' | 'tickets'>(null);
   /** Descuento manual abierto: a una pieza (su clave) o a todo el ticket. */
   const [descuentoDe, setDescuentoDe] = useState<string | 'todas' | null>(null);
   const daDescuentos = perfil.rol === 'admin' || perfil.rol === 'encargado';
@@ -474,6 +474,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <button className="btn-mosaico" onClick={() => setExtra('retiro')}>
                 <Icono d="M3 7h18v10H3zM12 10v4M7 12h.01M17 12h.01" /> <span>Retiro de efectivo</span>
               </button>
+              <button className="btn-mosaico" onClick={() => setExtra('deposito')}>
+                <Icono d="M3 11v8h18v-8M12 3v10M8 9l4 4 4-4" /> <span>Depósito de efectivo</span>
+              </button>
             </div>
           </div>
         </div>
@@ -652,6 +655,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       )}
       {extra === 'retiro' && !pideRetiro && (
         <Movimiento caja={caja} fecha={hoy} perfil={perfil} soloRetiro onCerrar={() => setExtra(null)} onListo={m => { setExtra(null); setAviso(m); }} />
+      )}
+      {extra === 'deposito' && !pideRetiro && (
+        <Movimiento caja={caja} fecha={hoy} perfil={perfil} solo="ingreso" onCerrar={() => setExtra(null)} onListo={m => { setExtra(null); setAviso(m); }} />
       )}
       {pideRetiro && !ticket && (
         <Movimiento
