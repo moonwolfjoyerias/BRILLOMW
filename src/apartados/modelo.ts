@@ -843,6 +843,17 @@ export function avisosDeVencimiento(ventana: Ventana, ahora = Date.now()): { ven
         origen: 'emprendedora_lider',
         id: idAviso('vencido')
       });
+      // Y a ella: por WhatsApp le llega con la plantilla mw_apartado_vencido.
+      if (v.usuarioId && n) {
+        const dia = new Date(v.fechaVencimiento!).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long' });
+        avisos.push({
+          texto: `Tu apartado de ${n} ${plural(n, 'pieza')} venció el ${dia}. Escríbenos al 444 810 0805 y con gusto te decimos qué sigue con tus piezas.`,
+          link: 'apartados',
+          paraId: v.usuarioId,
+          rolDestino: 'emprendedora_lider',
+          id: idAviso('vencidoel')
+        });
+      }
     }
   } else if (v.fechaVencimiento && n) {
     const faltan = new Date(v.fechaVencimiento).getTime() - ahora;

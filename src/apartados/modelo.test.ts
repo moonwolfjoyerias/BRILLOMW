@@ -135,6 +135,8 @@ describe('marcas y avisos', () => {
     expect(avisosDeVencimiento(unDia!.ventana, new Date('2026-10-15T01:00:00Z').getTime())).toBeNull();
     const vencida = avisosDeVencimiento(unDia!.ventana, new Date('2026-10-16T00:00:00Z').getTime());
     expect(vencida?.avisos[0]).toMatchObject({ rolDestino: 'admin', texto: 'El pedido de 2 piezas de Ana López ya venció.' });
+    expect(vencida?.avisos[1]).toMatchObject({ rolDestino: 'emprendedora_lider', paraId: v.usuarioId, texto: 'Tu apartado de 2 piezas venció el 15 de octubre. Escríbenos al 444 810 0805 y con gusto te decimos qué sigue con tus piezas.' });
+    expect(vencida?.avisos[1].id).toMatch(/^NOTIF-vencidoel-/);
   });
   it('referencias usadas en depósitos o pagos', () => {
     const v = ventanaActiva();
