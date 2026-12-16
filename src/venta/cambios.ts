@@ -160,11 +160,13 @@ export const valorCambio = (piezas: PiezaCambio[]) => r2(piezas.reduce((s, p) =>
  * el cambio; si no alcanza, el saldo (si el cajero lo usa); lo demás se paga.
  * Si el cambio pasa del total, lo que sobra se guarda como saldo a favor.
  */
-export function aplicarCreditos(total: number, valorDelCambio: number, saldoDisponible: number, usarSaldo: boolean) {
+export function aplicarCreditos(total: number, valorDelCambio: number, saldoDisponible: number, usarSaldo: boolean, tope?: number) {
   const usarCambio = r2(Math.min(total, valorDelCambio));
   const sobrante = r2(Math.max(0, valorDelCambio - total));
   const falta = r2(total - usarCambio);
-  const usaSaldo = usarSaldo ? r2(Math.min(falta, Math.max(0, saldoDisponible))) : 0;
+  // `tope`: cuánto del saldo quiere usar el cajero (una parte); sin tope, todo lo que alcance (como siempre).
+  const limite = tope === undefined ? Infinity : Math.max(0, Number(tope) || 0);
+  const usaSaldo = usarSaldo ? r2(Math.max(0, Math.min(falta, Math.max(0, saldoDisponible), limite))) : 0;
   return { usarCambio, usarSaldo: usaSaldo, sobrante, porPagar: r2(falta - usaSaldo) };
 }
 

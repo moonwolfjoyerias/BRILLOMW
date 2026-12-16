@@ -654,6 +654,9 @@ textarea { width: 100%; font: inherit; border: 1px solid var(--mw-border); borde
   .cortes { grid-template-columns: 1fr; }
 }
 .totales dd.peligro-texto { color: var(--danger); }
+.totales dd.saldo-parcial { grid-column: 1 / -1; text-align: left; margin: 2px 0 6px 32px; }
+.campo-saldo-parcial .campo { max-width: 220px; }
+.campo-saldo-parcial p { margin: 4px 0 0; }
 
 /* ------------------------------------------------------------ calendario */
 .apartados-filtros { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
