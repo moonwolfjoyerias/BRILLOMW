@@ -353,9 +353,26 @@ export function CerrarCaja({ caja, fecha, turno, ventas, ajustes, perfil, onList
   );
 }
 
-export function Movimiento({ caja, fecha, perfil, onListo, onCerrar, soloRetiro = false, montoInicial = '', motivoInicial = '', obligatorio, aviso }: {
+/**
+ * Guarda una salida o entrada de efectivo desde la ventana y arma el mensaje.
+ * Aparte del componente para poder probarlo sin pantalla.
+ */
+export async function guardarMovimientoCaja(
+  registrar: typeof registrarMovimiento,
+  d: { caja: IdCaja; fecha: string; perfil: PerfilUsuario; tipo: 'retiro' | 'ingreso'; monto: string; motivo: string; deposito: boolean }
+): Promise<{ error: string } | { mensaje: string }> {
+  const m = leerMonto(d.monto) ?? -1;
+  const err = await registrar(db, d.caja, d.fecha, { tipo: d.tipo, monto: d.monto.trim() ? m : 0, motivo: d.motivo }, d.perfil);
+  if (err) return { error: err };
+  if (d.deposito) return { mensaje: `Depósito de ${$(m)} registrado en ${nombreCaja(d.caja)}.` };
+  return { mensaje: `${d.tipo === 'retiro' ? 'Salida' : 'Entrada'} de ${$(m)} registrada en ${nombreCaja(d.caja)}.` };
+}
+
+export function Movimiento({ caja, fecha, perfil, onListo, onCerrar, solo: soloProp, soloRetiro = false, montoInicial = '', motivoInicial = '', obligatorio, aviso }: {
   caja: IdCaja; fecha: string; perfil: PerfilUsuario; onListo: (m: string) => void; onCerrar: () => void;
-  /** Botón "Retiro de efectivo" de la caja: solo salidas. */
+  /** Botones de la caja: 'retiro' = solo salidas; 'ingreso' = depósito (solo entradas). */
+  solo?: 'retiro' | 'ingreso';
+  /** Igual que solo="retiro" (se deja para el aviso obligatorio de retiro). */
   soloRetiro?: boolean;
   montoInicial?: string;
   motivoInicial?: string;
@@ -363,34 +380,35 @@ export function Movimiento({ caja, fecha, perfil, onListo, onCerrar, soloRetiro 
   obligatorio?: boolean;
   aviso?: string;
 }) {
-  const [tipo, setTipo] = useState<'retiro' | 'ingreso'>('retiro');
+  const solo = soloProp ?? (soloRetiro ? 'retiro' : undefined);
+  const [tipoElegido, setTipo] = useState<'retiro' | 'ingreso'>('retiro');
+  const tipo = solo ?? tipoElegido;
   const [monto, setMonto] = useState(montoInicial);
   const [motivo, setMotivo] = useState(motivoInicial);
   const { enviando, error, enviar } = useEnvio();
   function guardar(e: FormEvent) {
     e.preventDefault();
-    const m = leerMonto(monto) ?? -1;
     void enviar(async () => {
-      const err = await registrarMovimiento(db, caja, fecha, { tipo, monto: monto.trim() ? m : 0, motivo }, perfil);
-      if (err) return err;
-      onListo(`${tipo === 'retiro' ? 'Salida' : 'Entrada'} de ${$(m)} registrada en ${nombreCaja(caja)}.`);
+      const r = await guardarMovimientoCaja(registrarMovimiento, { caja, fecha, perfil, tipo, monto, motivo, deposito: solo === 'ingreso' });
+      if ('error' in r) return r.error;
+      onListo(r.mensaje);
       return null;
     });
   }
   return (
-    <MarcoModal titulo={obligatorio ? 'Retira efectivo de la caja' : soloRetiro ? `Retiro de efectivo · ${nombreCaja(caja)}` : `Efectivo · ${nombreCaja(caja)}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar} sinCerrar={obligatorio}>
+    <MarcoModal titulo={obligatorio ? 'Retira efectivo de la caja' : solo === 'retiro' ? `Retiro de efectivo · ${nombreCaja(caja)}` : solo === 'ingreso' ? `Depósito de efectivo · ${nombreCaja(caja)}` : `Efectivo · ${nombreCaja(caja)}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar} sinCerrar={obligatorio}>
       {aviso && <p className="aviso-sin-stock">{aviso}</p>}
-      {!soloRetiro && (
+      {!solo && (
         <label className="campo">
           <span>Movimiento</span>
           <select value={tipo} onChange={e => setTipo(e.target.value as 'retiro' | 'ingreso')}>
             <option value="retiro">Salida de efectivo (retiro, pago, depósito al banco)</option>
-            <option value="ingreso">Entrada de efectivo (más cambio)</option>
+            <option value="ingreso">Entrada de efectivo (depósito, más cambio)</option>
           </select>
         </label>
       )}
       <label className="campo"><span>Monto</span><input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" autoFocus /></label>
-      <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={soloRetiro ? 'Ej. Garrafón de agua (se lo di a Juan)' : 'Ej. Pago a proveedor de bolsas'} /></label>
+      <label className="campo"><span>Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={solo === 'retiro' ? 'Ej. Garrafón de agua (se lo di a Juan)' : solo === 'ingreso' ? 'Ej. Más cambio / dinero que dejó Juan para guardar' : 'Ej. Pago a proveedor de bolsas'} /></label>
       <p className="muted small">Queda registrado a nombre de {perfil.nombre} y entra en el corte de esta caja.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
