@@ -1,3 +1,5 @@
+import { AvisarPiezasNuevas } from './AvisarPiezasNuevas';
+import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { PantallaPersonal, QuienHace } from './QuienHace';
 import { esCuentaCompartida } from '../sesion/actor';
@@ -53,7 +55,7 @@ const PlanMW = lazy(() => import('./Arbol').then(m => ({ default: m.PlanMW })));
 const Estadisticas = lazy(() => import('./Estadisticas').then(m => ({ default: m.Estadisticas })));
 const Pedidos = lazy(() => import('./Pagados').then(m => ({ default: m.Pedidos })));
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador' | 'avisarPiezas';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -91,7 +93,9 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
         ...(ve('catalogo') ? [{ id: 'catalogo' as const, nombre: 'Catálogo' }] : []),
         ...(ve('productos') || ve('stock') ? [{ id: 'inventario' as const, nombre: 'Inventario' }] : []),
         ...(!staff && ve('promociones') ? [{ id: 'promociones' as const, nombre: 'Promociones' }] : []),
-        ...(ve('deseos') ? [{ id: 'deseos' as const, nombre: 'Lista de deseos' }] : [])
+        ...(ve('deseos') ? [{ id: 'deseos' as const, nombre: 'Lista de deseos' }] : []),
+        // Carrusel de piezas nuevas por el bot: Staff, Encargado y Administración.
+        ...(puedeAvisarPiezas(perfil.rol) ? [{ id: 'avisarPiezas' as const, nombre: 'Avisar piezas nuevas' }] : [])
       ]
     },
     {
@@ -316,6 +320,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
             {vista === 'vender' && <Vender perfil={perfil} onVerDocumentos={puede(perfil, 'cobrar') && veModulo(perfil, 'documentos') ? () => ir('documentos') : undefined} />}
             {vista === 'cuenta' && <PantallaPersonal perfil={perfil} titulo="Mi cuenta">{p => <MiCuenta perfil={p} />}</PantallaPersonal>}
             {vista === 'catalogo' && <Catalogo perfil={perfil} />}
+            {vista === 'avisarPiezas' && <AvisarPiezasNuevas perfil={perfil} />}
             {vista === 'inventario' && <Inventario perfil={perfil} />}
             {vista === 'documentos' && <Documentos perfil={perfil} />}
             {vista === 'tiposPago' && <TiposPago perfil={perfil} />}

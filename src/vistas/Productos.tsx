@@ -21,6 +21,8 @@ import { useStockMinimo } from '../stock/acciones';
 import { ProductoForm } from './ProductoForm';
 import { HistorialModal } from './Stock';
 import { CompartirPieza } from './CompartirPieza';
+import { MandarLinkApartar } from './MandarLinkApartar';
+import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { descargarProductos } from '../exportar/productos';
@@ -45,6 +47,7 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
   const [editando, setEditando] = useState<string | null | undefined>(undefined);
   const [historial, setHistorial] = useState<Producto | null>(null);
   const [compartir, setCompartir] = useState<Producto | null>(null);
+  const [mandarLink, setMandarLink] = useState<Producto | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
   const [porEliminar, setPorEliminar] = useState<Producto | null>(null);
@@ -181,6 +184,7 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
                       {puede(perfil, 'editarProductos') && <button className="btn mini" onClick={() => setEditando(p.id)}>Editar</button>}
                       <button className="btn mini" onClick={() => setHistorial(p)}>Historial</button>
                       <button className="btn mini" onClick={() => setCompartir(p)}>Compartir</button>
+                      {puedeAvisarPiezas(perfil.rol) && p.mostrarEnCatalogo && <button className="btn mini" onClick={() => setMandarLink(p)}>Mandar link para apartar</button>}
                       {puede(perfil, 'editarProductos') && <button className="btn mini peligro" onClick={() => { setErrorEliminar(null); setPorEliminar(p); }}>Eliminar</button>}
                     </div></td>
                   </tr>
@@ -204,6 +208,7 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
       )}
       {historial && <HistorialModal producto={historial} onCerrar={() => setHistorial(null)} />}
       {compartir && <CompartirPieza producto={compartir} perfil={perfil} onCerrar={() => setCompartir(null)} />}
+      {mandarLink && <MandarLinkApartar producto={mandarLink} onCerrar={() => setMandarLink(null)} />}
       {porEliminar && (
         <MarcoModal titulo="Eliminar producto" onCerrar={() => setPorEliminar(null)} enviando={eliminando}>
           <p>

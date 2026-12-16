@@ -12,6 +12,8 @@ import { eliminarProducto } from '../pagina/guardarProducto';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { DondePieza } from './DondePieza';
 import { CompartirPieza } from './CompartirPieza';
+import { MandarLinkApartar } from './MandarLinkApartar';
+import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { descargarProductos } from '../exportar/productos';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import {
@@ -35,6 +37,7 @@ const normal = (s: string) =>
 
 export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const [compartir, setCompartir] = useState<Producto | null>(null);
+  const [mandarLink, setMandarLink] = useState<Producto | null>(null);
   const catalogo = useCatalogo();
   const [busqueda, setBusqueda] = useState('');
   const [material, setMaterial] = useState('');
@@ -168,6 +171,10 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
             setCompartir(productos.find(x => x.id === abierto.id) ?? abierto);
             setAbierto(null);
           }}
+          onMandarLink={() => {
+            setMandarLink(productos.find(x => x.id === abierto.id) ?? abierto);
+            setAbierto(null);
+          }}
           onEditar={() => {
             setEditando(abierto.id);
             setAbierto(null);
@@ -180,6 +187,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         />
       )}
       {compartir && <CompartirPieza producto={compartir} perfil={perfil} onCerrar={() => setCompartir(null)} />}
+      {mandarLink && <MandarLinkApartar producto={mandarLink} onCerrar={() => setMandarLink(null)} />}
       {editando !== undefined && (
         <ProductoForm
           // Siempre la versión más reciente del producto al abrir el formulario.
@@ -234,6 +242,7 @@ function Detalle({
   perfil,
   onCerrar,
   onCompartir,
+  onMandarLink,
   onEditar,
   onEliminado
 }: {
@@ -241,6 +250,7 @@ function Detalle({
   perfil: PerfilUsuario;
   onCerrar: () => void;
   onCompartir: () => void;
+  onMandarLink: () => void;
   onEditar: () => void;
   onEliminado: (nombre: string) => void;
 }) {
@@ -280,6 +290,11 @@ function Detalle({
             <button className="btn" onClick={onCompartir}>
               Compartir por WhatsApp
             </button>
+            {puedeAvisarPiezas(perfil.rol) && (
+              <button className="btn" onClick={onMandarLink}>
+                Mandar link para apartar
+              </button>
+            )}
             {puede(perfil, 'editarProductos') && (
               <>
                 <button className="btn peligro" onClick={() => setConfirmarEliminar(true)} disabled={eliminando}>
