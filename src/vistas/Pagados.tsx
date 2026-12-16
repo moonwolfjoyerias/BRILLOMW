@@ -2,6 +2,8 @@
 // transferencia desde su carrito en la página y los apartados ya
 // liquidados (src/pedidos/pagados.ts). Misma pantalla que Pedidos →
 // Pagados de la página (js/pedidos-pagados-panel.js).
+import { useCatalogo } from '../pagina/useCatalogo';
+import { precioEtiquetaPieza } from '../apartados/precioEtiqueta';
 import { nombreCaja } from '../caja/turno';
 import { cajasActivas, useCajas } from '../caja/cajas';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -84,6 +86,9 @@ const tonoChip = { aviso: 'chip pendiente', error: 'chip agotado', ok: 'chip ok'
 type Modal = { tipo: 'confirmar' | 'rechazar' | 'enviar' | 'cancelar'; p: PedidoPagado } | null;
 
 export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: PerfilUsuario }) {
+  // Precio etiqueta: el de la pieza o, si no lo trae (pedidos de un apartado liquidado), el del catálogo.
+  const catalogo = useCatalogo();
+  const etiquetaDe = (x: PiezaPagada) => precioEtiquetaPieza(x, catalogo.estado === 'listo' ? catalogo.productos.find(c => c.id === x.productoId) : null);
   const [filtro, setFiltro] = useState('activos');
   const [busqueda, setBusqueda] = useState('');
   const [modal, setModal] = useState<Modal>(null);
@@ -219,7 +224,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                             <button className="btn mini peligro" disabled={ocupado === p.id} onClick={() => void revisarPieza(p, x, 'no')}>No la tenemos</button>
                           </span>)}
                     </span>
-                    <span className="pieza-pagada-precio" title="Precio etiqueta">{pesos(x.precioEtiqueta || x.total)}<span className="small muted">etiqueta</span></span>
+                    <span className="pieza-pagada-precio" title="Precio etiqueta">{pesos(etiquetaDe(x))}<span className="small muted">etiqueta</span></span>
                   </li>
                 ))}
                 {(p.piezasQuitadas ?? []).map(x => (
@@ -230,9 +235,10 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
                   </li>
                 ))}
                 {(() => {
-                  const etiqueta = p.piezas.reduce((s, x) => s + (Number(x.precioEtiqueta) || Number(x.total) || 0), 0);
+                  const etiqueta = p.piezas.reduce((s, x) => s + etiquetaDe(x), 0);
                   const desc = Math.round((etiqueta - Number(p.subtotal ?? 0)) * 100) / 100;
-                  return desc > 0 ? <><li className="subtotal-pagado"><span>Precio etiqueta</span><span>{pesos(etiqueta)}</span></li><li className="subtotal-pagado"><span>Su descuento</span><span>−{pesos(desc)}</span></li></> : null;
+                  // Al equipo se le muestra el precio etiqueta (sin la línea del descuento); el total sigue siendo lo que paga.
+                  return desc > 0 ? <li className="subtotal-pagado"><span>Precio etiqueta</span><span>{pesos(etiqueta)}</span></li> : null;
                 })()}
                 {Number(p.envio) > 0 && <li className="subtotal-pagado"><span>Envío</span><span>{pesos(p.envio)}</span></li>}
                 {p.envioPorConfirmar && <li className="subtotal-pagado"><span>Envío</span><span>Sin costo configurado</span></li>}
