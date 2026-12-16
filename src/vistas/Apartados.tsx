@@ -1,6 +1,7 @@
 // Apartados: el MISMO panel que Staff, Encargado y Admin tienen en la
 // página (portal/*/…-apartados.html), sobre las mismas ventanas en
 // Firestore. Lo que se haga aquí se ve al instante en la página y al revés.
+import { precioEtiquetaPieza } from '../apartados/precioEtiqueta';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { sonar } from '../caja/sonidos';
 import { resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA } from '../apartados/escanear';
@@ -613,7 +614,7 @@ function FilaVentana({
                 <div className="pieza-texto">
                   <strong>{p.producto}</strong>
                   {descripcion && <span className="muted small">{descripcion}</span>}
-                  <span className="muted small">{[p.colorOro, p.variante].filter(Boolean).join(' · ')} · {dinero(Number(p.total))}{p.estado === 'activa' && p.saldo !== p.total ? ` · saldo ${dinero(p.saldo)}` : ''}</span>
+                  <span className="muted small">{[p.colorOro, p.variante].filter(Boolean).join(' · ')} · {dinero(precioEtiquetaPieza(p, producto))} etiqueta{p.estado === 'activa' && p.saldo !== p.total ? ` · debe ${dinero(p.saldo)}` : ''}</span>
                   <div className="pieza-acciones">
                     <span className={`chip ${ep.clase}`}>{ep.texto}</span>
                     {p.estado === 'activa' ? (
