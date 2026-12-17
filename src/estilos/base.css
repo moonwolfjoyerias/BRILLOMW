@@ -2285,3 +2285,6 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .link-apartar-botones { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding-bottom: 18px; }
 .link-apartar-botones .btn { min-height: 44px; }
 @media (max-width: 640px) { .avisar-orden li { grid-template-columns: 26px 40px minmax(0, 1fr); } .avisar-mover { grid-column: 1 / -1; justify-content: flex-end; } }
+
+/* Aviso flotante: el cambio se guardó pero la bitácora no. */
+.aviso-bitacora { position: fixed; z-index: 1000; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: min(520px, calc(100vw - 32px)); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15); }

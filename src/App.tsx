@@ -2,12 +2,14 @@ import { useSesion } from './sesion/sesion';
 import { Login } from './vistas/Login';
 import { Principal } from './vistas/Principal';
 import { FranjaPiloto } from './vistas/FranjaPiloto';
+import { AvisoBitacora } from './vistas/AvisoBitacora';
 
 export function App() {
   return (
     <>
       <FranjaPiloto />
       <Pantalla />
+      <AvisoBitacora />
     </>
   );
 }

@@ -1,5 +1,5 @@
 // Plan de constancia en Firestore: planConstancia/{personaId}. Solo
-// Administración escribe; cada e/l lee el suyo (firestore.rules).
+// Administración escribe; cada e/l lee el suyo (firestore.rules del portal).
 import { useEffect, useState } from 'react';
 import { collection, doc, onSnapshot, runTransaction, writeBatch, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';

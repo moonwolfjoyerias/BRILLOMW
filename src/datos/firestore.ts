@@ -12,6 +12,7 @@ import * as F from 'firebase/firestore';
 import { PILOTO } from '../piloto';
 import { actorSinPreguntar, datosDe, haySesionCompartida, quienEscribe, sesionCompartida } from './identidad';
 import { textoCuentaCompartida, type Actor } from '../sesion/actor';
+import { avisarSinBitacora } from './avisoBitacora';
 
 export type {
   CollectionReference,
@@ -373,7 +374,11 @@ export const deleteDoc = (async (ref: Ref) => {
   const a = await quienEscribe();
   await deleteDocBase(ref);
   const reg = registroBorrado([ref.path], a, ref.firestore);
-  if (reg) await setDocBase(reg.ref, reg.datos).catch(() => undefined); // ya se borró; solo faltaría la bitácora
+  // Ya se borró: si falla la bitácora no se deshace nada, pero se avisa a quien lo hizo.
+  if (reg) await setDocBase(reg.ref, reg.datos).catch(e => {
+    console.warn('Se borró, pero no se pudo guardar en la bitácora:', ref.path, e);
+    avisarSinBitacora();
+  });
 }) as typeof F.deleteDoc;
 
 export const addDoc = (async (c: F.CollectionReference, datos: unknown) => {
