@@ -10,7 +10,7 @@ import { deleteField, doc, runTransaction, type Firestore } from '../datos/fires
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { avisarCompra } from '../compras/avisoCompra';
-import { COL_COMPRAS, type CompraPieza, type DocCompra } from '../compras/modelo';
+import { COL_COMPRAS, type CompraPieza, type DocCompra, type FechaCuentaManual } from '../compras/modelo';
 import { puntosDelMesPorPersona, quincenaDe } from '../compras/puntos';
 import { DOC_CREDITOS } from './acciones';
 
@@ -69,7 +69,7 @@ export function corregirCredito(
 
 /** Marca que deja "No cuenta": con qué fecha contaba, para volver a contarla igual. */
 export interface NoCuenta { motivo: string; por: string; porRol: string; en: string; fechaCuentaAntes: string | null }
-export type CompraPiezaCorregible = CompraPieza & { noCuenta?: NoCuenta };
+export type CompraPiezaCorregible = CompraPieza & { noCuenta?: NoCuenta; fechaCuentaManual?: FechaCuentaManual };
 
 /** Mes de Plan MW en que cuenta (o contaba) la compra. */
 export function mesDeCompra(d: CompraPiezaCorregible): string | null {
@@ -88,7 +88,7 @@ export function planMWAntesDespues(docs: Iterable<[string, DocCompra]>, compraId
   const mk = mesDeCompra(actual);
   if (!mk) return null;
   const cambiada: DocCompra = cuenta
-    ? { ...actual, estado: 'confirmada', fechaCuenta: actual.noCuenta?.fechaCuentaAntes ?? actual.fechaCuenta }
+    ? { ...actual, estado: 'confirmada', fechaCuenta: actual.fechaCuentaManual?.fecha || (actual.noCuenta?.fechaCuentaAntes ?? actual.fechaCuenta) }
     : { ...actual, estado: 'rechazada', fechaCuenta: null };
   const mes = (l: DocCompra[]) => puntosDelMesPorPersona(l, mk).get(actual.personaId)?.mes ?? 0;
   return {
@@ -137,11 +137,13 @@ export async function volverAContar(db: Firestore, compraId: string, perfil: Per
       const d = s.exists() ? (s.data() as CompraPiezaCorregible) : null;
       if (!d || d.tipo !== 'apartado' || d.estado !== 'rechazada' || !d.noCuenta) throw new ErrorCorreccion('Esa compra no está marcada como "No cuenta".');
       const en = new Date();
-      tx.update(ref, { estado: 'confirmada', fechaCuenta: d.noCuenta.fechaCuentaAntes, motivo: deleteField(), noCuenta: deleteField() });
+      // Si Administración le había puesto fecha manual para Plan MW, vuelve a contar en esa.
+      const fechaVuelve = d.fechaCuentaManual?.fecha || d.noCuenta.fechaCuentaAntes;
+      tx.update(ref, { estado: 'confirmada', fechaCuenta: fechaVuelve, motivo: deleteField(), noCuenta: deleteField() });
       const r = nuevoRegistroActividad(perfil, 'apartados', 'compra_vuelve_a_contar',
         conOrigen(`Compra vuelve a contar para Plan MW: ${d.producto} de ${d.personaNombre} (${pesos(d.monto)}). Se había quitado por: ${d.noCuenta.motivo}`, equipo), equipo, en);
       tx.set(doc(db, 'auditoria', r.id), r);
-      aviso.a = { personaId: d.personaId, fecha: d.noCuenta.fechaCuentaAntes };
+      aviso.a = { personaId: d.personaId, fecha: fechaVuelve };
     });
   });
   if (!err && aviso.a) avisarCompra(aviso.a.personaId, aviso.a.fecha);

@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { collection, doc, getDocs, onSnapshot, query, runTransaction, setDoc, where, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { avisarCompra } from '../compras/avisoCompra';
-import { COL_COMPRAS, compraDeVenta, idCompraVenta } from '../compras/modelo';
+import { COL_COMPRAS, compraDeVenta, conservarFechaManual, fechaCuentaDe, idCompraVenta, type CompraVenta } from '../compras/modelo';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_SALDOS, COL_SALDO_MOVIMIENTOS } from './cambios';
 import { COLECCION_VENTAS, type VentaRegistrada } from './registrarVenta';
@@ -52,22 +52,27 @@ export async function recalcularCompraTicket(db: Firestore, folio: string, perfi
       const s = await tx.get(ref);
       if (!s.exists()) throw new Error('no existe');
       const v = s.data() as VentaRegistrada & { saldoCuenta?: boolean | null };
+      const refCompra = doc(db, COL_COMPRAS, idCompraVenta(folio));
+      const cs = await tx.get(refCompra);
+      const compraAntes = cs.exists() ? (cs.data() as CompraVenta) : null;
+      const fechaCuenta = fechaCuentaDe(compraAntes, v.fechaLocal);
       const nueva = cuenta === undefined ? v : { ...v, saldoCuenta: cuenta };
       if (cuenta !== undefined) tx.update(ref, { saldoCuenta: cuenta });
       const compra = v.estado === 'completada' ? compraDeVenta(nueva) : null;
       const pid = v.cliente.tipo !== 'publico' ? v.cliente.personaId : null;
       if (compra && pid) {
-        tx.set(doc(db, COL_COMPRAS, idCompraVenta(folio)), {
+        const c: CompraVenta = {
           tipo: 'venta', folio, personaId: pid, personaNombre: v.cliente.nombre, ...compra,
           estado: 'confirmada', fechaCuenta: v.fechaLocal, origen: 'brillo', por: perfil.nombre, porRol: perfil.rol, en: new Date().toISOString()
-        });
-      } else if (pid) tx.delete(doc(db, COL_COMPRAS, idCompraVenta(folio)));
+        };
+        tx.set(refCompra, conservarFechaManual(c, compraAntes));
+      } else if (pid) tx.delete(refCompra);
       if (cuenta !== undefined) {
         const texto = cuenta === null ? 'como lo general' : cuenta ? 'sí cuenta' : 'no cuenta';
         const reg = nuevoRegistroActividad(perfil, 'caja', 'saldo_cuenta_ticket', conOrigen(`Ticket ${folio}: lo pagado con saldo a favor ${texto} para comisiones`, equipo), equipo, new Date());
         tx.set(doc(db, 'auditoria', reg.id), reg);
       }
-      if (pid) persona = { id: pid, fecha: v.fechaLocal };
+      if (pid) persona = { id: pid, fecha: fechaCuenta };
     });
     if (persona) avisarCompra((persona as { id: string }).id, (persona as { fecha: string }).fecha);
     return null;
