@@ -52,6 +52,16 @@ mismo código, cada cambio que se fusione a `main` también llega al piloto.
 **Fase 0:** inicio de sesión y catálogo de solo lectura. Las apps de
 escritorio (Tauri) y tablet (Capacitor) se agregan al cerrar la fase 0.
 
-Nota: `npm audit` reporta alertas en `@grpc/grpc-js`, una dependencia que
-Firestore solo usa al correr en Node (servidor). La app corre en navegador,
-Tauri y Capacitor, donde ese paquete no se incluye.
+Dependencias: `npm audit` no reporta avisos (revisado el 17 de diciembre
+de 2026, con firebase 13.5.1 y vite 8.4.4). Antes de subir de versión mayor
+a firebase, revisarlo con Administración.
+
+## Reglas de Firestore
+
+Las reglas oficiales de Firestore están en el repositorio del portal
+(`-mw-joyeria-portal/firestore.rules`) y **se publican a mano desde ahí**
+(Firebase Console → Firestore Database → Reglas). BRILLO usa la misma
+Firebase de MW, pero este repositorio no tiene ni publica reglas propias.
+
+En `reglas/` hay bloques de referencia (árbol de equipo y resúmenes) que se
+copian dentro del `firestore.rules` del portal y se publican desde allá.
