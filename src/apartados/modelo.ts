@@ -847,7 +847,7 @@ export function avisosDeVencimiento(ventana: Ventana, ahora = Date.now()): { ven
       if (v.usuarioId && n) {
         const dia = new Date(v.fechaVencimiento!).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long' });
         avisos.push({
-          texto: `Tu apartado de ${n} ${plural(n, 'pieza')} venció el ${dia}. Escríbenos al 444 810 0805 y con gusto te decimos qué sigue con tus piezas.`,
+          texto: `Tu apartado de ${n} ${plural(n, 'pieza')} venció el ${dia}. Escríbenos al 668 515 1408 y con gusto te decimos qué sigue con tus piezas.`,
           link: 'apartados',
           paraId: v.usuarioId,
           rolDestino: 'emprendedora_lider',
