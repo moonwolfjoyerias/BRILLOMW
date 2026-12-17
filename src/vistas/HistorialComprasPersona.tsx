@@ -2,6 +2,7 @@
 // en línea y apartados liquidados), con buscador por pieza, código o folio y
 // por fechas. No carga nada hasta buscar: lee un documento por mes del rango
 // (brilloTicketsPersona) y la venta completa solo al abrir un ticket.
+import { EtiquetaFechaManual, fechaCorta } from './FechaPlanMWTicket';
 import { useState } from 'react';
 import { db } from '../firebase';
 import { doc, getDoc } from '../datos/firestore';
@@ -12,7 +13,7 @@ import type { VentaRegistrada } from '../venta/registrarVenta';
 import { DetalleVenta } from './HistorialVentas';
 import { diaTienda } from '../compras/puntos';
 import { etiquetaMes } from '../arbol/modelo';
-import type { ComprasBrillo } from '../compras/modelo';
+import { idCompraVenta, type ComprasBrillo } from '../compras/modelo';
 import { marcarNoCuenta, planMWAntesDespues, puedeCorregirApartados, textoCambioPlan, volverAContar } from '../apartados/correcciones';
 import { equipoActual } from '../plataforma';
 import { ConfirmarCambio } from './CorreccionesApartados';
@@ -144,7 +145,7 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
             {filas.map(f => (
               <li key={f.clave} className={f.cancelada ? 'cancelada' : ''}>
                 <div className="fila-titulo">
-                  <span><strong>{fechaLarga(f.dia)}</strong> · {f.titulo}{f.folio ? ` · ${f.folio}` : ''} {f.cancelada && <span className="chip peligro">Cancelada</span>}{(() => { const a = f.tipo === 'apartado' ? apartados.find(x => x.clave === f.clave) : undefined; const n = a ? notaApartado(a) : f.nota; return n ? <span className="muted small"> · {n}</span> : null; })()}</span>
+                  <span><strong>{fechaLarga(f.dia)}</strong> · {f.titulo}{f.folio ? ` · ${f.folio}` : ''} {f.cancelada && <span className="chip peligro">Cancelada</span>}{(() => { const c = f.folio && !f.cancelada ? libro?.docs.get(idCompraVenta(f.folio)) : undefined; return c && c.tipo === 'venta' && c.fechaCuentaManual ? <> <EtiquetaFechaManual compra={c} /><span className="muted small"> · cuenta para Plan MW el {fechaCorta(c.fechaCuenta)}</span></> : null; })()}{(() => { const a = f.tipo === 'apartado' ? apartados.find(x => x.clave === f.clave) : undefined; const n = a ? notaApartado(a) : f.nota; return n ? <span className="muted small"> · {n}</span> : null; })()}</span>
                   <strong>{$(f.total)}</strong>
                 </div>
                 <ul className="piezas-historial small">

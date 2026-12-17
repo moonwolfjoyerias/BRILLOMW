@@ -15,7 +15,7 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento } from '../stock/acciones';
 import { avisarCompra } from '../compras/avisoCompra';
-import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
+import { COL_COMPRAS, compraDeVenta, conservarFechaManual, fechaCuentaDe, idCompraVenta, type CompraVenta } from '../compras/modelo';
 import { calcularTotales, llevaReferencia, nombreMetodo, normalizarReferencia, type ClienteVenta, type LineaCarrito, type PagoRegistrado } from './carrito';
 import { COLECCION_AJUSTES_VENTA, COLECCION_TURNOS, fechaLocal, idTurno, type AjusteVentaCorte } from '../caja/turno';
 import { COL_CAMBIOS, COL_SALDOS, COL_SALDO_MOVIMIENTOS, piezasRegresables, piezasYaRegresadas, valorCambio, type CambioEnVenta, type CambioFisico } from './cambios';
@@ -355,6 +355,9 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       const fechaEdicion = fechaLocal(ahora);
       const turnoRef = tieneAjuste ? doc(db, COLECCION_TURNOS, idTurno(fechaEdicion, v.caja)) : null;
       const turnoSnap = turnoRef ? await tx.get(turnoRef) : null;
+      // Compra de Plan MW de antes: para no perder la fecha manual (si Administración la cambió).
+      const compraAntesSnap = await tx.get(doc(db, COL_COMPRAS, idCompraVenta(folio)));
+      const compraAntes = compraAntesSnap.exists() ? (compraAntesSnap.data() as CompraVenta) : null;
 
       // 2) Existencias: lo que se quitó regresa; lo que se agregó sale.
       const nuevas = new Map<string, Record<string, unknown>[]>();
@@ -441,7 +444,7 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
           tipo: 'venta', folio, personaId: cliente.personaId!, personaNombre: cliente.nombre, ...compra,
           estado: 'confirmada', fechaCuenta: v.fechaLocal, origen: 'brillo', por: perfil.nombre, porRol: perfil.rol, en: ahora.toISOString()
         };
-        tx.set(doc(db, COL_COMPRAS, idCompraVenta(folio)), c);
+        tx.set(doc(db, COL_COMPRAS, idCompraVenta(folio)), conservarFechaManual(c, compraAntes));
       } else if (personaAntes) {
         tx.delete(doc(db, COL_COMPRAS, idCompraVenta(folio)));
       }
@@ -461,7 +464,7 @@ export async function editarVenta(db: Firestore, folio: string, e: Edicion, perf
       const reg = nuevoRegistroActividad(perfil, 'caja', 'editar_venta', conOrigen(`Ticket ${folio} editado — ${e.motivo.trim()}. ${cambios.join('. ')}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
       personas = [...indices.keys()];
-      fecha = v.fechaLocal;
+      fecha = fechaCuentaDe(compraAntes, v.fechaLocal);
       return { ...nueva, ediciones } as VentaRegistrada;
     });
     personas.forEach(pid => avisarCompra(pid, fecha));

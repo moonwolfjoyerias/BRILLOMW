@@ -23,6 +23,7 @@ import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { fechaTicket } from '../venta/ticketFormato';
 import { devolucionesCancelacion } from '../venta/devolucion';
 import { EditarTicket } from './EditarTicket';
+import { FechaPlanMWTicket } from './FechaPlanMWTicket';
 import { puedeEditarVentas } from '../venta/editarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -184,6 +185,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectu
         {perfil.rol === 'admin' && venta.estado === 'completada' && venta.pagos.some(p => p.metodo === 'saldo_favor') && (
           <SaldoCuentaTicket venta={venta} perfil={perfil} onCambio={() => void recargar()} />
         )}
+        <FechaPlanMWTicket venta={venta} perfil={perfil} />
         {ediciones.length > 0 && (
           <details className="ediciones-ticket">
             <summary>Editado {ediciones.length} {ediciones.length === 1 ? 'vez' : 'veces'} (último: {ediciones[ediciones.length - 1].por}, {fechaTicket(ediciones[ediciones.length - 1].en)})</summary>

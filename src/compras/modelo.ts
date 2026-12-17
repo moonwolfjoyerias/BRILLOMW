@@ -63,6 +63,35 @@ export interface CompraVenta {
   por: string;
   porRol: string;
   en: string;
+  /** Fecha para Plan MW cambiada a mano por Administración (la del ticket no cambia). */
+  fechaCuentaManual?: FechaCuentaManual;
+}
+
+/** Fecha en que cuenta para Plan MW elegida a mano (Historial de ventas → detalle del ticket). */
+export interface FechaCuentaManual {
+  /** ISO, mediodía del día elegido en San Luis Potosí. */
+  fecha: string;
+  motivo: string;
+  por: string;
+  porRol: string;
+  en: string;
+  /** fechaCuenta que tenía antes del cambio. */
+  fechaAntes: string;
+}
+
+/**
+ * Regla única: si la compra tiene fecha manual, cuenta en esa fecha; si no,
+ * en la del ticket. Úsala en todo lo que reescribe la compra de un ticket
+ * para que la fecha manual nunca se pierda.
+ */
+export function fechaCuentaDe(compraAnterior: { fechaCuentaManual?: FechaCuentaManual | null } | null | undefined, fechaTicket: string): string {
+  return compraAnterior?.fechaCuentaManual?.fecha || fechaTicket;
+}
+
+/** La compra nueva de un ticket, conservando la fecha manual de la anterior (si había). */
+export function conservarFechaManual<T extends { fechaCuenta: string }>(nueva: T, anterior: { fechaCuentaManual?: FechaCuentaManual | null } | null | undefined): T & { fechaCuentaManual?: FechaCuentaManual } {
+  const m = anterior?.fechaCuentaManual;
+  return m ? { ...nueva, fechaCuenta: m.fecha, fechaCuentaManual: m } : nueva;
 }
 
 export type DocCompra = CompraPieza | CompraVenta;
