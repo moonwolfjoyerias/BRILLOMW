@@ -1,0 +1,327 @@
+// Inventario → "Revisión de inventario": contar la tienda vitrina por vitrina
+// escaneando o tecleando el código. Cada escaneo se guarda al momento en
+// Firestore; "Guardar y salir" solo cierra la pantalla (ver revision/modelo.ts).
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { db } from '../firebase';
+import { equipoActual } from '../plataforma';
+import type { PerfilUsuario } from '../sesion/perfil';
+import type { Actor } from '../sesion/actor';
+import { actorSinPreguntar, conIdentidad } from '../datos/identidad';
+import { useCatalogo } from '../pagina/useCatalogo';
+import { etiquetaVariante, type Producto } from '../pagina/producto';
+import { usePlano } from '../ubicaciones/acciones';
+import { FILA_ABAJO, FILA_ARRIBA, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
+import { resolverCodigoConteo } from '../apartados/escanear';
+import { sonar } from '../caja/sonidos';
+import { Miniatura } from './Miniatura';
+import { MarcoModal, correrEnvio } from './Modal';
+import { ReporteRevision } from './ReporteRevision';
+import { PersonaIdentificada } from './personaIdentificada';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta } from '../revision/acciones';
+import {
+  NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
+  type CambioConteo, type Conteo, type DatosPieza, type Revision
+} from '../revision/modelo';
+
+/** Botón de Inventario: empieza o continúa la revisión. */
+export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
+  const plano = usePlano(db);
+  const revision = useRevisionAbierta(db);
+  const [abierta, setAbierta] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [iniciando, setIniciando] = useState(false);
+  const [anteriores, setAnteriores] = useState(false);
+  const persona = useContext(PersonaIdentificada);
+  if (!puedeContar(perfil) || !plano || plano === 'error' || revision === undefined) return null;
+  const empezar = async () => {
+    setError(null);
+    if (revision) { setAbierta(true); return; }
+    setIniciando(true);
+    let r: { id: string } | { error: string } = { error: '' };
+    const err = await correrEnvio(persona, async () => { r = await iniciarRevision(db, plano, perfil, equipoActual()); return 'error' in r ? r.error : null; });
+    setIniciando(false);
+    if (err) setError(err);
+    else if ('id' in r) setAbierta(true);
+  };
+  return (
+    <>
+      <button className="btn primario" onClick={() => void empezar()} disabled={iniciando}>
+        {iniciando ? 'Abriendo…' : revision ? textoContinuar(plano, revision) : 'Revisión de inventario'}
+      </button>
+      <button className="btn" onClick={() => setAnteriores(true)}>Revisiones anteriores</button>
+      {error && <span className="error small" role="alert">{error}</span>}
+      {abierta && revision && <PantallaRevision perfil={perfil} plano={plano} revision={revision} onSalir={() => setAbierta(false)} />}
+      {anteriores && <RevisionesAnteriores perfil={perfil} onCerrar={() => setAnteriores(false)} />}
+    </>
+  );
+}
+
+/** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo. */
+function filasConNombre(m: Mueble) {
+  let piso = 0;
+  return filasDe(m).map(f => ({ ...f, nombre: f.fila === FILA_ARRIBA ? 'Arriba' : f.fila === FILA_ABAJO ? 'Abajo' : `Piso ${++piso}` }));
+}
+
+export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil: PerfilUsuario; plano: Plano; revision: Revision; onSalir: () => void }) {
+  const catalogo = useCatalogo();
+  const productos = useMemo(() => (catalogo.estado === 'listo' ? catalogo.productos : []), [catalogo]);
+  const porId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
+  const conteos = useConteos(db, revision.id);
+  const [muebleId, setMuebleId] = useState<string | null>(() => plano.muebles.find(m => revision.muebles[m.id]?.estado === 'contando')?.id ?? null);
+  const mueble = plano.muebles.find(m => m.id === muebleId) ?? null;
+  const [vista, setVista] = useState<'contar' | 'reporte'>('contar');
+  const [aviso, setAviso] = useState(false);
+  const sinTerminar = plano.muebles.filter(m => revision.muebles[m.id]?.estado !== 'terminada');
+
+  // Con la cuenta compartida se pregunta quién cuenta UNA vez; luego todo va a su nombre.
+  const persona = useContext(PersonaIdentificada);
+  const quien = useRef<Actor | null>(persona);
+  async function escribir(f: () => Promise<string | null>): Promise<string | null> {
+    if (quien.current) return conIdentidad(quien.current, f);
+    return correrEnvio(null, async () => {
+      const r = await f();
+      const a = actorSinPreguntar();
+      if (a) quien.current = a;
+      return r;
+    });
+  }
+
+  return (
+    <MarcoModal titulo="Revisión de inventario" onCerrar={onSalir} sinConfirmar clase="modal-revision">
+      <p className="muted small revision-ayuda">
+        Cada pieza que escaneas se guarda al momento. Puedes salir y seguir después, en este u otro aparato.
+        Iniciada por {revision.iniciadaPor} · {new Date(revision.iniciadaEn).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}
+      </p>
+      {vista === 'contar' && <div className="revision-muebles" role="list" aria-label="Muebles de la tienda">
+        {plano.muebles.map(m => {
+          const estado = revision.muebles[m.id]?.estado ?? 'pendiente';
+          const piezas = conteos ? piezasContadasEnMueble(m, conteos) : 0;
+          return (
+            <button key={m.id} role="listitem" type="button" className={`revision-mueble estado-${estado}${m.id === muebleId ? ' activo' : ''}`} onClick={() => setMuebleId(m.id)} aria-pressed={m.id === muebleId}>
+              <strong>{m.nombre}</strong>
+              <span className="revision-mueble-estado">{NOMBRE_ESTADO_MUEBLE[estado]} · {piezas} {piezas === 1 ? 'pza' : 'pzas'}</span>
+            </button>
+          );
+        })}
+      </div>}
+      {vista === 'reporte' ? (
+        <ReporteRevision perfil={perfil} revision={revision} soloLectura={false} onVolver={() => setVista('contar')} />
+      ) : mueble ? (
+        <ContarMueble key={mueble.id} perfil={perfil} revision={revision} mueble={mueble} conteos={conteos ?? []} porId={porId} productos={productos} escribir={escribir} cargando={catalogo.estado !== 'listo' || !conteos} />
+      ) : (
+        <p className="revision-vacio">Elige un mueble para empezar a contar.</p>
+      )}
+      {aviso && (
+        <div className="confirmar-peligro revision-faltan">
+          <p>Quedan {sinTerminar.length} {sinTerminar.length === 1 ? 'mueble' : 'muebles'} sin terminar: {sinTerminar.map(m => m.nombre).join(', ')}. Lo que no se cuente saldrá como «No se encontró».</p>
+          <div className="acciones">
+            <button className="btn" onClick={() => setAviso(false)}>Seguir contando</button>
+            <button className="btn primario" onClick={() => { setAviso(false); setVista('reporte'); }}>Ver el reporte de todas formas</button>
+          </div>
+        </div>
+      )}
+      <div className="revision-pie">
+        {vista === 'contar' && <button type="button" className="btn" onClick={() => (sinTerminar.length ? setAviso(true) : setVista('reporte'))}>Terminar revisión</button>}
+        <button type="button" className="btn primario" onClick={onSalir}>Guardar y salir</button>
+      </div>
+    </MarcoModal>
+  );
+}
+
+function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, escribir, cargando }: {
+  perfil: PerfilUsuario; revision: Revision; mueble: Mueble; conteos: Conteo[]; porId: Map<string, Producto>; productos: Producto[];
+  escribir: (f: () => Promise<string | null>) => Promise<string | null>; cargando: boolean;
+}) {
+  const todo = espacioTodo(mueble.id);
+  const [espacioId, setEspacioId] = useState<string>(todo);
+  const [texto, setTexto] = useState('');
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+  const [elegir, setElegir] = useState<Producto | null>(null);
+  const [pendientes, setPendientes] = useState(0);
+  const [terminando, setTerminando] = useState(false);
+  const entrada = useRef<HTMLInputElement>(null);
+  const cola = useRef<Promise<unknown>>(Promise.resolve());
+  const estado = revision.muebles[mueble.id]?.estado ?? 'pendiente';
+  useEffect(() => { entrada.current?.focus(); }, [espacioId]);
+
+  const nombreEspacio = espacioId === todo ? 'Todo el mueble' : mueble.espacios.find(e => e.id === espacioId)?.nombre ?? '';
+
+  /** Guarda en orden (un escaneo detrás de otro) y regresa el error si hubo. */
+  function guardar(p: Producto, varianteId: string, cambio: CambioConteo): Promise<string | null> {
+    const v = p.variantes.find(x => x.id === varianteId);
+    const pieza: DatosPieza = { productoId: p.id, varianteId, codigo: v?.codigo || p.codigo, nombre: p.nombre, variante: v ? etiquetaVariante(v) : '' };
+    setPendientes(n => n + 1);
+    const r = cola.current.then(() => escribir(async () => (await registrarConteo(db, revision.id, pieza, espacioId, cambio, mueble.id, perfil)).error));
+    cola.current = r.catch(() => undefined);
+    return r.finally(() => setPendientes(n => n - 1));
+  }
+
+  async function sumarUno(p: Producto, varianteId: string) {
+    const err = await guardar(p, varianteId, { sumar: 1 });
+    if (err) { sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
+    sonar('aceptado');
+    const v = p.variantes.find(x => x.id === varianteId);
+    setAviso({ tipo: 'ok', texto: `+1 ${p.nombre}${v && p.variantes.length > 1 ? ` (${etiquetaVariante(v)})` : ''}` });
+  }
+
+  function leer() {
+    const t = texto.trim();
+    if (!t) return;
+    setTexto('');
+    const r = resolverCodigoConteo(productos, t);
+    if (r.tipo === 'no_encontrado') { sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
+    if (r.tipo === 'servicio') { sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
+    if (!r.varianteId) { sonar('advertencia'); setElegir(r.producto); return; }
+    void sumarUno(r.producto, r.varianteId);
+  }
+
+  const aqui = conteos
+    .filter(c => (c.porEspacio[espacioId] ?? 0) > 0)
+    .sort((a, b) => (b.contadoEnPorEspacio[espacioId] ?? '').localeCompare(a.contadoEnPorEspacio[espacioId] ?? ''));
+  const enMueble = piezasContadasEnMueble(mueble, conteos);
+
+  return (
+    <section className="revision-contar" aria-label={`Contar ${mueble.nombre}`}>
+      <div className="revision-contar-cabeza">
+        <h3>{mueble.nombre} <span className={`chip estado-${estado}`}>{NOMBRE_ESTADO_MUEBLE[estado]}</span></h3>
+        <span className="muted small">{enMueble} {enMueble === 1 ? 'pieza contada' : 'piezas contadas'} en este mueble</span>
+      </div>
+      <label className="campo">
+        <span>¿Dónde estás contando?</span>
+        <select value={espacioId} onChange={e => setEspacioId(e.target.value)}>
+          <option value={todo}>Todo el mueble (sin ir espacio por espacio)</option>
+          {filasConNombre(mueble).map(f => (
+            <optgroup key={f.fila} label={f.nombre}>
+              {f.espacios.map(e => <option key={e.id} value={e.id}>{e.nombre}{e.etiqueta ? ` · ${e.etiqueta}` : ''}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      <form className="revision-escaner" data-sin-confirmar-guardar onSubmit={e => { e.preventDefault(); leer(); }}>
+        <input
+          ref={entrada} value={texto} onChange={e => setTexto(e.target.value)} disabled={cargando || estado === 'terminada'}
+          placeholder={cargando ? 'Cargando inventario…' : estado === 'terminada' ? 'Este mueble ya está terminado: reábrelo para seguir' : 'Escanea o escribe el código y Enter'}
+          aria-label="Código de la pieza" autoComplete="off" inputMode="text" enterKeyHint="done"
+        />
+        <button className="btn primario" type="submit" disabled={cargando || !texto.trim() || estado === 'terminada'}>Agregar</button>
+      </form>
+      <p className={`revision-aviso ${aviso?.tipo ?? ''}`} role="status" aria-live="polite">
+        {aviso?.texto ?? `Contando en: ${nombreEspacio}`}{pendientes > 0 ? ' · Guardando…' : ''}
+      </p>
+
+      {aqui.length === 0 ? (
+        <p className="muted revision-vacio">Todavía no hay piezas contadas en {nombreEspacio.toLowerCase()}.</p>
+      ) : (
+        <ul className="revision-lista">
+          {aqui.map(c => (
+            <FilaConteo key={`${c.productoId}__${c.varianteId}`} c={c} espacioId={espacioId} producto={porId.get(c.productoId)}
+              bloqueado={estado === 'terminada'}
+              onCambio={async cambio => {
+                const p = porId.get(c.productoId);
+                if (!p) return;
+                const err = await guardar(p, c.varianteId, cambio);
+                if (err) { sonar('error'); setAviso({ tipo: 'error', texto: err }); }
+              }} />
+          ))}
+        </ul>
+      )}
+
+      <div className="revision-acciones">
+        {estado === 'terminada' ? (
+          <button type="button" className="btn" disabled={terminando} onClick={async () => {
+            setTerminando(true);
+            const err = await escribir(() => reabrirMueble(db, revision.id, mueble.id, perfil));
+            setTerminando(false);
+            if (err) setAviso({ tipo: 'error', texto: err });
+          }}>Reabrir esta vitrina</button>
+        ) : (
+          <button type="button" className="btn primario" disabled={terminando || pendientes > 0 || cargando} onClick={async () => {
+            setTerminando(true);
+            const err = await escribir(() => terminarMueble(db, revision.id, mueble, perfil, equipoActual()));
+            setTerminando(false);
+            setAviso(err ? { tipo: 'error', texto: err } : { tipo: 'ok', texto: `${mueble.nombre}: ${mueble.tipo === 'vitrina' ? 'terminada' : 'terminado'}. Lo contado quedó como la ubicación de cada pieza en el plano.` });
+          }}>{terminando ? 'Guardando…' : `Terminar ${mueble.tipo === 'vitrina' ? 'esta vitrina' : 'este mueble'}`}</button>
+        )}
+      </div>
+
+      {elegir && (
+        <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); entrada.current?.focus(); }} sinConfirmar>
+          <div className="revision-variantes">
+            {elegir.variantes.map(v => (
+              <button key={v.id} type="button" className="btn" onClick={() => { const p = elegir; setElegir(null); void sumarUno(p, v.id); entrada.current?.focus(); }}>
+                <strong>{etiquetaVariante(v) || 'Única'}</strong> <span className="muted small">En sistema: {v.stock}</span>
+              </button>
+            ))}
+          </div>
+        </MarcoModal>
+      )}
+    </section>
+  );
+}
+
+function FilaConteo({ c, espacioId, producto, bloqueado, onCambio }: {
+  c: Conteo; espacioId: string; producto: Producto | undefined; bloqueado: boolean; onCambio: (cambio: CambioConteo) => Promise<void>;
+}) {
+  const aqui = c.porEspacio[espacioId] ?? 0;
+  const [valor, setValor] = useState(String(aqui));
+  useEffect(() => setValor(String(aqui)), [aqui]);
+  const sistema = producto?.variantes.find(v => v.id === c.varianteId)?.stock ?? 0;
+  const color = colorConteo(c.total, sistema);
+  const fijar = () => {
+    const n = Number(valor);
+    if (valor.trim() === '' || !Number.isInteger(n) || n < 0) { setValor(String(aqui)); return; }
+    if (n !== aqui) void onCambio({ fijar: n });
+  };
+  const titulo = { ok: 'Ya cuadra con el sistema', falta: 'Faltan piezas por contar', sobra: 'Hay más de las que dice el sistema' }[color];
+  return (
+    <li className={`revision-fila color-${color}`}>
+      <Miniatura producto={producto} className="miniatura" />
+      <div className="revision-fila-datos">
+        <strong>{c.nombre}</strong>
+        <span className="muted small">{c.codigo}{c.variante ? ` · ${c.variante}` : ''}</span>
+      </div>
+      <div className="revision-cantidad">
+        <span className="small">En tienda</span>
+        <div className="revision-mas-menos">
+          <button type="button" className="btn" aria-label={`Quitar una ${c.nombre}`} disabled={bloqueado || aqui <= 0} onClick={() => void onCambio({ sumar: -1 })}>−</button>
+          <input type="number" min={0} inputMode="numeric" value={valor} disabled={bloqueado} aria-label={`Piezas de ${c.nombre} aquí`}
+            onChange={e => setValor(e.target.value)} onBlur={fijar} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); fijar(); } }} />
+          <button type="button" className="btn" aria-label={`Sumar una ${c.nombre}`} disabled={bloqueado} onClick={() => void onCambio({ sumar: 1 })}>+</button>
+        </div>
+      </div>
+      <div className={`revision-sistema color-${color}`} title={titulo}>
+        <span className="small">En sistema</span>
+        <strong>{sistema}</strong>
+        <span className="small">{c.total !== aqui ? `${c.total} contadas en total` : titulo}</span>
+      </div>
+    </li>
+  );
+}
+
+/** Revisiones cerradas o canceladas: el reporte en solo lectura. */
+function RevisionesAnteriores({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
+  const [lista, setLista] = useState<Revision[] | null>(null);
+  const [abierta, setAbierta] = useState<Revision | null>(null);
+  useEffect(() => { void leerRevisionesAnteriores(db).then(setLista).catch(() => setLista([])); }, []);
+  return (
+    <MarcoModal titulo={abierta ? `Revisión del ${new Date(abierta.iniciadaEn).toLocaleDateString('es-MX', { dateStyle: 'medium' })}` : 'Revisiones anteriores'} onCerrar={onCerrar} sinConfirmar clase="modal-revision">
+      {abierta ? (
+        <>
+          <button type="button" className="btn" onClick={() => setAbierta(null)}>← Todas las revisiones</button>
+          <ReporteRevision perfil={perfil} revision={abierta} soloLectura />
+        </>
+      ) : !lista ? <p className="muted" role="status">Cargando…</p> : !lista.length ? <p className="muted">Todavía no hay revisiones cerradas.</p> : (
+        <ul className="revision-anteriores">
+          {lista.map(r => (
+            <li key={r.id}>
+              <button type="button" className="btn" onClick={() => setAbierta(r)}>
+                <strong>{new Date(r.iniciadaEn).toLocaleDateString('es-MX', { dateStyle: 'long' })}</strong>
+                <span className="muted small">{r.estado === 'cancelada' ? 'Cancelada' : 'Cerrada'} por {r.cerradaPor} · iniciada por {r.iniciadaPor}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </MarcoModal>
+  );
+}
