@@ -9,8 +9,9 @@ export const control = { commits: 0, fallarEnCommit: 0, escrituras: [] as string
 export function reiniciar() { datos.clear(); control.commits = 0; control.fallarEnCommit = 0; control.escrituras = []; }
 
 type Ref = { path: string; id: string; col: string };
-export const doc = (_db: unknown, col: string, id: string): Ref => ({ path: `${col}/${id}`, id, col });
-export const collection = (_db: unknown, col: string) => ({ col });
+// Subcolecciones: doc(db, 'a', 'x', 'b', 'y') = a/x/b/y; collection(db, 'a', 'x', 'b') = a/x/b.
+export const doc = (_db: unknown, ...partes: string[]): Ref => ({ path: partes.join('/'), id: partes[partes.length - 1], col: partes.slice(0, -1).join('/') });
+export const collection = (_db: unknown, ...partes: string[]) => ({ col: partes.join('/') });
 export const where = (f: string, op: string, v: unknown) => ({ f, op, v });
 export const query = (c: { col: string }, ...w: { f: string; op: string; v: unknown }[]) => ({ col: c.col, w });
 export const deleteField = () => BORRAR;
@@ -35,9 +36,15 @@ const snap = (r: Ref) => ({ id: r.id, exists: () => datos.has(r.path), data: () 
 
 export const getDoc = async (r: Ref) => snap(r);
 export async function getDocs(q: { col: string; w?: { f: string; op: string; v: unknown }[] }) {
-  const docs = [...datos.keys()].filter(p => p.startsWith(q.col + '/') && p.split('/').length === 2)
-    .map(p => snap({ path: p, id: p.split('/')[1], col: q.col }))
-    .filter(s => (q.w ?? []).every(w => w.op === '==' && leer(s.data(), w.f) === w.v));
+  const nivel = q.col.split('/').length + 1;
+  const docs = [...datos.keys()].filter(p => p.startsWith(q.col + '/') && p.split('/').length === nivel)
+    .map(p => snap({ path: p, id: p.split('/').pop()!, col: q.col }))
+    .filter(s => (q.w ?? []).every(w => {
+      const v = leer(s.data(), w.f);
+      if (w.op === 'array-contains') return Array.isArray(v) && v.includes(w.v);
+      if (w.op === 'array-contains-any') return Array.isArray(v) && (w.v as unknown[]).some(x => v.includes(x));
+      return w.op === '==' && v === w.v;
+    }));
   return { docs, size: docs.length, empty: !docs.length };
 }
 export const setDoc = async (r: Ref, d: Datos, opc?: { merge?: boolean; mergeFields?: string[] }) => escribir(r, d, opc);

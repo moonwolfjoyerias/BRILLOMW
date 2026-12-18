@@ -29,6 +29,7 @@ import { RegistroChecador } from './RegistroChecador';
 import { AvisosChecador } from './AvisosChecador';
 import { CuentasNuevasAlArbol } from './CuentasNuevasAlArbol';
 
+const BotonRevisionInventario = lazy(() => import('./RevisionInventario').then(m => ({ default: m.BotonRevisionInventario })));
 const BotonRegresarInventario = lazy(() => import('./RegresarInventario').then(m => ({ default: m.BotonRegresarInventario })));
 const BotonImportarAronium = lazy(() => import('./ImportarAronium').then(m => ({ default: m.BotonImportarAronium })));
 const TarjetasRegalo = lazy(() => import('./TarjetasRegalo').then(m => ({ default: m.TarjetasRegalo })));
@@ -150,6 +151,7 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
           <p className="muted">Todas las piezas a la venta y su existencia por variante, con entradas, ajustes e historial.</p>
         </div>
         <div className="acciones-encabezado">
+          <BotonRevisionInventario perfil={perfil} />
           {puedeMoverStock(perfil) && <BotonImportarAronium perfil={perfil} />}
           {perfil.rol !== 'staff' && <BotonRegresarInventario perfil={perfil} />}
           <BotonesIndice perfil={perfil} />

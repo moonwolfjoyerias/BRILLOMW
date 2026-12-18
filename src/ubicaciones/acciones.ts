@@ -7,7 +7,7 @@ import { collection, doc, getDocs, onSnapshot, query, runTransaction, where, typ
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
-  COL_PLANO, COL_UBICACION, DOC_PLANO, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial,
+  COL_PLANO, COL_UBICACION, DOC_PLANO, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, reemplazarLugares,
   type Plano, type UbicacionPieza
 } from './modelo';
 
@@ -202,4 +202,57 @@ export function usePiezasDeMueble(db: Firestore, espacioIds: string[]): Map<stri
     return () => fin.forEach(f => f());
   }, [db, clave]);
   return mapa;
+}
+
+/**
+ * Revisión de inventario: guarda lo contado en los espacios de un mueble como
+ * la ubicación de cada pieza (reemplaza lo que había en ESOS espacios y
+ * actualiza plano.conteo). Las piezas que estaban ubicadas ahí y ya no se
+ * contaron quedan "sin ubicar". No toca existencias.
+ */
+export async function guardarConteoEnEspacios(
+  db: Firestore, espacioIds: string[],
+  piezas: { productoId: string; varianteId: string; porEspacio: Record<string, number> }[],
+  perfil: PerfilUsuario, equipo: string, descripcion: string
+): Promise<string | null> {
+  if (!espacioIds.length) return null;
+  try {
+    // Quién estaba ubicado en esos espacios (antes de la transacción: las transacciones no consultan).
+    const antes = new Set<string>();
+    for (let i = 0; i < espacioIds.length; i += 30) {
+      const s = await getDocs(query(collection(db, COL_UBICACION), where('espacios', 'array-contains-any', espacioIds.slice(i, i + 30))));
+      s.docs.forEach(d => antes.add(d.id));
+    }
+    const nuevos = new Map(piezas.map(p => [idUbicacion(p.productoId, p.varianteId), p]));
+    const ids = [...new Set([...antes, ...nuevos.keys()])];
+    // En partes, para no pasar el límite de escrituras de una transacción.
+    for (let i = 0; i < Math.max(1, ids.length); i += 200) {
+      const parte = ids.slice(i, i + 200);
+      const ultima = i + 200 >= ids.length;
+      await runTransaction(db, async tx => {
+        const sp = await tx.get(ref(db));
+        const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
+        if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+        const docs = await Promise.all(parte.map(id => tx.get(doc(db, COL_UBICACION, id))));
+        const ahora = new Date();
+        parte.forEach((id, k) => {
+          const actual = docs[k].exists() ? (docs[k].data() as UbicacionPieza) : null;
+          const nueva = nuevos.get(id);
+          const [productoId, varianteId] = id.split('__');
+          const lugares = reemplazarLugares(actual?.lugares, espacioIds, nueva?.porEspacio ?? {});
+          tx.set(doc(db, COL_UBICACION, id), { productoId: actual?.productoId ?? nueva?.productoId ?? productoId, varianteId: actual?.varianteId ?? nueva?.varianteId ?? varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: ahora.toISOString() });
+        });
+        if (ultima) {
+          const conteo = { ...plano.conteo };
+          espacioIds.forEach(e => { conteo[e] = piezas.reduce((s, p) => s + (p.porEspacio[e] ?? 0), 0); if (!conteo[e]) delete conteo[e]; });
+          tx.set(ref(db), { ...plano, conteo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+          const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_por_revision', conOrigen(`Inventario visual: ${descripcion}`, equipo), equipo, ahora);
+          tx.set(doc(db, 'auditoria', reg.id), reg);
+        }
+      });
+    }
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
 }

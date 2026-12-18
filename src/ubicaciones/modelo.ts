@@ -196,3 +196,16 @@ export function cambiarLugar(
   else lugares[espacioId] = nuevo;
   return { ok: true, lugares };
 }
+
+/**
+ * Revisión de inventario: lo contado en unos espacios REEMPLAZA lo que había
+ * en esos mismos espacios (lo de otros espacios no se toca). Pura. No toca la
+ * existencia: es solo dónde está físicamente la pieza.
+ */
+export function reemplazarLugares(lugares: Record<string, number> | undefined, espacioIds: string[], nuevos: Record<string, number>): Record<string, number> {
+  const fuera = new Set(espacioIds);
+  const r: Record<string, number> = {};
+  Object.entries(lugares ?? {}).forEach(([e, n]) => { if (!fuera.has(e) && (Number(n) || 0) > 0) r[e] = Number(n); });
+  Object.entries(nuevos).forEach(([e, n]) => { if (fuera.has(e) && n > 0) r[e] = n; });
+  return r;
+}

@@ -21,3 +21,22 @@ export function resolverCodigoApartado(productos: Producto[], texto: string): Co
     : stockTotal(r.producto) > 0;
   return hay ? { tipo: 'encontrado', producto: r.producto, varianteId: r.varianteId } : { tipo: 'sin_existencia', producto: r.producto, codigo };
 }
+
+/**
+ * Revisión de inventario: mismo lector, pero sin pedir existencia (se cuenta
+ * lo que hay físicamente, aunque el sistema diga 0). varianteId null = código
+ * del producto con varias variantes (hay que elegir cuál).
+ */
+export type CodigoConteo =
+  | { tipo: 'encontrado'; producto: Producto; varianteId: string | null }
+  | { tipo: 'servicio'; producto: Producto }
+  | { tipo: 'no_encontrado'; codigo: string };
+
+export function resolverCodigoConteo(productos: Producto[], texto: string): CodigoConteo {
+  const codigo = limpiarCodigo(texto);
+  const r = codigo ? buscarPorCodigo(productos, codigo) : null;
+  if (!r) return { tipo: 'no_encontrado', codigo };
+  if (r.producto.servicio) return { tipo: 'servicio', producto: r.producto };
+  const unica = r.producto.variantes.length === 1 ? r.producto.variantes[0].id : null;
+  return { tipo: 'encontrado', producto: r.producto, varianteId: r.varianteId ?? unica };
+}
