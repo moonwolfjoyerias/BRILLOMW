@@ -3,7 +3,12 @@
 // leída del producto real en ese instante (para la compensación por ventas).
 import { useEffect, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDocs, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
+import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
+import { anotarMovimiento, leerHistorial } from '../stock/acciones';
+import { cambiarExistencia } from '../stock/modelo';
+import { COLECCION_VENTAS } from '../venta/registrarVenta';
+import { ESPACIO_FUERA, historialVariante, type ConteoRevision, type Decision, type EventoHistorial } from './reporte';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { guardarConteoEnEspacios } from '../ubicaciones/acciones';
@@ -153,3 +158,139 @@ export async function reabrirMueble(db: Firestore, revId: string, muebleId: stri
 }
 
 export { espacioTodo };
+
+// ------------------------------------------------------------ Parte 2: reporte y ajustes
+
+export const puedeAjustar = (p: Pick<PerfilUsuario, 'rol'>) => p.rol === 'admin';
+const SUB_AJUSTES = 'ajustes';
+
+/** "No se encontraron": ¿dónde está y cuántas hay? (cuenta como pieza contada fuera de vitrina). */
+export async function registrarFuera(db: Firestore, revId: string, pieza: DatosPieza, lugar: string, cantidad: number, perfil: PerfilUsuario): Promise<string | null> {
+  if (!lugar.trim()) return 'Escribe dónde está.';
+  if (!Number.isInteger(cantidad) || cantidad < 0) return 'Escribe cuántas hay (0 o más).';
+  try {
+    await runTransaction(db, async tx => {
+      const rRef = refRevision(db, revId);
+      const cRef = refConteo(db, revId, pieza.productoId, pieza.varianteId);
+      const [sr, sp, sc] = [await tx.get(rRef), await tx.get(doc(db, 'productos', pieza.productoId)), await tx.get(cRef)];
+      if (!sr.exists() || sr.data().estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
+      const v = sp.exists() ? ((sp.data().variantes as Record<string, unknown>[]) ?? []).find(x => x.id === pieza.varianteId) : null;
+      if (!v) throw new ErrorRevision('Esa variante ya no existe.');
+      const existencia = Math.max(0, Number(v.stock) || 0);
+      const r = aplicarCambio(sc.exists() ? (sc.data() as Conteo) : null, pieza, ESPACIO_FUERA, { fijar: cantidad }, existencia, new Date().toISOString(), perfil.nombre);
+      if (!r.ok) throw new ErrorRevision(r.error);
+      tx.set(cRef, { ...r.conteo, lugarFuera: lugar.trim().slice(0, 80), fueraCantidad: cantidad });
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Decisiones de Administración por variante (ajustada / se deja como está), en vivo. */
+export function useDecisiones(db: Firestore, revId: string | null): Map<string, Decision> {
+  const [m, setM] = useState<Map<string, Decision>>(new Map());
+  useEffect(() => {
+    if (!revId) return;
+    return onSnapshot(collection(db, COL_REVISIONES, revId, SUB_AJUSTES), s => setM(new Map(s.docs.map(d => [d.id, d.data() as Decision]))), () => undefined);
+  }, [db, revId]);
+  return m;
+}
+
+/**
+ * Solo Administración, pieza por pieza. "Ajustar al conteo": la existencia
+ * pasa a (existencia actual + diferencia) en una transacción, con su
+ * movimiento (tipo 'ajuste', referencia = la revisión, antes/después y
+ * motivo) y la bitácora. "Dejar como está": solo queda la decisión.
+ */
+export async function decidirDiferencia(
+  db: Firestore, revId: string,
+  fila: { productoId: string; varianteId: string; nombre: string; variante: string; diferencia: number },
+  decision: Decision['decision'], motivo: string, perfil: PerfilUsuario, equipo: string, ahora = new Date()
+): Promise<string | null> {
+  if (!puedeAjustar(perfil)) return 'Solo Administración ajusta existencias.';
+  if (!motivo.trim()) return 'Escribe el motivo.';
+  if (!Number.isInteger(fila.diferencia) || fila.diferencia === 0) return 'Esa pieza no tiene diferencia.';
+  try {
+    await runTransaction(db, async tx => {
+      const aRef = doc(db, COL_REVISIONES, revId, SUB_AJUSTES, idConteo(fila.productoId, fila.varianteId));
+      const pRef = doc(db, 'productos', fila.productoId);
+      const [sa, sr, sp] = [await tx.get(aRef), await tx.get(refRevision(db, revId)), await tx.get(pRef)];
+      if (sa.exists()) throw new ErrorRevision('Esa diferencia ya se resolvió.');
+      if (!sr.exists() || sr.data().estado !== 'abierta') throw new ErrorRevision('La revisión ya está cerrada.');
+      const nombre = `${fila.nombre}${fila.variante ? ` (${fila.variante})` : ''}`;
+      const dec: Decision = { decision, motivo: motivo.trim(), por: perfil.nombre, en: ahora.toISOString(), diferencia: fila.diferencia };
+      let texto = `Revisión ${revId}: ${nombre} se deja como está (diferencia ${fila.diferencia > 0 ? '+' : ''}${fila.diferencia}). Motivo: ${motivo.trim()}`;
+      if (decision === 'ajustada') {
+        if (!sp.exists()) throw new ErrorRevision('Ese artículo ya no existe en el inventario.');
+        const datos = sp.data();
+        const partes = await partesResumenTx(tx, db);
+        const variantes = Array.isArray(datos.variantes) ? datos.variantes : [];
+        const v = (variantes as Record<string, unknown>[]).find(x => x.id === fila.varianteId);
+        if (!v) throw new ErrorRevision('Esa variante ya no existe.');
+        const actual = Math.max(0, Number(v.stock) || 0);
+        const nueva = actual + fila.diferencia;
+        if (nueva < 0) throw new ErrorRevision(`No se puede: la existencia quedaría en ${nueva}.`);
+        const r = cambiarExistencia(variantes, fila.varianteId, { fijar: nueva });
+        if ('error' in r) throw new ErrorRevision(r.error);
+        const cambio = { variantes: r.variantes, disponible: r.variantes.some(x => (Number(x.stock) || 0) > 0), ultimaAccion: { tipo: 'Existencia modificada', empleado: perfil.nombre, fecha: ahora.toISOString(), origen: `BRILLO (${equipo})` } };
+        tx.update(pRef, cambio);
+        escribirEnResumen(tx, db, partes, fila.productoId, { ...datos, ...cambio });
+        anotarMovimiento(tx, db, { productoId: fila.productoId, varianteId: fila.varianteId, producto: datos, tipo: 'ajuste', cantidad: r.despues - r.antes, antes: r.antes, despues: r.despues, motivo: 'Conteo físico', nota: motivo.trim(), referencia: revId, por: perfil.nombre }, ahora);
+        dec.antes = r.antes;
+        dec.despues = r.despues;
+        texto = `Revisión ${revId}: ajuste de ${nombre} al conteo: ${r.antes} → ${r.despues}. Motivo: ${motivo.trim()}`;
+      }
+      tx.set(aRef, dec);
+      const reg = nuevoRegistroActividad(perfil, 'stock', decision === 'ajustada' ? 'ajuste_por_revision' : 'revision_sin_ajuste', conOrigen(texto, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Cierra (o cancela) la revisión: queda de solo lectura en "Revisiones anteriores". Solo Administración. */
+export async function cerrarRevision(db: Firestore, revId: string, estado: 'cerrada' | 'cancelada', perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (!puedeAjustar(perfil)) return 'Solo Administración cierra la revisión.';
+  try {
+    await runTransaction(db, async tx => {
+      const [sr, sa] = [await tx.get(refRevision(db, revId)), await tx.get(refActual(db))];
+      if (!sr.exists() || sr.data().estado !== 'abierta') throw new ErrorRevision('La revisión ya está cerrada.');
+      const ahora = new Date();
+      tx.update(refRevision(db, revId), { estado, cerradaPor: perfil.nombre, cerradaEn: ahora.toISOString() });
+      if (!sa.exists() || sa.data().abierta === revId) tx.set(refActual(db), { abierta: null, en: ahora.toISOString() });
+      const reg = nuevoRegistroActividad(perfil, 'inventario', estado === 'cerrada' ? 'revision_cerrada' : 'revision_cancelada', conOrigen(`Revisión de inventario ${revId} ${estado}`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Revisiones cerradas o canceladas, la más reciente primero. */
+export async function leerRevisionesAnteriores(db: Firestore): Promise<Revision[]> {
+  const s = await getDocs(collection(db, COL_REVISIONES));
+  return s.docs.map(d => normalizarRevision(d.id, d.data())).filter((r): r is Revision => !!r && r.estado !== 'abierta')
+    .sort((a, b) => (b.cerradaEn ?? b.iniciadaEn).localeCompare(a.cerradaEn ?? a.iniciadaEn));
+}
+
+/** Historial de una variante para entender por qué no cuadra (ver reporte.ts). */
+export async function leerHistorialVariante(db: Firestore, d: {
+  productoId: string; varianteId: string; fechaAlta?: string;
+  piezasApartado: { fecha: string; estado: string; persona: string; ventanaId: string }[];
+  piezasPedido: { fecha: string; estado: string; persona: string; id: string }[];
+}, ahora = new Date()): Promise<EventoHistorial[]> {
+  const movimientos = await leerHistorial(db, d.productoId);
+  const folios = [...new Set(movimientos.filter(m => m.varianteId === d.varianteId && (m.tipo === 'venta' || m.tipo === 'cancelacion_venta') && m.referencia).map(m => m.referencia!))].slice(0, 40);
+  const ventas = new Map<string, { estado: string; editada: boolean }>();
+  await Promise.all(folios.map(async f => {
+    const s = await getDoc(doc(db, COLECCION_VENTAS, f)).catch(() => null);
+    if (s?.exists()) ventas.set(f, { estado: String(s.data().estado ?? ''), editada: Array.isArray(s.data().ediciones) && s.data().ediciones.length > 0 });
+  }));
+  return historialVariante({ varianteId: d.varianteId, movimientos, ventas, piezasApartado: d.piezasApartado, piezasPedido: d.piezasPedido, ahora, fechaAlta: d.fechaAlta });
+}
+
+export type { ConteoRevision };

@@ -90,7 +90,8 @@ export function aplicarCambio(
   return {
     ok: true,
     conteo: {
-      ...pieza, porEspacio, existenciaPorEspacio, contadoEnPorEspacio, total,
+      // Lo que ya tenía (p. ej. "¿Dónde está?" del reporte) se conserva.
+      ...(actual ?? {}), ...pieza, porEspacio, existenciaPorEspacio, contadoEnPorEspacio, total,
       contadoEn: ahoraIso, contadoPor: por, existenciaAlContar: existencia
     }
   };

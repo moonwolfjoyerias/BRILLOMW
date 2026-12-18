@@ -15,8 +15,9 @@ import { resolverCodigoConteo } from '../apartados/escanear';
 import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
 import { MarcoModal, correrEnvio } from './Modal';
+import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
-import { iniciarRevision, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta } from '../revision/acciones';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta } from '../revision/acciones';
 import {
   NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
   type CambioConteo, type Conteo, type DatosPieza, type Revision
@@ -29,6 +30,7 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
   const [abierta, setAbierta] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [iniciando, setIniciando] = useState(false);
+  const [anteriores, setAnteriores] = useState(false);
   const persona = useContext(PersonaIdentificada);
   if (!puedeContar(perfil) || !plano || plano === 'error' || revision === undefined) return null;
   const empezar = async () => {
@@ -46,8 +48,10 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
       <button className="btn primario" onClick={() => void empezar()} disabled={iniciando}>
         {iniciando ? 'Abriendo…' : revision ? textoContinuar(plano, revision) : 'Revisión de inventario'}
       </button>
+      <button className="btn" onClick={() => setAnteriores(true)}>Revisiones anteriores</button>
       {error && <span className="error small" role="alert">{error}</span>}
       {abierta && revision && <PantallaRevision perfil={perfil} plano={plano} revision={revision} onSalir={() => setAbierta(false)} />}
+      {anteriores && <RevisionesAnteriores perfil={perfil} onCerrar={() => setAnteriores(false)} />}
     </>
   );
 }
@@ -65,6 +69,9 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
   const conteos = useConteos(db, revision.id);
   const [muebleId, setMuebleId] = useState<string | null>(() => plano.muebles.find(m => revision.muebles[m.id]?.estado === 'contando')?.id ?? null);
   const mueble = plano.muebles.find(m => m.id === muebleId) ?? null;
+  const [vista, setVista] = useState<'contar' | 'reporte'>('contar');
+  const [aviso, setAviso] = useState(false);
+  const sinTerminar = plano.muebles.filter(m => revision.muebles[m.id]?.estado !== 'terminada');
 
   // Con la cuenta compartida se pregunta quién cuenta UNA vez; luego todo va a su nombre.
   const persona = useContext(PersonaIdentificada);
@@ -85,7 +92,7 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
         Cada pieza que escaneas se guarda al momento. Puedes salir y seguir después, en este u otro aparato.
         Iniciada por {revision.iniciadaPor} · {new Date(revision.iniciadaEn).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}
       </p>
-      <div className="revision-muebles" role="list" aria-label="Muebles de la tienda">
+      {vista === 'contar' && <div className="revision-muebles" role="list" aria-label="Muebles de la tienda">
         {plano.muebles.map(m => {
           const estado = revision.muebles[m.id]?.estado ?? 'pendiente';
           const piezas = conteos ? piezasContadasEnMueble(m, conteos) : 0;
@@ -96,13 +103,25 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
             </button>
           );
         })}
-      </div>
-      {mueble ? (
+      </div>}
+      {vista === 'reporte' ? (
+        <ReporteRevision perfil={perfil} revision={revision} soloLectura={false} onVolver={() => setVista('contar')} />
+      ) : mueble ? (
         <ContarMueble key={mueble.id} perfil={perfil} revision={revision} mueble={mueble} conteos={conteos ?? []} porId={porId} productos={productos} escribir={escribir} cargando={catalogo.estado !== 'listo' || !conteos} />
       ) : (
         <p className="revision-vacio">Elige un mueble para empezar a contar.</p>
       )}
+      {aviso && (
+        <div className="confirmar-peligro revision-faltan">
+          <p>Quedan {sinTerminar.length} {sinTerminar.length === 1 ? 'mueble' : 'muebles'} sin terminar: {sinTerminar.map(m => m.nombre).join(', ')}. Lo que no se cuente saldrá como «No se encontró».</p>
+          <div className="acciones">
+            <button className="btn" onClick={() => setAviso(false)}>Seguir contando</button>
+            <button className="btn primario" onClick={() => { setAviso(false); setVista('reporte'); }}>Ver el reporte de todas formas</button>
+          </div>
+        </div>
+      )}
       <div className="revision-pie">
+        {vista === 'contar' && <button type="button" className="btn" onClick={() => (sinTerminar.length ? setAviso(true) : setVista('reporte'))}>Terminar revisión</button>}
         <button type="button" className="btn primario" onClick={onSalir}>Guardar y salir</button>
       </div>
     </MarcoModal>
@@ -276,5 +295,33 @@ function FilaConteo({ c, espacioId, producto, bloqueado, onCambio }: {
         <span className="small">{c.total !== aqui ? `${c.total} contadas en total` : titulo}</span>
       </div>
     </li>
+  );
+}
+
+/** Revisiones cerradas o canceladas: el reporte en solo lectura. */
+function RevisionesAnteriores({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
+  const [lista, setLista] = useState<Revision[] | null>(null);
+  const [abierta, setAbierta] = useState<Revision | null>(null);
+  useEffect(() => { void leerRevisionesAnteriores(db).then(setLista).catch(() => setLista([])); }, []);
+  return (
+    <MarcoModal titulo={abierta ? `Revisión del ${new Date(abierta.iniciadaEn).toLocaleDateString('es-MX', { dateStyle: 'medium' })}` : 'Revisiones anteriores'} onCerrar={onCerrar} sinConfirmar clase="modal-revision">
+      {abierta ? (
+        <>
+          <button type="button" className="btn" onClick={() => setAbierta(null)}>← Todas las revisiones</button>
+          <ReporteRevision perfil={perfil} revision={abierta} soloLectura />
+        </>
+      ) : !lista ? <p className="muted" role="status">Cargando…</p> : !lista.length ? <p className="muted">Todavía no hay revisiones cerradas.</p> : (
+        <ul className="revision-anteriores">
+          {lista.map(r => (
+            <li key={r.id}>
+              <button type="button" className="btn" onClick={() => setAbierta(r)}>
+                <strong>{new Date(r.iniciadaEn).toLocaleDateString('es-MX', { dateStyle: 'long' })}</strong>
+                <span className="muted small">{r.estado === 'cancelada' ? 'Cancelada' : 'Cerrada'} por {r.cerradaPor} · iniciada por {r.iniciadaPor}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </MarcoModal>
   );
 }
