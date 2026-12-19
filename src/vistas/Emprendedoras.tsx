@@ -220,7 +220,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
         <>
           <div className="resumen-activa-desde">
             <p className="muted small">
-              {cargandoDesde ? 'Buscando compras…' : `${lista.length} emprendedoras y líderes compraron desde ${fechaCortaMexico(activaDesde)} · total ${MXN_SALDO.format(totalDesde)}`}
+              {cargandoDesde ? 'Buscando compras…' : `${lista.length === 1 ? '1 emprendedora o líder compró' : `${lista.length} emprendedoras y líderes compraron`} desde ${fechaCortaMexico(activaDesde)} · total ${MXN_SALDO.format(totalDesde)}`}
             </p>
             <button
               type="button"
