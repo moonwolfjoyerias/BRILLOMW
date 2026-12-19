@@ -8,12 +8,13 @@ import { asignarSinLider, guardarLiderPorOmision, sinLider, useLiderPorOmision }
 import { BorrarCuenta } from './BorrarCuenta';
 import { HistorialComprasPersona } from './HistorialComprasPersona';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { collection, getDocs } from '../datos/firestore';
+import { collection, getDocs, query, where } from '../datos/firestore';
 import { COL_SALDOS } from '../venta/cambios';
 import type { ClienteVenta } from '../venta/carrito';
 import { SaldoAFavorModal } from './SaldoAFavor';
 import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 import { db } from '../firebase';
+import { descargarXlsx } from '../exportar/xlsx';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
@@ -27,7 +28,15 @@ import { BotonesImportarClientes } from './ImportarClientes';
 import { guardarPersonas, usePersonasAdmin, type CambioPersonas } from '../personas/acciones';
 import { useComprasBrillo } from '../compras/acciones';
 import { quitarFotoPerfil, useFotoPerfil } from '../personas/fotos';
-import { ComprasBrillo } from '../compras/modelo';
+import { COL_COMPRAS, ComprasBrillo } from '../compras/modelo';
+import {
+  fechaCortaMexico,
+  fechaMexico,
+  rangoFechaMexico,
+  resumirComprasDesde,
+  type CompraActivaDesde,
+  type ResumenCompraDesde
+} from '../personas/activasDesde';
 import {
   aplicarInfo,
   CATEGORIAS_PERSONA,
@@ -95,6 +104,10 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const [saldoDe, setSaldoDe] = useState<PersonaAdmin | null>(null);
   const [conSaldo, setConSaldo] = useState(false);
   const [paraImprimir, setParaImprimir] = useState<ReactNode>(null);
+  const [activaDesde, setActivaDesde] = useState('');
+  const [resumenDesde, setResumenDesde] = useState<Map<string, ResumenCompraDesde>>(new Map());
+  const [cargandoDesde, setCargandoDesde] = useState(false);
+  const [errorDesde, setErrorDesde] = useState<string | null>(null);
   const leerSaldos = () =>
     getDocs(collection(db, COL_SALDOS))
       .then(s => setSaldos(Object.fromEntries(s.docs.map(d => [d.id, Number(d.data().saldo) || 0]))))
@@ -105,14 +118,45 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
     const t = setTimeout(() => { imprimirTicket(anchoGuardado()); setParaImprimir(null); }, 50);
     return () => clearTimeout(t);
   }, [paraImprimir]);
+  useEffect(() => {
+    if (!activaDesde) {
+      setResumenDesde(new Map());
+      setCargandoDesde(false);
+      setErrorDesde(null);
+      return;
+    }
+    let vigente = true;
+    const { desde, hasta } = rangoFechaMexico(activaDesde);
+    setResumenDesde(new Map());
+    setCargandoDesde(true);
+    setErrorDesde(null);
+    void getDocs(query(
+      collection(db, COL_COMPRAS),
+      where('fechaCuenta', '>=', desde),
+      where('fechaCuenta', '<=', hasta)
+    )).then(s => {
+      if (!vigente) return;
+      const compras = s.docs.map(d => d.data() as CompraActivaDesde);
+      setResumenDesde(resumirComprasDesde(compras, desde, hasta));
+      setCargandoDesde(false);
+    }).catch(() => {
+      if (!vigente) return;
+      setResumenDesde(new Map());
+      setErrorDesde('No se pudieron consultar las compras desde esa fecha. Revisa la conexión e inténtalo de nuevo.');
+      setCargandoDesde(false);
+    });
+    return () => { vigente = false; };
+  }, [activaDesde]);
 
   if (datos.estado === 'cargando') return <p className="muted">Cargando emprendedoras y líderes…</p>;
   if (datos.estado === 'error') return <p className="error">No se pudieron cargar las emprendedoras y líderes. Revisa la conexión.</p>;
   const { personas, financiero } = datos;
   const ventanas = apartados.estado === 'listo' ? apartados.ventanas : [];
-  const lista = filtrarPersonas(personas, { ...f, rango: '' })
+  const personasFiltradas = filtrarPersonas(personas, { ...f, rango: '' })
     .filter(p => !f.rango || (p.tipo === 'lider' && (rangos.get(p.id) ?? 'sin_rango') === f.rango))
     .filter(p => !conSaldo || (saldos[p.id] ?? 0) > 0);
+  const lista = personasFiltradas.filter(p => !activaDesde || resumenDesde.has(p.id));
+  const totalDesde = lista.reduce((total, p) => total + (resumenDesde.get(p.id)?.monto ?? 0), 0);
   const elegida = seleccion ? personas.find(p => p.id === seleccion) : undefined;
   const set = (k: keyof FiltrosPersonas, v: string) => setF(x => ({ ...x, [k]: v }));
   const lideres = personas.filter(p => p.tipo === 'lider').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
@@ -154,9 +198,53 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           <option value="">Todos los rangos</option>
           {RANGOS_MW.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
         </select>
+        <label className="btn filtro-activa-desde">
+          <span>Activas desde…</span>
+          <input
+            type="date"
+            aria-label="Activas desde"
+            value={activaDesde}
+            max={fechaMexico()}
+            onChange={e => setActivaDesde(e.target.value)}
+          />
+        </label>
+        {activaDesde && (
+          <span className="chip neutro con-boton">
+            Compraron desde {fechaCortaMexico(activaDesde)}
+            <button type="button" aria-label="Quitar filtro de compras desde" onClick={() => setActivaDesde('')}>×</button>
+          </span>
+        )}
         <label className="check"><input type="checkbox" checked={conSaldo} onChange={e => setConSaldo(e.target.checked)} /> Con saldo a favor</label>
       </div>
-      <p className="muted small">{lista.length} persona{lista.length === 1 ? '' : 's'}</p>
+      {activaDesde ? (
+        <>
+          <div className="resumen-activa-desde">
+            <p className="muted small">
+              {cargandoDesde ? 'Buscando compras…' : `${lista.length} emprendedoras y líderes compraron desde ${fechaCortaMexico(activaDesde)} · total ${MXN_SALDO.format(totalDesde)}`}
+            </p>
+            <button
+              type="button"
+              className="btn"
+              disabled={cargandoDesde || !lista.length}
+              onClick={() => descargarXlsx({
+                nombre: 'Compras desde',
+                columnas: [
+                  { titulo: 'Nombre', ancho: 28 }, { titulo: 'Tipo', ancho: 16 }, { titulo: 'Teléfono', ancho: 16, texto: true },
+                  { titulo: 'Líder', ancho: 28 }, { titulo: 'Número de compras', ancho: 20 }, { titulo: 'Monto que cuenta', ancho: 18 },
+                  { titulo: 'Última compra', ancho: 20 }
+                ],
+                filas: lista.map(p => {
+                  const r = resumenDesde.get(p.id)!;
+                  const lider = p.liderId ? personas.find(l => l.id === p.liderId) : undefined;
+                  return [nombreCompletoPersona(p), p.tipo === 'lider' ? 'Líder' : 'Emprendedora', p.telefono, lider ? nombreCompletoPersona(lider) : '', r.compras, { dinero: r.monto }, fechaCortaMexico(r.ultimaCompra)];
+                })
+              }, `activas-desde-${activaDesde}.xlsx`)}
+            >Descargar lista (Excel)</button>
+          </div>
+          {activaDesde < '2026-12-01' && <p className="muted small">Antes de diciembre 2026 las compras venían de Aronium y pueden no estar completas aquí.</p>}
+          {errorDesde && <p className="error small" role="alert">{errorDesde}</p>}
+        </>
+      ) : <p className="muted small">{lista.length} persona{lista.length === 1 ? '' : 's'}</p>}
       <div className={elegida ? 'personas-columnas con-detalle' : 'personas-columnas'}>
         <div className="lista-personas">
           {!lista.length ? (
@@ -164,6 +252,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           ) : (
             lista.map(p => {
               const lider = p.liderId ? personas.find(l => l.id === p.liderId) : undefined;
+              const comprasDesde = resumenDesde.get(p.id);
               return (
                 <div key={p.id} className={p.id === seleccion ? 'tarjeta-persona activa' : 'tarjeta-persona'}>
                   <button className="tarjeta-persona-cuerpo" onClick={() => setSeleccion(p.id)}>
@@ -172,6 +261,11 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
                       <strong>{nombreCompletoPersona(p) || 'Sin nombre'}</strong>
                       <span className="etiquetas"><Insignias p={p} rango={rangos.get(p.id) ?? 'sin_rango'} /></span>
                       <span className="muted small">{p.usuario}{lider ? ` · Líder: ${nombreCompletoPersona(lider)}` : ' · Sin líder asignada'}</span>
+                      {activaDesde && comprasDesde && (
+                        <span className="muted small">
+                          {comprasDesde.compras} compras · {MXN_SALDO.format(comprasDesde.monto)} · Última {fechaCortaMexico(comprasDesde.ultimaCompra)}
+                        </span>
+                      )}
                     </span>
                   </button>
                   <div className="acciones-fila">
