@@ -33,7 +33,7 @@ import {
   type PremioRifa
 } from '../rifa/modelo';
 import { confirmarGanadora, eliminarOpcion, fijarModo, guardarOpcion, guardarPremio, sincronizarFolios, useRifa } from '../rifa/acciones';
-import { hojasExcelBoletos } from '../rifa/excel';
+import { hojaExcelBoletos } from '../rifa/excel';
 
 const TEXTO_MODO: Record<ModoRifa, string> = {
   solicitud: 'Solicitud — cada quien pide algo',
@@ -66,13 +66,9 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
       .map(p => {
         const enArbol = buscarPersonaEnArbol(miembros, { id: p.id, usuario: p.usuario, nombre: nombreCompletoPersona(p) });
         const pts = enArbol ? puntosPeriodo(enArbol.miembro, mesPasado) : null;
-        const lider = p.liderId ? personas.personas.find(l => l.id === p.liderId) : undefined;
         return {
           personaId: p.id,
           personaNombre: nombreCompletoPersona(p),
-          telefono: p.telefono,
-          lider: lider ? nombreCompletoPersona(lider) : '',
-          puntos: pts ? pts.p1 + pts.p2 : null,
           boletos: pts ? boletosPorPuntos(pts.p1 + pts.p2) : personas.financiero.get(p.id)?.rifa.boletosPorMes?.[mesPasado] ?? 0
         };
       })
@@ -243,7 +239,7 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
               disabled={!ganados}
               onClick={() => {
                 const mesNombre = nombreMes(mesPasado).split(' ')[0].toLowerCase();
-                descargarXlsx(hojasExcelBoletos(boletos, ganados ?? []), `Boletos_rifa_${mesNombre}_${mesPasado.slice(0, 4)}.xlsx`);
+                descargarXlsx(hojaExcelBoletos(boletos), `Boletos_rifa_${mesNombre}_${mesPasado.slice(0, 4)}.xlsx`);
               }}
             >Descargar lista (Excel)</button>
             <button className="btn" onClick={() => setImprimir(true)}>Imprimir boletos ({boletos.length})</button>

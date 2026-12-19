@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hojasExcelBoletos } from './excel';
+import { hojaExcelBoletos } from './excel';
 import type { BoletoRifa } from './modelo';
 
 const boletos: BoletoRifa[] = [
@@ -9,21 +9,14 @@ const boletos: BoletoRifa[] = [
 ];
 
 describe('Excel de boletos de rifa', () => {
-  it('crea una fila por folio y agrupa los mismos boletos por persona', () => {
-    const hojas = hojasExcelBoletos(boletos, [
-      { personaId: 'ana', telefono: '0123456789', lider: 'Luz', puntos: 4200 },
-      { personaId: 'bety', telefono: '0987654321', lider: '', puntos: 3000 }
+  it('exporta una fila por persona con el total y los folios ordenados', () => {
+    const hoja = hojaExcelBoletos(boletos);
+    expect(hoja.nombre).toBe('Boletos');
+    expect(hoja.columnas.map(c => c.titulo)).toEqual(['Persona', 'Boletos', 'Folios']);
+    expect(hoja.filas).toEqual([
+      ['Ana Luz', 2, '1, 3'],
+      ['Bety Sol', 1, '2']
     ]);
-    expect(hojas.map(h => h.nombre)).toEqual(['Boletos', 'Por persona']);
-    expect(hojas[0].filas).toEqual([
-      [1, 'Ana Luz', '0123456789', 'Luz', 4200, 2],
-      [2, 'Bety Sol', '0987654321', '', 3000, 1],
-      [3, 'Ana Luz', '0123456789', 'Luz', 4200, 2]
-    ]);
-    expect(hojas[1].filas).toEqual([
-      ['Ana Luz', '0123456789', 'Luz', 2, '1, 3'],
-      ['Bety Sol', '0987654321', '', 1, '2']
-    ]);
-    expect(hojas[1].filas.reduce((suma, fila) => suma + Number(fila[3]), 0)).toBe(hojas[0].filas.length);
+    expect(hoja.filas.reduce((suma, fila) => suma + Number(fila[1]), 0)).toBe(boletos.length);
   });
 });
