@@ -737,8 +737,9 @@ input.celda-numero:not([type='checkbox']) { width: 110px; min-height: 38px; }
 
 /* ------------------------------------------------------------ emprendedoras/líderes y solicitudes */
 .filtros-personas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 4px; }
-.filtro-activa-desde { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; }
-.filtro-activa-desde input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.filtro-activa-desde-control { position: relative; display: flex; align-items: center; gap: 8px; }
+.filtro-activa-desde-input { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.filtro-activa-desde-input.visible { position: static; width: min(100%, 220px); height: var(--toque); padding: 0 8px; border: 1px solid var(--mw-border); border-radius: 8px; background: var(--surface); opacity: 1; pointer-events: auto; }
 .resumen-activa-desde { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .personas-columnas { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }
 .personas-columnas.con-detalle { grid-template-columns: minmax(280px, 1fr) minmax(0, 1.6fr); }

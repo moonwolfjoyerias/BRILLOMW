@@ -105,6 +105,8 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const [conSaldo, setConSaldo] = useState(false);
   const [paraImprimir, setParaImprimir] = useState<ReactNode>(null);
   const [activaDesde, setActivaDesde] = useState('');
+  const [mostrarFechaManual, setMostrarFechaManual] = useState(false);
+  const fechaActivaRef = useRef<HTMLInputElement>(null);
   const [resumenDesde, setResumenDesde] = useState<Map<string, ResumenCompraDesde>>(new Map());
   const [cargandoDesde, setCargandoDesde] = useState(false);
   const [errorDesde, setErrorDesde] = useState<string | null>(null);
@@ -160,6 +162,19 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const elegida = seleccion ? personas.find(p => p.id === seleccion) : undefined;
   const set = (k: keyof FiltrosPersonas, v: string) => setF(x => ({ ...x, [k]: v }));
   const lideres = personas.filter(p => p.tipo === 'lider').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
+  const abrirCalendarioActivo = () => {
+    const input = fechaActivaRef.current;
+    if (input && typeof input.showPicker === 'function') {
+      try {
+        input.showPicker();
+        return;
+      } catch {
+        setMostrarFechaManual(true);
+        return;
+      }
+    }
+    setMostrarFechaManual(true);
+  };
 
   return (
     <section className="emprendedoras">
@@ -198,16 +213,18 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           <option value="">Todos los rangos</option>
           {RANGOS_MW.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
         </select>
-        <label className="btn filtro-activa-desde">
-          <span>Activas desde…</span>
+        <div className="filtro-activa-desde-control">
+          <button type="button" className="btn" onClick={abrirCalendarioActivo}>Activas desde…</button>
           <input
+            ref={fechaActivaRef}
             type="date"
+            className={`filtro-activa-desde-input${mostrarFechaManual ? ' visible' : ''}`}
             aria-label="Activas desde"
             value={activaDesde}
             max={fechaMexico()}
-            onChange={e => setActivaDesde(e.target.value)}
+            onChange={e => { setActivaDesde(e.target.value); setMostrarFechaManual(false); }}
           />
-        </label>
+        </div>
         {activaDesde && (
           <span className="chip neutro con-boton">
             Compraron desde {fechaCortaMexico(activaDesde)}
