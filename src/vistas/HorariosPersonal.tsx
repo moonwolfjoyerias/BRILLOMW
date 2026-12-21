@@ -12,6 +12,7 @@ import {
 } from '../checador/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { CuentasFuera } from './CuentasFuera';
+import { CargarHorariosExcel } from './HorariosExcel';
 
 export interface PersonaNomina { uid: string; nombre: string }
 
@@ -37,6 +38,8 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
   const [editando, setEditando] = useState<PersonaNomina | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [copiando, setCopiando] = useState(false);
+  const [excel, setExcel] = useState(false);
+  const puedeExcel = perfil.rol === 'admin' || perfil.rol === 'encargado';
   const porPersona = useMemo(() => new Map((horarios ?? []).map(h => [h.personaUid, h])), [horarios]);
   const hoy = fechaTienda();
 
@@ -55,7 +58,10 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
           <h1>Horarios</h1>
           <p className="muted">Horario de cada persona por semana. Con él, el checador marca retardos y faltas (no toca la nómina).</p>
         </div>
-        <button className="btn" onClick={copiar} disabled={copiando || !personas || !horarios}>{copiando ? 'Copiando…' : 'Copiar semana anterior'}</button>
+        <div className="acciones izquierda sin-margen">
+          {puedeExcel && <button className="btn" onClick={() => setExcel(true)} disabled={!personas}>Cargar desde Excel</button>}
+          <button className="btn" onClick={copiar} disabled={copiando || !personas || !horarios}>{copiando ? 'Copiando…' : 'Copiar semana anterior'}</button>
+        </div>
       </div>
       <div className="semana-selector" role="group" aria-label="Semana">
         <button className="btn" onClick={() => setInicio(sumarDias(inicio, -7))} aria-label="Semana anterior">‹</button>
@@ -90,6 +96,14 @@ export function HorariosPersonal({ perfil }: { perfil: PerfilUsuario }) {
         </div>
       )}
       <CuentasFuera perfil={perfil} />
+      {excel && personas && (
+        <CargarHorariosExcel
+          perfil={perfil}
+          personas={personas}
+          onCerrar={() => setExcel(false)}
+          onListo={(semana, cuantas) => { setExcel(false); setInicio(semana); setAviso(`Se cargaron ${cuantas} horario${cuantas === 1 ? '' : 's'} desde Excel para la semana del ${fechaCorta(semana)}.`); }}
+        />
+      )}
       {editando && (
         <EditarSemana
           perfil={perfil}
