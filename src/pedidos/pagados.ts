@@ -91,7 +91,11 @@ export interface PedidoPagado {
   envioPorConfirmar?: boolean;
   total: number;
   estado: EstadoPagado;
-  comprobante?: { referencia: string; subidoEn: string; saldoSolicitado?: number };
+  comprobante?: {
+    referencia: string; subidoEn?: string; saldoSolicitado?: number;
+    /** Cuando el equipo registra el pago que llegó por WhatsApp. */
+    registradoPor?: string; registradoEn?: string; via?: 'whatsapp';
+  };
   rechazo?: { motivo: string; por: string; en: string; plazo: string };
   venta?: { folio: string; en: string; por: string };
   /** Mandado a una caja: el cajero termina la venta con estos datos (la referencia se puede corregir ahí). */
@@ -250,12 +254,23 @@ function avisoPersona(tx: Transaction, db: Firestore, p: PedidoPagado, texto: st
 
 class ErrorPagado extends Error {}
 
-/** Revisa referencia y monto de un pago de la página (al mandarlo a la caja y al terminarlo ahí). */
-export function revisarPagoPedido(pedido: PedidoPagado, referencia: string, montoRecibido?: number):
+/** Estados desde los que el equipo registra el pago (le llega el comprobante por WhatsApp) y lo manda a caja. */
+export const ESTADOS_REGISTRAR_PAGO: EstadoPagado[] = ['pago_disponible', 'por_confirmar', 'rechazado'];
+export const puedeRegistrarPago = (p: Pick<PedidoPagado, 'estado'>) => ESTADOS_REGISTRAR_PAGO.includes(p.estado);
+
+/**
+ * Revisa referencia y monto de un pago de la página (al mandarlo a la caja y
+ * al terminarlo ahí). `saldoSolicitado`: lo que se usa de su saldo a favor
+ * (al registrarlo); si no se da, el que quedó guardado en el comprobante.
+ */
+export function revisarPagoPedido(pedido: PedidoPagado, referencia: string, montoRecibido?: number, saldoSolicitado?: number):
   { error: string } | { saldoUsado: number; porTransferir: number; refNorm: string; recibido: number; excedente: number } {
   const totales = totalesVentaPedido(lineasVentaPedido(pedido));
-  // Lo que pidió pagar con su saldo a favor (desde la página); el resto, por transferencia.
-  const saldoUsado = Math.min(totales.total, Math.round((Number(pedido.comprobante?.saldoSolicitado) || 0) * 100) / 100);
+  const solicitado = saldoSolicitado ?? (Number(pedido.comprobante?.saldoSolicitado) || 0);
+  if (!Number.isFinite(solicitado) || solicitado < 0) return { error: 'Escribe cuánto saldo a favor usa (0 o más).' };
+  if (solicitado > totales.total + 0.001) return { error: `No puede usar más saldo a favor que el total (${pesos(totales.total)}).` };
+  // Lo que paga con su saldo a favor; el resto, por transferencia.
+  const saldoUsado = Math.min(totales.total, Math.round(solicitado * 100) / 100);
   const porTransferir = Math.round((totales.total - saldoUsado) * 100) / 100;
   const refNorm = porTransferir > 0 ? referencia.replace(/\s+/g, '').toUpperCase() : '';
   // Sin referencia no se puede saber si esa transferencia ya se registró antes.
@@ -267,29 +282,42 @@ export function revisarPagoPedido(pedido: PedidoPagado, referencia: string, mont
 }
 
 /**
- * Mandar a Caja X: el equipo revisó el comprobante; el pago queda esperando en
- * esa caja. Todavía NO hay venta: el cajero la termina (ticket y compra) una sola vez.
+ * Registrar el pago y mandarlo a Caja X: el comprobante le llegó al equipo por
+ * WhatsApp (o lo subió en la página). Guarda la referencia y el saldo a favor
+ * que usa, y el pago queda esperando en esa caja. Todavía NO hay venta: el
+ * cajero la termina (ticket, compra y descuento del saldo) una sola vez.
  */
 export async function mandarACaja(
   db: Firestore, pedido: PedidoPagado, caja: string, referencia: string, perfil: PerfilUsuario, equipo: string, ahora = new Date(),
-  montoRecibido?: number
+  montoRecibido?: number, saldoSolicitado?: number
 ): Promise<string | null> {
   if (!puedeConfirmarPagos(perfil)) return 'Solo el equipo de la tienda confirma pagos.';
-  const r = revisarPagoPedido(pedido, referencia, montoRecibido);
+  const r = revisarPagoPedido(pedido, referencia, montoRecibido, saldoSolicitado);
   if ('error' in r) return r.error;
   const pedidoRef = doc(db, COL_PEDIDOS_PAGADOS, pedido.id);
   const refPago = r.refNorm ? doc(db, COLECCION_REFERENCIAS, `transferencia_${r.refNorm}`) : null;
+  const saldoRef = r.saldoUsado > 0 ? doc(db, COL_SALDOS, pedido.personaId) : null;
   try {
     await runTransaction(db, async tx => {
       const actual = await tx.get(pedidoRef);
       const usada = refPago ? await tx.get(refPago) : null;
-      if (!actual.exists() || actual.data().estado !== 'por_confirmar') throw new ErrorPagado('Este pago ya se revisó (quizá desde la página).');
+      const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
+      if (!actual.exists() || !ESTADOS_REGISTRAR_PAGO.includes(actual.data().estado as EstadoPagado)) throw new ErrorPagado('Este pago ya se registró o el pedido cambió (quizá desde la página).');
       if (usada?.exists()) throw new ErrorPagado(`Esa referencia de transferencia ya se registró antes (folio ${String(usada.data().folio ?? '?')}). Revisa el comprobante.`);
+      if (saldoSnap) {
+        const saldo = Number(saldoSnap.exists() ? saldoSnap.data().saldo : 0) || 0;
+        if (r.saldoUsado > saldo + 0.001) throw new ErrorPagado(`Su saldo a favor ya solo es de ${pesos(saldo)}: no alcanza para usar ${pesos(r.saldoUsado)}.`);
+      }
       const en = ahora.toISOString();
+      const previo = (actual.data().comprobante ?? {}) as Record<string, unknown>;
+      const comprobante: Record<string, unknown> = { ...previo, referencia: r.refNorm, registradoPor: perfil.nombre, registradoEn: en, via: 'whatsapp' };
+      if (r.saldoUsado > 0) comprobante.saldoSolicitado = r.saldoUsado;
+      else delete comprobante.saldoSolicitado;
       tx.update(pedidoRef, {
         estado: 'en_caja',
+        comprobante,
         enCaja: { caja, referencia: r.refNorm, monto: r.recibido, por: perfil.nombre, en },
-        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('en_caja', perfil, en, `Mandado a ${nombreCaja(caja)}`)],
+        historial: [...((actual.data().historial as PasoHistorial[]) ?? []), paso('en_caja', perfil, en, `Pago recibido por WhatsApp · mandado a ${nombreCaja(caja)}`)],
         actualizadoEn: en
       });
       avisoPersona(tx, db, pedido, `¡Tu pago de ${pesos(pedido.total)} quedó confirmado! En un momento se genera tu ticket.`, ahora);
