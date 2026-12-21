@@ -3,6 +3,7 @@
 // página (una escritura por parte en cada lote) y un registro en Actividad.
 import { collection, doc, getDocs, setDoc, writeBatch, type Firestore } from '../datos/firestore';
 import { COL_RESUMEN, parteResumen, partesResumen, productoLigero } from '../pagina/resumenCatalogo';
+import { escribirEnCatalogoPublico } from '../pagina/catalogoPublico';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_MOVIMIENTOS_STOCK, idMovimiento, nuevoMovimiento } from '../stock/modelo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -17,8 +18,9 @@ export interface Decision {
   producto: Producto | null;
 }
 
-/** Productos por lote (cada uno = 1–2 escrituras, el límite es 500). */
+/** Productos por lote (cada uno = 1–2 escrituras, +1 con catálogo público; el límite es 500). */
 const POR_LOTE = 200;
+const POR_LOTE_CON_PUBLICO = 140;
 /** Una parte del resumen no debe pasar de ~1 MB (límite de Firestore). */
 const MAX_BYTES_PARTE = 950000;
 
@@ -46,7 +48,7 @@ export async function aplicarImportacion(
   const ahora = new Date();
   const fecha = ahora.toISOString();
   const origen = `BRILLO (${equipo}) · carga masiva`;
-  const { partes, resumen, bytesParte } = await leerResumen(db);
+  const { partes, publico, resumen, bytesParte } = await leerResumen(db);
 
   // Ids nuevos con el formato de la página ('prod-' + milisegundos), sin repetirse.
   let reloj = ahora.getTime();
@@ -71,7 +73,7 @@ export async function aplicarImportacion(
       : null;
     return { id: producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: producto.id }), movs: mov ? [mov] : [] };
   });
-  return escribirCarga(db, escrituras, { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_aronium' });
+  return escribirCarga(db, escrituras, { partes, publico, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_aronium' });
 }
 
 type Escritura = { id: string; nuevo: boolean; doc: Record<string, unknown>; resumen: Record<string, unknown>; movs: Record<string, unknown>[] };
@@ -79,7 +81,9 @@ type ResultadoCarga = { ok: true; nuevos: number; actualizados: number; fallidos
 
 /** El resumen del catálogo (pocas lecturas), para escribir cada producto completo. */
 async function leerResumen(db: Firestore) {
-  const partes = await partesResumen(db);
+  const todas = await partesResumen(db);
+  const partes = todas?.resumen ?? null;
+  const publico = todas?.publico ?? null;
   const resumen = new Map<string, Record<string, unknown>>();
   const bytesParte = new Map<string, number>();
   if (partes) {
@@ -90,7 +94,7 @@ async function leerResumen(db: Firestore) {
       bytesParte.set(d.id, JSON.stringify(d.data()).length);
     });
   }
-  return { partes, resumen, bytesParte };
+  return { partes, publico, resumen, bytesParte };
 }
 
 /** Escribe en lotes los productos (con sus movimientos y su parte del resumen) y deja el registro en Actividad. */
@@ -98,11 +102,11 @@ async function escribirCarga(
   db: Firestore,
   escrituras: Escritura[],
   ctx: {
-    partes: number | null; resumen: Map<string, Record<string, unknown>>; bytesParte: Map<string, number>;
+    partes: number | null; publico: number | null; resumen: Map<string, Record<string, unknown>>; bytesParte: Map<string, number>;
     ahora: Date; fecha: string; perfil: PerfilUsuario; equipo: string; alAvanzar: (a: Avance) => void; accion: string;
   }
 ): Promise<ResultadoCarga> {
-  const { partes, resumen, bytesParte, ahora, perfil, equipo, alAvanzar } = ctx;
+  const { partes, publico, resumen, bytesParte, ahora, perfil, equipo, alAvanzar } = ctx;
 
   if (partes) {
     const crece = new Map(bytesParte);
@@ -130,6 +134,8 @@ async function escribirCarga(
         const p = parteResumen(e.id, partes);
         porParte.set(p, { ...(porParte.get(p) ?? {}), [e.id]: e.resumen });
       }
+      // Catálogo público (si existe): la pieza tal como quedó.
+      if (publico && /^[A-Za-z0-9_-]+$/.test(e.id)) escribirEnCatalogoPublico(lote, db, publico, e.id, e.resumen);
     });
     porParte.forEach((productos, p) => {
       lote.set(doc(db, COL_RESUMEN, p), { productos }, { mergeFields: Object.keys(productos).map(id => `productos.${id}`) });
@@ -141,8 +147,9 @@ async function escribirCarga(
   const fallidos: Fallido[] = [];
   const okEscrituras: Escritura[] = [];
   const nombreDe = (e: Escritura) => ({ codigo: String(e.doc.codigo ?? e.resumen.codigo ?? ''), nombre: String(e.doc.nombre ?? e.resumen.nombre ?? e.id) });
-  for (let i = 0; i < escrituras.length; i += POR_LOTE) {
-    const grupo = escrituras.slice(i, i + POR_LOTE);
+  const porLote = publico ? POR_LOTE_CON_PUBLICO : POR_LOTE;
+  for (let i = 0; i < escrituras.length; i += porLote) {
+    const grupo = escrituras.slice(i, i + porLote);
     try {
       await escribir(grupo, i);
       okEscrituras.push(...grupo);
@@ -193,7 +200,7 @@ export async function aplicarMachote(
   const ahora = new Date();
   const fecha = ahora.toISOString();
   const origen = `BRILLO (${equipo}) · carga masiva`;
-  const { partes, resumen, bytesParte } = await leerResumen(db);
+  const { partes, publico, resumen, bytesParte } = await leerResumen(db);
   let reloj = ahora.getTime();
   const nuevoId = () => `prod-${reloj++}`;
   const mov = (productoId: string, nombre: string, codigo: string, v: { id: string; color: string; talla: string }, antes: number, despues: number, nuevo: boolean) =>
@@ -221,5 +228,5 @@ export async function aplicarMachote(
       .map(v => mov(a.producto.id, a.producto.nombre, a.producto.codigo, v, antes.get(v.id) ?? 0, v.stock, !antes.has(v.id)));
     escrituras.push({ id: a.producto.id, nuevo: false, doc: cambio, resumen: productoLigero({ ...actual, ...cambio, id: a.producto.id }), movs });
   }
-  return escribirCarga(db, escrituras, { partes, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_machote' });
+  return escribirCarga(db, escrituras, { partes, publico, resumen, bytesParte, ahora, fecha, perfil, equipo, alAvanzar, accion: 'importar_machote' });
 }

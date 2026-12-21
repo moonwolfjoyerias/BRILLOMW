@@ -7,12 +7,15 @@
 //   del producto (sin fotosIds), para que Catálogo, Productos y la página las vean.
 // - "Recuperar fotos de duplicados": copia las fotos de los respaldos a los
 //   productos que se quedaron sin fotos al resolver un duplicado.
+// - "Regenerar catálogo público": arma catalogoPublico desde productos (lo
+//   crea si no existe), igual que el botón de la página.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { revisarIndiceCatalogo, textoResultado } from '../pagina/revisarIndice';
+import { regenerarCatalogoPublico } from '../pagina/catalogoPublico';
 import { buscarFotosPorRecuperar, fichaDuplicado, gruposDuplicados, propuestoQueda, motivoNoEliminar, recuperarFotos, resolverDuplicado, usoDeProducto, type FotosPorRecuperar, type UsoProducto } from '../pagina/duplicados';
 import type { Producto } from '../pagina/producto';
 import { olvidarFotos } from '../pagina/fotosProducto';
@@ -48,15 +51,24 @@ export async function correrRevision(abrirSiHay = true): Promise<void> {
   if (estado.corriendo) return;
   cambiar({ corriendo: true, avance: 'Leyendo el catálogo…', mensaje: null, error: false });
   const r = await revisarIndiceCatalogo(db, { alAvanzar: (h, t) => cambiar({ avance: `Escribiendo el índice… ${h} de ${t}` }) });
-  if (!r.ok) { cambiar({ corriendo: false, avance: null, mensaje: r.error, error: true }); return; }
+  if (!r.ok) { cambiar({ corriendo: false, avance: null, mensaje: `No se pudo revisar el índice del catálogo. ${r.error}`, error: true }); return; }
   const hayDuplicados = gruposDuplicados([...r.productos].map(([id, d]) => ({ id, codigo: String(d.codigo ?? '') }))).length > 0;
   cambiar({
     corriendo: false,
     avance: null,
     error: false,
-    mensaje: `Índice del catálogo revisado: ${textoResultado(r)}.${r.omitidos.length ? ` ${r.omitidos.length} producto(s) con un id que no se puede indexar: ${r.omitidos.slice(0, 5).join(', ')}.` : ''}`,
+    mensaje: `Índice del catálogo revisado: ${textoResultado(r)}.${r.omitidos.length ? ` ${r.omitidos.length} producto(s) con un id que no se puede indexar: ${r.omitidos.slice(0, 5).join(', ')}.` : ''}${r.publico ? ` ${r.publico}` : ''}`,
     duplicados: abrirSiHay && hayDuplicados ? true : estado.duplicados
   });
+}
+
+/** "Regenerar catálogo público": lo arma desde productos y lo crea si no existe. */
+export async function correrRegenerarPublico(): Promise<void> {
+  if (estado.corriendo) return;
+  cambiar({ corriendo: true, avance: 'Armando el catálogo público…', mensaje: null, error: false });
+  const r = await regenerarCatalogoPublico(db, { crear: true });
+  if (!r.ok) { cambiar({ corriendo: false, avance: null, mensaje: r.error, error: true }); return; }
+  cambiar({ corriendo: false, avance: null, error: false, mensaje: r.omitido ? 'No había nada que regenerar.' : `Catálogo público regenerado: ${r.total} pieza${r.total === 1 ? '' : 's'} en ${r.partes} parte${r.partes === 1 ? '' : 's'} (${r.kb} KB).` });
 }
 
 const CLAVE_DIA = 'brillo.revisionIndice';
@@ -89,7 +101,7 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
       {e.corriendo && <p className="aviso-indice" role="status">⟳ {e.avance}</p>}
       {!e.corriendo && e.mensaje && (
         <div className={`aviso-indice${e.error ? ' error-indice' : ''}`} role={e.error ? 'alert' : 'status'}>
-          <span>{e.error ? '⚠ No se pudo revisar el índice del catálogo. ' : ''}{e.mensaje}</span>
+          <span>{e.error ? '⚠ ' : ''}{e.mensaje}</span>
           <span className="acciones izquierda sin-margen">
             {e.error && <button className="btn mini" onClick={() => void correrRevision()}>Reintentar</button>}
             <button className="btn mini" onClick={() => cambiar({ mensaje: null, error: false })}>Cerrar</button>
@@ -113,6 +125,7 @@ export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
       <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
       <button className="btn" onClick={abrirRepararFotos}>Reparar fotos que no se ven</button>
       <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
+      <button className="btn" disabled={e.corriendo} onClick={() => void correrRegenerarPublico()}>Regenerar catálogo público</button>
     </>
   );
 }

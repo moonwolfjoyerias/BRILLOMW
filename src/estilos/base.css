@@ -1331,6 +1331,20 @@ body.modo-piloto .ticket::before { content: '*** PILOTO · SIN VALOR ***'; displ
 .config-avisos li { padding: 8px 0; border-top: 1px solid var(--mw-border); }
 .config-avisos li:first-child { border-top: 0; }
 .config-avisos .interruptor { white-space: normal; align-items: flex-start; }
+/* Configuración → Fotos del sitio */
+.foto-espacio { padding: 12px 0; border-top: 1px solid var(--mw-border); }
+.foto-espacio:first-of-type { border-top: 0; }
+.foto-espacio-cabeza { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.foto-espacio .etiqueta { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: var(--mw-lilac-soft); color: var(--mw-text-muted); }
+.foto-espacio .etiqueta.ok { background: var(--ok-soft); color: var(--ok); }
+.foto-espacio-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; align-items: start; }
+.foto-sitio { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.foto-sitio img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; border: 1px solid var(--mw-border); background: var(--mw-lilac-soft); }
+.foto-sitio.inactiva img { opacity: 0.6; }
+.foto-sitio-agregar { min-height: 120px; border-style: dashed; }
+.foto-espacio-inactivas { margin-top: 10px; }
+.foto-espacio-inactivas summary { cursor: pointer; color: var(--mw-text-muted); font-size: 0.85rem; margin-bottom: 8px; }
+.foto-sitio-vista { display: block; max-width: 100%; max-height: 260px; margin: 8px 0; border-radius: 8px; border: 1px solid var(--mw-border); }
 .config-historial { margin-top: 16px; }
 .config-historial ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .config-historial li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--mw-border); }

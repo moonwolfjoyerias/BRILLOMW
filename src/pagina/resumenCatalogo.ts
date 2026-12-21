@@ -7,8 +7,10 @@
 // Cada vez que BRILLO cambia un producto (venta, apartado, stock, alta o
 // edición) escribe aquí el producto tal como quedó, en la misma
 // transacción o lote. Así el catálogo de la página ve la existencia
-// correcta sin tener que leer el producto aparte.
+// correcta sin tener que leer el producto aparte. Si ya existe el catálogo
+// público (catalogoMeta/publico), también lo mantiene al día.
 import { deleteField, doc, getDoc, runTransaction, type Firestore, type Transaction, type WriteBatch } from '../datos/firestore';
+import { escribirEnCatalogoPublico } from './catalogoPublico';
 
 export const COL_RESUMEN = 'catalogoResumen';
 const CAMPOS_FOTO = ['galeria', 'imagen', 'fotosEditadas'];
@@ -29,49 +31,73 @@ export function productoLigero(p: Record<string, unknown>): Record<string, unkno
 }
 
 const metaRef = (db: Firestore) => doc(db, 'catalogoMeta', 'resumen');
+const metaPublicoRef = (db: Firestore) => doc(db, 'catalogoMeta', 'publico');
 const partesDe = (d: Record<string, unknown> | undefined) => {
   const n = Number(d?.partes);
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
-/** Partes del resumen leídas dentro de la transacción (antes de cualquier escritura); null si no hay resumen. */
-export async function partesResumenTx(tx: Transaction, db: Firestore): Promise<number | null> {
-  try {
-    const s = await tx.get(metaRef(db));
-    return s.exists() ? partesDe(s.data()) : null;
-  } catch {
-    return null;
-  }
+/**
+ * En cuántas partes está el resumen (catalogoMeta/resumen) y el catálogo
+ * público (catalogoMeta/publico). Cada uno es null si no existe; si no
+ * existe ninguno, todo es null y no se escribe nada.
+ */
+export interface PartesCatalogo { resumen: number | null; publico: number | null }
+
+const armar = (resumen: number | null, publico: number | null): PartesCatalogo | null =>
+  resumen || publico ? { resumen, publico } : null;
+
+/** Partes leídas dentro de la transacción (antes de cualquier escritura); null si no hay ni resumen ni catálogo público. */
+export async function partesResumenTx(tx: Transaction, db: Firestore): Promise<PartesCatalogo | null> {
+  const leer = async (ref: ReturnType<typeof metaRef>) => {
+    try {
+      const s = await tx.get(ref);
+      return s.exists() ? partesDe(s.data()) : null;
+    } catch {
+      return null;
+    }
+  };
+  const resumen = await leer(metaRef(db));
+  const publico = await leer(metaPublicoRef(db));
+  return armar(resumen, publico);
 }
 
 /** Igual, fuera de transacción (para lotes). */
-export async function partesResumen(db: Firestore): Promise<number | null> {
-  try {
-    const s = await getDoc(metaRef(db));
-    return s.exists() ? partesDe(s.data()) : null;
-  } catch {
-    return null;
-  }
+export async function partesResumen(db: Firestore): Promise<PartesCatalogo | null> {
+  const leer = async (ref: ReturnType<typeof metaRef>) => {
+    try {
+      const s = await getDoc(ref);
+      return s.exists() ? partesDe(s.data()) : null;
+    } catch {
+      return null;
+    }
+  };
+  const [resumen, publico] = await Promise.all([leer(metaRef(db)), leer(metaPublicoRef(db))]);
+  return armar(resumen, publico);
 }
 
 /** Ids que se pueden escribir como ruta "productos.<id>" sin ambigüedad. */
 const idSeguro = (id: string) => /^[A-Za-z0-9_-]+$/.test(id);
 
 /**
- * Escribe el producto completo (o lo quita con `null`) en su parte del resumen.
- * Sin resumen, o con un id raro, no hace nada: la página lo corrige la
- * próxima vez que Staff/Encargado/Admin abren su Catálogo.
+ * Escribe el producto completo (o lo quita con `null`) en su parte del
+ * resumen y, si existe el catálogo público, también ahí (solo lo que ven
+ * las páginas públicas; ver catalogoPublico.ts). Sin ninguno de los dos, o
+ * con un id raro, no hace nada.
  */
 export function escribirEnResumen(
   w: Pick<Transaction, 'set'> | Pick<WriteBatch, 'set'>,
   db: Firestore,
-  partes: number | null,
+  partes: PartesCatalogo | null,
   id: string,
   producto: Record<string, unknown> | null
 ) {
   if (!partes || !idSeguro(id)) return;
-  const valor = producto ? productoLigero({ ...producto, id }) : deleteField();
-  (w as Transaction).set(doc(db, COL_RESUMEN, parteResumen(id, partes)), { productos: { [id]: valor } }, { mergeFields: [`productos.${id}`] });
+  if (partes.resumen) {
+    const valor = producto ? productoLigero({ ...producto, id }) : deleteField();
+    (w as Transaction).set(doc(db, COL_RESUMEN, parteResumen(id, partes.resumen)), { productos: { [id]: valor } }, { mergeFields: [`productos.${id}`] });
+  }
+  if (partes.publico) escribirEnCatalogoPublico(w, db, partes.publico, id, producto);
 }
 
 /**
@@ -89,7 +115,7 @@ export async function quitarFantasmasDelResumen(db: Firestore, ids: string[]): P
       const partes = await partesResumenTx(tx, db);
       const faltan = unicos.filter((_, i) => !snaps[i].exists());
       faltan.forEach(id => escribirEnResumen(tx, db, partes, id, null));
-      return partes ? faltan.length : 0;
+      return partes?.resumen ? faltan.length : 0;
     });
   } catch {
     return 0;
