@@ -9,6 +9,7 @@ import { avisosPendientes, fechaTienda, inicioSemana, minutosTienda } from '../c
 
 export function AvisosChecador({ onChecar }: { onChecar: () => void }) {
   const [ahora, setAhora] = useState(() => new Date());
+  const [cerrados, setCerrados] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     const t = setInterval(() => setAhora(new Date()), 60_000);
     return () => clearInterval(t);
@@ -21,19 +22,37 @@ export function AvisosChecador({ onChecar }: { onChecar: () => void }) {
     () => (horarios && resumen && config ? avisosPendientes(horarios, resumen, fecha, minutosTienda(ahora), config) : []),
     [horarios, resumen, config, fecha, ahora]
   );
+  const visibles = avisos.filter(a => !cerrados.has(a.id));
   const enviados = useRef(new Set<string>());
   useEffect(() => {
-    for (const a of avisos) {
+    for (const a of visibles) {
       if (enviados.current.has(a.id)) continue;
       enviados.current.add(a.id);
       void avisarCampana(db, a).catch(() => enviados.current.delete(a.id));
     }
-  }, [avisos]);
+  }, [visibles]);
 
-  if (!avisos.length) return null;
+  if (!visibles.length) return null;
   return (
     <div className="banner-checador" role="status">
-      <ul>{avisos.map(a => <li key={a.id}>{a.texto}</li>)}</ul>
+      <ul>
+        {visibles.map(a => (
+          <li key={a.id}>
+            <span>{a.texto}</span>
+            <button
+              type="button"
+              className="banner-checador-cerrar"
+              aria-label={`Cerrar aviso: ${a.texto}`}
+              title="Cerrar aviso"
+              onClick={() => setCerrados(actual => {
+                const siguiente = new Set(actual);
+                siguiente.add(a.id);
+                return siguiente;
+              })}
+            >×</button>
+          </li>
+        ))}
+      </ul>
       <button className="btn mini" onClick={onChecar}>Ir a checar</button>
     </div>
   );
