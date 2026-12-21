@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import { deleteObject, getDownloadURL, ref as refArchivo, uploadBytes } from 'firebase/storage';
 import {
-  collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, sistema, updateDoc, where,
+  collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, sistema, updateDoc, where, writeBatch,
   Timestamp, type Firestore
 } from '../datos/firestore';
 import { conIdentidad } from '../datos/identidad';
@@ -337,6 +337,54 @@ export async function copiarSemanaAnterior(db: Firestore, inicio: string, person
     return { copiadas, error: null };
   } catch {
     return { copiadas: 0, error: 'No se pudo copiar. Revisa tu conexión.' };
+  }
+}
+
+// ------------------------------------------------------------ horarios desde Excel
+
+/**
+ * A quién se le asignó antes cada nombre del Excel (lo último guardado). Se
+ * guarda en el mismo horario (`nombreExcel`), así sirve en cualquier aparato.
+ */
+export async function nombresExcelRecordados(db: Firestore, nombres: string[]): Promise<Record<string, string>> {
+  const unicos = [...new Set(nombres.filter(Boolean))].slice(0, 30);
+  if (!unicos.length) return {};
+  try {
+    const s = await getDocs(query(collection(db, COL_HORARIOS), where('nombreExcel', 'in', unicos)));
+    const ultimo = new Map<string, { uid: string; inicio: string }>();
+    s.docs.forEach(d => {
+      const x = d.data() as Doc;
+      const n = String(x.nombreExcel ?? '');
+      const inicio = String(x.inicio ?? '');
+      if (!n || !x.personaUid) return;
+      if (!ultimo.has(n) || ultimo.get(n)!.inicio < inicio) ultimo.set(n, { uid: String(x.personaUid), inicio });
+    });
+    return Object.fromEntries([...ultimo].map(([n, v]) => [n, v.uid]));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Guarda la semana completa de cada persona (mismo formato que la captura a
+ * mano) en un solo lote, y deja un registro en la bitácora.
+ */
+export async function guardarHorariosExcel(
+  db: Firestore,
+  semanas: { semana: HorarioSemana; nombreExcel: string }[],
+  inicio: string,
+  perfil: PerfilUsuario
+): Promise<string | null> {
+  if (!semanas.length) return 'No hay horarios para guardar.';
+  try {
+    const ahora = new Date().toISOString();
+    const lote = writeBatch(db);
+    semanas.forEach(({ semana, nombreExcel }) => lote.set(doc(db, COL_HORARIOS, idHorario(semana.personaUid, semana.inicio)), { ...semana, nombreExcel, actualizadoEn: ahora, actualizadoPor: perfil.nombre }));
+    await lote.commit();
+    await bitacora(db, perfil, 'horarios_excel', `Horarios de la semana del ${inicio} cargados desde Excel (${semanas.length} persona${semanas.length === 1 ? '' : 's'}: ${semanas.map(x => x.semana.nombre).join(', ')}).`).catch(() => undefined);
+    return null;
+  } catch (e) {
+    return (e as { code?: string })?.code === 'permission-denied' ? 'Solo Administración y Encargado pueden guardar horarios.' : 'No se pudieron guardar los horarios. No se cambió nada; revisa tu conexión.';
   }
 }
 
