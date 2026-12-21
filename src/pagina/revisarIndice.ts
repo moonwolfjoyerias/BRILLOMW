@@ -15,6 +15,7 @@
 import { collection, deleteField, doc, getDoc, getDocs, setDoc, writeBatch, type Firestore } from '../datos/firestore';
 import { textoEstable } from './edicion';
 import { COL_RESUMEN, parteResumen, partesResumen, productoLigero } from './resumenCatalogo';
+import { regenerarCatalogoPublico } from './catalogoPublico';
 
 type Datos = Record<string, unknown>;
 
@@ -68,7 +69,7 @@ export function compararIndice(productos: Map<string, Datos>, indice: Map<string
 export const TAMANO_LOTE = 400;
 
 export type ResultadoRevision =
-  | { ok: true; agregados: number; quitados: number; corregidos: number; omitidos: string[]; productos: Map<string, Datos>; generadoEn: string }
+  | { ok: true; agregados: number; quitados: number; corregidos: number; omitidos: string[]; productos: Map<string, Datos>; generadoEn: string; publico: string | null }
   | { ok: false; error: string; escritos: number };
 
 export const textoResultado = (r: { agregados: number; quitados: number; corregidos: number }) =>
@@ -97,7 +98,7 @@ export async function revisarIndiceCatalogo(
   let partes: number | null;
   const indice = new Map<string, Datos>();
   try {
-    partes = await partesResumen(db);
+    partes = (await partesResumen(db))?.resumen ?? null;
     if (!partes) return { ok: false, escritos: 0, error: 'No hay índice del catálogo (catalogoMeta/resumen sin partes). No se cambió nada.' };
     const [sp, si] = await Promise.all([getDocs(collection(db, 'productos')), getDocs(collection(db, COL_RESUMEN))]);
     productos = new Map(sp.docs.map(d => [d.id, d.data() as Datos]));
@@ -137,5 +138,8 @@ export async function revisarIndiceCatalogo(
   } catch (e) {
     return { ok: false, escritos, error: `El índice quedó al día, pero no se pudo guardar su fecha: ${motivo(e)} Vuelve a intentarlo.` };
   }
-  return { ok: true, agregados: comp.agregados, quitados: comp.quitados, corregidos: comp.corregidos, omitidos: comp.omitidos, productos, generadoEn: inicio };
+  // El catálogo público (si ya existe) se rehace con los mismos productos.
+  const rp = await regenerarCatalogoPublico(db, { productos, ahora });
+  const publico = !rp.ok ? `Catálogo público: ${rp.error}` : rp.omitido ? null : `Catálogo público al día: ${rp.total} pieza${rp.total === 1 ? '' : 's'}.`;
+  return { ok: true, agregados: comp.agregados, quitados: comp.quitados, corregidos: comp.corregidos, omitidos: comp.omitidos, productos, generadoEn: inicio, publico };
 }

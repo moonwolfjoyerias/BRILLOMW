@@ -12,20 +12,23 @@ import { useVersionesConfig } from '../config/configuracion';
 import { refrescarResumenesPorConfig } from '../arbol/fuente';
 import { PARAMETROS, formatearValor, leerValor, type Parametro, type PestanaConfig } from '../config/parametros';
 import {
-  EVENTOS_AVISO, clabeValida, guardarConfigSimple, guardarVersion, programadoDe, useConfigSimple, versionesDe, vigenteDe,
-  type ConfigSimple, type DatosMW
+  EVENTOS_AVISO, clabeValida, guardarConfigSimple, guardarVersion, leerSistema, programadoDe, useConfigSimple, versionesDe, vigenteDe,
+  type ConfigSimple, type DatosMW, type SistemaConfig
 } from '../config/acciones';
 import type { VersionConfig } from '../comisiones/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { ConfigCajas } from './ConfigCajas';
+import { FotosSitio } from './FotosSitio';
 
-type Pestana = PestanaConfig | 'datos' | 'avisos' | 'cajas' | 'historial';
+type Pestana = PestanaConfig | 'datos' | 'avisos' | 'sistema' | 'fotos' | 'cajas' | 'historial';
 const PESTANAS: [Pestana, string][] = [
   ['pedidos', 'Pedidos'],
   ['comisiones', 'Comisiones'],
   ['planmw', 'Plan MW'],
   ['datos', 'Datos de MW y banco'],
   ['avisos', 'Avisos automáticos'],
+  ['sistema', 'Sistema'],
+  ['fotos', 'Fotos del sitio'],
   ['cajas', 'Cajas'],
   ['historial', 'Historial']
 ];
@@ -69,6 +72,8 @@ export function Configuracion({ perfil }: { perfil: PerfilUsuario }) {
       )}
       {pestana === 'datos' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <DatosMWForm simple={simple} perfil={perfil} onGuardado={setAviso} />)}
       {pestana === 'avisos' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <Avisos simple={simple} perfil={perfil} />)}
+      {pestana === 'sistema' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <SistemaForm simple={simple} perfil={perfil} onGuardado={setAviso} />)}
+      {pestana === 'fotos' && <FotosSitio perfil={perfil} />}
       {pestana === 'cajas' && <ConfigCajas perfil={perfil} />}
       {pestana === 'historial' && <Historial versiones={versiones} />}
 
@@ -279,6 +284,70 @@ function DatosMWForm({ simple, perfil, onGuardado }: { simple: ConfigSimple; per
       <div className="acciones izquierda">
         <button type="submit" className="btn primario" disabled={!cambio || enviando}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button>
         {cambio && <button type="button" className="btn" disabled={enviando} onClick={() => { setD(simple.datosMW); setError(null); }}>Deshacer</button>}
+      </div>
+    </form>
+  );
+}
+
+/** Sistema: los mismos campos que Admin → Configuración → Sistema de la página. */
+function SistemaForm({ simple, perfil, onGuardado }: { simple: ConfigSimple; perfil: PerfilUsuario; onGuardado: (t: string) => void }) {
+  const guardado = leerSistema(simple.sistema);
+  const [d, setD] = useState<SistemaConfig>(guardado);
+  const { enviando, error, setError, enviar } = useEnvio();
+  const cambio = JSON.stringify(d) !== JSON.stringify(guardado);
+  const set = <K extends keyof SistemaConfig>(k: K, v: SistemaConfig[K]) => setD(x => ({ ...x, [k]: v }));
+
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    void enviar(async () => {
+      const err = await guardarConfigSimple(db, { sistema: d }, 'Se actualizó la configuración de Sistema.', perfil, equipoActual());
+      if (!err) onGuardado('Configuración de Sistema guardada.');
+      return err;
+    });
+  }
+
+  return (
+    <form className="config-datos" onSubmit={guardar} noValidate>
+      <div className="config-grupo">
+        <h2>Sistema</h2>
+        <p className="muted small">Configuraciones generales del portal.</p>
+        <div className="config-campos">
+          <label className="campo"><span>Zona horaria</span>
+            <select value={d.zonaHoraria} onChange={e => set('zonaHoraria', e.target.value)}>
+              <option value="America/Mexico_City">Ciudad de México (America/Mexico_City)</option>
+              <option value="America/Tijuana">Tijuana (America/Tijuana)</option>
+              <option value="America/Cancun">Cancún (America/Cancun)</option>
+            </select>
+          </label>
+          <label className="campo"><span>Moneda</span>
+            <select value={d.moneda} onChange={e => set('moneda', e.target.value)}>
+              <option value="MXN">Peso mexicano (MXN)</option>
+              <option value="USD">Dólar (USD)</option>
+            </select>
+          </label>
+          <label className="campo"><span>Formato de fecha</span>
+            <select value={d.formatoFecha} onChange={e => set('formatoFecha', e.target.value)}>
+              <option value="dd/mm/aaaa">31/12/2026</option>
+              <option value="mm/dd/aaaa">12/31/2026</option>
+            </select>
+          </label>
+          <label className="campo"><span>Formato de cantidades</span>
+            <select value={d.formatoCantidad} onChange={e => set('formatoCantidad', e.target.value)}>
+              <option value="1,234.56">1,234.56</option>
+              <option value="1.234,56">1.234,56</option>
+            </select>
+          </label>
+        </div>
+        <label className="interruptor">
+          <input type="checkbox" checked={d.modoMantenimiento} onChange={e => set('modoMantenimiento', e.target.checked)} />
+          <span>Modo mantenimiento (muestra un aviso en vez del portal)</span>
+        </label>
+        <p className="muted small">Por seguridad, aquí nunca se muestran ni se editan contraseñas, claves privadas, secretos de Firebase, API keys ni credenciales de ningún servicio.</p>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="acciones izquierda">
+        <button type="submit" className="btn primario" disabled={!cambio || enviando}>{enviando ? 'Guardando…' : 'Guardar cambios'}</button>
+        {cambio && <button type="button" className="btn" disabled={enviando} onClick={() => { setD(guardado); setError(null); }}>Deshacer</button>}
       </div>
     </form>
   );

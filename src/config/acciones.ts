@@ -4,8 +4,8 @@
 //   fecha de vigencia; la anterior se cierra (vigenteHasta) y nunca se borra.
 //   Si el parámetro nunca se había cambiado, su valor original (la semilla
 //   "CFG-seed-…") se guarda cerrado, igual que hace la página.
-// - configuracion/simple: Datos de MW (con los datos bancarios) y qué avisos
-//   automáticos están activos.
+// - configuracion/simple: Datos de MW (con los datos bancarios), Sistema y
+//   qué avisos automáticos están activos.
 import { useEffect, useState } from 'react';
 import { doc, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -177,6 +177,33 @@ export function useConfigSimple(db: Firestore): ConfigSimple | null | 'error' {
 }
 
 /** CLABE interbancaria: 18 dígitos con dígito verificador válido. */
+/** Sección Sistema de configuracion/simple (mismos campos y valores por omisión que la página). */
+export interface SistemaConfig {
+  zonaHoraria: string;
+  moneda: string;
+  formatoFecha: string;
+  formatoCantidad: string;
+  modoMantenimiento: boolean;
+}
+export const SISTEMA_POR_OMISION: SistemaConfig = {
+  zonaHoraria: 'America/Mexico_City',
+  moneda: 'MXN',
+  formatoFecha: 'dd/mm/aaaa',
+  formatoCantidad: '1,234.56',
+  modoMantenimiento: false
+};
+export function leerSistema(sistema: Record<string, unknown> | undefined): SistemaConfig {
+  const s = sistema ?? {};
+  const texto = (k: keyof SistemaConfig) => (typeof s[k] === 'string' && s[k] ? String(s[k]) : String(SISTEMA_POR_OMISION[k]));
+  return {
+    zonaHoraria: texto('zonaHoraria'),
+    moneda: texto('moneda'),
+    formatoFecha: texto('formatoFecha'),
+    formatoCantidad: texto('formatoCantidad'),
+    modoMantenimiento: s.modoMantenimiento === true
+  };
+}
+
 export function clabeValida(clabe: string): boolean {
   if (!/^\d{18}$/.test(clabe)) return false;
   const pesos = [3, 7, 1];
@@ -190,7 +217,7 @@ export function clabeValida(clabe: string): boolean {
  */
 export async function guardarConfigSimple(
   db: Firestore,
-  parcial: { datosMW?: Partial<DatosMW>; notificaciones?: Record<string, boolean> },
+  parcial: { datosMW?: Partial<DatosMW>; notificaciones?: Record<string, boolean>; sistema?: Partial<SistemaConfig> },
   descripcion: string,
   perfil: PerfilUsuario,
   equipo: string,
@@ -212,7 +239,7 @@ export async function guardarConfigSimple(
       tx.set(ref, {
         ...actual,
         datosMW,
-        sistema: actual.sistema ?? {},
+        sistema: { ...(actual.sistema ?? {}), ...(parcial.sistema ?? {}) },
         notificaciones: { ...(actual.notificaciones ?? {}), ...(parcial.notificaciones ?? {}) }
       });
       const r = nuevoRegistroActividad(perfil, 'configuracion', 'actualizar_config_simple', conOrigen(descripcion, equipo), equipo, ahora);
