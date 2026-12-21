@@ -13,6 +13,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { Apartados } from './Apartados';
 import { AccionesModal, MarcoModal } from './Modal';
 import { leerMonto } from '../caja/turno';
+import { useSaldoAFavor } from '../venta/accionesVenta';
 import { moverStock } from '../stock/acciones';
 import { cargarGaleria, useMiniatura } from '../pagina/fotosProducto';
 import { fotoMostrable } from '../pagina/producto';
@@ -33,7 +34,7 @@ function FotoPieza({ productoId, alt, onAmpliar }: { productoId: string | null; 
 }
 import {
   ESTADOS_PAGADO, TERMINADOS, avanzarPedido, confirmarBolsitaPedido, revisarBolsita, type PiezaPagada, mandarACaja, esForanea, pasosDisponibles,
-  puedeConfirmarPagos, rechazarPago, abonoSugerido, cancelarPedido, hayDineroEnPedido, puedeCancelarEquipo, rechazoVencido, usePedidosPagados, vencerPedido,
+  puedeConfirmarPagos, puedeRegistrarPago, rechazarPago, abonoSugerido, cancelarPedido, hayDineroEnPedido, puedeCancelarEquipo, rechazoVencido, usePedidosPagados, vencerPedido,
   type EstadoPagado, type PedidoPagado
 } from '../pedidos/pagados';
 
@@ -44,7 +45,7 @@ export function Pedidos({ perfil }: { perfil: PerfilUsuario }) {
   const [sub, setSub] = useState<Sub>('apartados');
   const datos = usePedidosPagados(db);
   const pedidos = datos.estado === 'listo' ? datos.pedidos : [];
-  const porConfirmar = pedidos.filter(p => p.estado === 'por_confirmar').length;
+  const porConfirmar = pedidos.filter(puedeRegistrarPago).length;
   const pestanas: ReactNode = (
     <nav className="pestanas" aria-label="Pedidos">
       <button className={sub === 'apartados' ? 'nav-boton activo' : 'nav-boton'} aria-current={sub === 'apartados' ? 'page' : undefined} onClick={() => setSub('apartados')}>Apartados</button>
@@ -71,7 +72,7 @@ export function Pedidos({ perfil }: { perfil: PerfilUsuario }) {
 const FILTROS: Record<string, { texto: string; f: (p: PedidoPagado) => boolean }> = {
   activos: { texto: 'En curso', f: p => !TERMINADOS.includes(p.estado) },
   esperando_bolsita: { texto: 'Esperando bolsita', f: p => p.estado === 'esperando_bolsita' },
-  por_confirmar: { texto: 'Por confirmar pago', f: p => p.estado === 'por_confirmar' || p.estado === 'rechazado' },
+  por_confirmar: { texto: 'Por registrar pago', f: puedeRegistrarPago },
   en_caja: { texto: 'En caja (falta ticket)', f: p => p.estado === 'en_caja' },
   por_preparar: { texto: 'Por preparar', f: p => p.estado === 'confirmado' || p.estado === 'empaquetado' },
   en_bolsita: { texto: 'En caja de pagados', f: p => p.estado === 'en_bolsita' },
@@ -120,7 +121,7 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
   const cuenta = (f: (p: PedidoPagado) => boolean) => pedidos.filter(f).length;
   const resumen: [string, number, string][] = [
     ['Esperando bolsita', cuenta(p => p.estado === 'esperando_bolsita'), 'esperando_bolsita'],
-    ['Por confirmar pago', cuenta(p => p.estado === 'por_confirmar'), 'por_confirmar'],
+    ['Por registrar pago', cuenta(puedeRegistrarPago), 'por_confirmar'],
     ['En caja (falta ticket)', cuenta(p => p.estado === 'en_caja'), 'en_caja'],
     ['Por preparar', cuenta(p => p.estado === 'confirmado' || p.estado === 'empaquetado'), 'por_preparar'],
     ['En caja de pagados', cuenta(p => p.estado === 'en_bolsita'), 'en_bolsita'],
@@ -250,18 +251,16 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
               {p.estado === 'cancelado' && p.cancelacion && <p className="small muted">Cancelado por {p.cancelacion.por}: {p.cancelacion.motivo}{Number(p.cancelacion.abono) > 0 ? ` · ${pesos(Number(p.cancelacion.abono))} a saldo a favor` : ''}</p>}
               {p.envioInfo && <p className="small">Guía {p.envioInfo.paqueteria} <strong>{p.envioInfo.guia}</strong></p>}
               {p.estado === 'esperando_bolsita' && <p className="small muted">Confirma cada pieza en su bolsita, o márcala "No la tenemos" (sale del pedido y se ajusta el total). Al revisar todas, a ella le aparece el monto para pagar.</p>}
-              {p.estado === 'pago_disponible' && <p className="small muted">Ya puede pagar: falta que suba su comprobante.</p>}
+              {p.estado === 'pago_disponible' && <p className="small muted">Esperando su comprobante por WhatsApp (444 810 0805).</p>}
               {p.estado === 'en_caja' && <p className="small"><strong>En {nombreCaja(p.enCaja?.caja ?? '')}:</strong> el cajero termina la venta y el ticket. Llévale las piezas.</p>}
               <div className="acciones-pagado">
                 {p.estado === 'esperando_bolsita' && (
                   p.piezas.filter(x => !x.bolsita).length > 1 && <button className="btn" disabled={ocupado === p.id} onClick={() => void confirmarBolsita(p)}>Confirmar las {p.piezas.filter(x => !x.bolsita).length} que faltan</button>
                 )}
-                {p.estado === 'por_confirmar' && (
-                  <>
-                    <button className="btn primario" disabled={!puedeConfirmarPagos(perfil)} title={puedeConfirmarPagos(perfil) ? undefined : 'Lo confirma Encargado o Administración'} onClick={() => setModal({ tipo: 'confirmar', p })}>Revisar y mandar a caja</button>
-                    <button className="btn peligro" onClick={() => setModal({ tipo: 'rechazar', p })}>Rechazar comprobante</button>
-                  </>
+                {puedeRegistrarPago(p) && puedeConfirmarPagos(perfil) && (
+                  <button className="btn primario" onClick={() => setModal({ tipo: 'confirmar', p })}>Registrar pago y mandar a caja</button>
                 )}
+                {p.estado === 'por_confirmar' && <button className="btn peligro" onClick={() => setModal({ tipo: 'rechazar', p })}>Rechazar comprobante</button>}
                 {pasosDisponibles(p).map(paso => (
                   <button key={paso.estado} className={paso.estado === 'entregado' ? 'btn' : 'btn primario'} disabled={ocupado === p.id} onClick={() => void avanzar(p, paso.estado)}>{paso.boton}</button>
                 ))}
@@ -282,51 +281,68 @@ export function Pagados({ pedidos, perfil }: { pedidos: PedidoPagado[]; perfil: 
 
 function ConfirmarPago({ p, perfil, onCerrar, onListo }: { p: PedidoPagado; perfil: PerfilUsuario; onCerrar: () => void; onListo: (t: string) => void }) {
   const cajas = useCajas();
-  // Si pidió pagar con su saldo a favor, solo se transfiere lo que falta.
-  const conSaldo = Math.min(p.total, Number(p.comprobante?.saldoSolicitado) || 0);
-  const porTransferir = Math.round((p.total - conSaldo) * 100) / 100;
+  const saldo = useSaldoAFavor(db, p.personaId);
+  // Si ya había pedido usar su saldo a favor (desde la página), se propone ese monto.
+  const pedido = Math.min(p.total, Number(p.comprobante?.saldoSolicitado) || 0);
+  const [usaSaldo, setUsaSaldo] = useState(pedido > 0);
+  const [cuanto, setCuanto] = useState(pedido > 0 ? String(pedido) : '');
+  const maxSaldo = Math.max(0, Math.min(saldo ?? 0, p.total));
+  const conSaldo = usaSaldo ? leerMonto(cuanto) : 0;
+  const saldoValido = conSaldo != null && conSaldo >= 0 && conSaldo <= maxSaldo + 0.001;
+  const porTransferir = Math.round((p.total - (saldoValido ? conSaldo! : 0)) * 100) / 100;
   const [ref, setRef] = useState(p.comprobante?.referencia ?? '');
-  const [monto, setMonto] = useState(String(porTransferir));
+  const [monto, setMonto] = useState<string | null>(null);
+  const montoTexto = monto ?? String(porTransferir);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const recibido = porTransferir > 0 ? leerMonto(monto) : 0;
+  const recibido = porTransferir > 0 ? leerMonto(montoTexto) : 0;
   const deMas = recibido != null ? Math.round((recibido - porTransferir) * 100) / 100 : 0;
   const enviar = async (caja: string) => {
+    if (usaSaldo && !saldoValido) { setError(`Escribe cuánto saldo usa: de 0 a ${pesos(maxSaldo)}.`); return; }
     if (recibido == null) { setError('Escribe el monto que depositó, como 1250 o 1,250.50.'); return; }
     setEnviando(true);
-    const err = await mandarACaja(db, p, caja, ref, perfil, equipoActual(), new Date(), recibido);
+    const err = await mandarACaja(db, p, caja, ref, perfil, equipoActual(), new Date(), recibido, usaSaldo ? conSaldo! : 0);
     setEnviando(false);
     if (err) { setError(err); return; }
-    onListo(`Pago confirmado y mandado a ${nombreCaja(caja)}: ahí el cajero genera el ticket. Llévale las piezas. Se le avisó a ${p.personaNombre}.`);
+    onListo(`Pago registrado y mandado a ${nombreCaja(caja)}: ahí el cajero genera el ticket. Llévale las piezas. Se le avisó a ${p.personaNombre}.`);
   };
   return (
-    <MarcoModal titulo={`Confirmar pago de ${p.personaNombre} y mandarlo a caja`} onCerrar={onCerrar} enviando={enviando}>
+    <MarcoModal titulo={`Registrar pago de ${p.personaNombre} y mandarlo a caja`} onCerrar={onCerrar} enviando={enviando}>
       <p>Total: <strong>{pesos(p.total)}</strong>{Number(p.envio) > 0 ? ` (incluye envío ${pesos(p.envio)})` : ''} · {p.piezas.length} pieza{p.piezas.length === 1 ? '' : 's'}</p>
-      {conSaldo > 0 && (
-        <p className="nota-apartado small">
-          Pidió pagar <strong>{pesos(conSaldo)}</strong> con su <strong>saldo a favor</strong>: se le descuenta al confirmar.
-          {porTransferir > 0 ? <> Por transferencia: <strong>{pesos(porTransferir)}</strong>.</> : ' Su saldo cubre todo: no hay transferencia que revisar.'}
-        </p>
-      )}
+      <p className="small muted">Revisa el comprobante que mandó por WhatsApp (444 810 0805) y que el dinero ya esté en la cuenta.</p>
+      <fieldset className="campo-saldo">
+        <legend>¿Usa saldo a favor?</legend>
+        <p className="small">Su saldo a favor: <strong>{saldo == null ? 'cargando…' : pesos(saldo)}</strong></p>
+        <label className="check">
+          <input type="checkbox" checked={usaSaldo} disabled={!saldo} onChange={e => { setUsaSaldo(e.target.checked); setMonto(null); if (e.target.checked && !cuanto) setCuanto(String(maxSaldo)); }} />
+          Sí, usar saldo a favor
+        </label>
+        {usaSaldo && (
+          <label className="campo">Cuánto usar (de 0 a {pesos(maxSaldo)})
+            <input inputMode="decimal" value={cuanto} onChange={e => { setCuanto(e.target.value); setMonto(null); }} aria-label="Cuánto saldo a favor usar" aria-invalid={!saldoValido} />
+          </label>
+        )}
+        {usaSaldo && !saldoValido && <p className="error small">Debe ser de 0 a {pesos(maxSaldo)}.</p>}
+        {usaSaldo && saldoValido && conSaldo! > 0 && <p className="nota-apartado small">Usa <strong>{pesos(conSaldo!)}</strong> de su saldo a favor (se descuenta cuando el cajero termine el ticket). {porTransferir > 0 ? <>Por transferencia: <strong>{pesos(porTransferir)}</strong>.</> : 'Su saldo cubre todo: no hay transferencia.'}</p>}
+      </fieldset>
       {porTransferir > 0 && (
         <>
-          <p className="small muted">Revisa el comprobante que te mandó.</p>
           <label className="campo">Referencia de la transferencia (obligatoria)
             <input value={ref} onChange={e => setRef(e.target.value)} maxLength={60} placeholder="Referencia o clave de rastreo" />
           </label>
           <label className="campo">Monto que depositó
-            <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} aria-label="Monto que depositó" />
+            <input inputMode="decimal" value={montoTexto} onChange={e => setMonto(e.target.value)} aria-label="Monto que depositó" />
           </label>
           {deMas > 0 && <p className="nota-apartado small">Depositó <strong>{pesos(deMas)}</strong> de más: se guardan como su <strong>saldo a favor</strong>.</p>}
-          {deMas < 0 && <p className="error small">Depositó menos de lo que faltaba (faltan {pesos(-deMas)}). Si falta dinero, rechaza el comprobante.</p>}
+          {deMas < 0 && <p className="error small">Depositó menos de lo que faltaba (faltan {pesos(-deMas)}). No se puede mandar a caja así.</p>}
         </>
       )}
-      <p className="small muted">Revisa que el dinero ya esté en la cuenta. Al mandarlo a una caja, el cajero termina la venta y el ticket (ahí puede corregir la referencia). Solo ahí se registra la compra, una vez.</p>
+      <p className="small muted">Al mandarlo a una caja, el cajero termina la venta y el ticket (ahí puede corregir la referencia). Solo ahí se registra la compra y se descuenta el saldo, una vez.</p>
       {error && <p className="error">{error}</p>}
       <AccionesModal className="acciones-modal">
         <button className="btn" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         {cajasActivas(cajas).map(c => (
-          <button key={c.id} className="btn primario" onClick={() => void enviar(c.id)} disabled={enviando}>{enviando ? 'Mandando…' : `Mandar a ${c.nombre}`}</button>
+          <button key={c.id} className="btn primario" onClick={() => void enviar(c.id)} disabled={enviando || deMas < 0 || (usaSaldo && !saldoValido)}>{enviando ? 'Mandando…' : `Mandar a ${c.nombre}`}</button>
         ))}
       </AccionesModal>
     </MarcoModal>

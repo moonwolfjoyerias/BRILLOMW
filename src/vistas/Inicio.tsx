@@ -89,15 +89,17 @@ function ResumenCaja({ onIr }: { onIr: Ir }) {
 }
 
 /** Pedidos pagados abiertos (solo esos: menos lecturas que toda la colección). */
+const POR_REGISTRAR = ['pago_disponible', 'por_confirmar', 'rechazado'];
+
 function usePagadosAbiertos(): { porConfirmar: number; porEntregar: number } | null {
   const [v, setV] = useState<{ porConfirmar: number; porEntregar: number } | null>(null);
   useEffect(
     () =>
       onSnapshot(
-        query(collection(db, 'pedidosPagados'), where('estado', 'in', ['por_confirmar', 'confirmado', 'en_bolsita', 'empaquetado', 'enviado'])),
+        query(collection(db, 'pedidosPagados'), where('estado', 'in', ['pago_disponible', 'por_confirmar', 'rechazado', 'confirmado', 'en_bolsita', 'empaquetado', 'enviado'])),
         s => {
           const estados = s.docs.map(d => String(d.data().estado));
-          setV({ porConfirmar: estados.filter(e => e === 'por_confirmar').length, porEntregar: estados.filter(e => e !== 'por_confirmar').length });
+          setV({ porConfirmar: estados.filter(e => POR_REGISTRAR.includes(e)).length, porEntregar: estados.filter(e => !POR_REGISTRAR.includes(e)).length });
         },
         () => setV(null)
       ),
@@ -117,7 +119,7 @@ function ResumenOperativo({ perfil, onIr }: { perfil: PerfilUsuario; onIr: Ir })
     <>
       <h3>Resumen operativo</h3>
       <div className="resumen-apartados">
-        <Dato titulo="Pagos por confirmar" valor={pagados ? pagados.porConfirmar : '…'} detalle="Pedidos pagados en la página" onClick={() => onIr('apartados')} />
+        <Dato titulo="Pagos por registrar" valor={pagados ? pagados.porConfirmar : '…'} detalle="Pedidos pagados en la página" onClick={() => onIr('apartados')} />
         <Dato titulo="Pagados por entregar" valor={pagados ? pagados.porEntregar : '…'} detalle="Bolsita, paquete o envío" onClick={() => onIr('apartados')} />
         <Dato titulo="Pendientes de depósito" valor={apartados.estado === 'listo' ? ventanas.filter(v => v.estado === 'pendiente_deposito').length : '…'} onClick={() => onIr('apartados')} />
         <Dato titulo="Pedidos vencidos" valor={apartados.estado === 'listo' ? ventanas.filter(v => v.estado === 'activa' && estaVencida(v)).length : '…'} detalle="Por gestionar" onClick={() => onIr('apartados')} />
