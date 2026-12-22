@@ -24,6 +24,7 @@ import { CompartirPieza } from './CompartirPieza';
 import { MandarLinkApartar } from './MandarLinkApartar';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { BotonBuscarPorFoto } from './BuscarPorFoto';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { descargarProductos } from '../exportar/productos';
 import { eliminarProducto } from '../pagina/guardarProducto';
@@ -118,6 +119,7 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
         <div className="en-linea">
           <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por nombre, NOEM, código o categoría" aria-label="Buscar" />
           <BotonCamara titulo="Buscar por etiqueta" onCodigo={t => setQ(limpiarCodigo(t))} />
+          <BotonBuscarPorFoto productos={productos} onElegir={p => setQ(p.codigo || p.nombre)} />
         </div>
         <select value={material} onChange={e => setMaterial(e.target.value)} aria-label="Material">
           <option value="">Todos los materiales</option>

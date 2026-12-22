@@ -72,6 +72,7 @@ import { CambioFisicoModal, CambiosAbiertosModal, GarantiaModal, TicketPresupues
 import { nombrePestana, tieneAlgo, useVentasAbiertas, type VentaAbierta } from '../venta/ventasAbiertas';
 import { PILOTO } from '../piloto';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { BotonBuscarPorFoto } from './BuscarPorFoto';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { garantiaParaCliente, repartirGarantias } from '../venta/garantias';
 import { calcularPromociones, SIN_PROMOCIONES } from '../promociones/modelo';
@@ -904,6 +905,7 @@ function BuscadorProductos({
           autoFocus
         />
         <BotonCamara titulo="Escanear artículo" onCodigo={alEscanear} />
+        <BotonBuscarPorFoto productos={productos} onElegir={p => { tomar(p); setQ(''); entrada.current?.focus(); }} />
         <button type="button" className="btn" onClick={() => setServicio(true)}>
           + Servicio
         </button>
