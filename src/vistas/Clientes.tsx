@@ -16,6 +16,8 @@ import type { ClienteVenta } from '../venta/carrito';
 import { SaldoAFavorModal } from './SaldoAFavor';
 import { HistorialComprasPersona } from './HistorialComprasPersona';
 import { useApartados } from '../apartados/acciones';
+import { TOTAL_VACIO, useTotalesInvertidos } from '../compras/totalInvertido';
+import { CuadroTotalInvertido, textoTotal } from './TotalInvertido';
 import { useComprasBrillo } from '../compras/acciones';
 import { ComprasBrillo } from '../compras/modelo';
 import { comprasDe } from '../personas/modelo';
@@ -56,6 +58,11 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
   const soloLectura = perfil.rol === 'staff';
   const puede = !soloLectura && puedeEditarClientes(perfil);
   const [comprasDePersona, setComprasDePersona] = useState<PersonaAdmin | null>(null);
+  // Total invertido (Admin y Encargado; Staff no lo ve).
+  const verInvertido = perfil.rol === 'admin' || perfil.rol === 'encargado';
+  const apartadosLista = useApartados(db);
+  const totalesInv = useTotalesInvertidos(db, verInvertido && apartadosLista.estado === 'listo' ? apartadosLista.ventanas : null);
+  const [orden, setOrden] = useState<'nombre' | 'invertido'>('nombre');
 
   // Un solo vistazo a los saldos (una lectura por persona con saldo).
   const leerSaldos = () =>
@@ -78,8 +85,8 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
       .filter(p => !estado || p.estado === estado)
       .filter(p => !conSaldo || (saldos[p.id] ?? 0) > 0)
       .filter(p => !t || normal(`${nombreCompletoPersona(p)} ${p.usuario} ${p.telefono} ${p.correo}`).includes(t))
-      .sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
-  }, [personas, q, tipo, estado, conSaldo, saldos]);
+      .sort((a, b) => (orden === 'invertido' && totalesInv ? (totalesInv.totales.get(b.id)?.total ?? 0) - (totalesInv.totales.get(a.id)?.total ?? 0) : 0) || nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
+  }, [personas, q, tipo, estado, conSaldo, saldos, orden, totalesInv]);
 
   if (datos.estado === 'cargando') return <p className="muted">Cargando clientes…</p>;
   if (datos.estado === 'error') return <p className="error">No se pudieron cargar los clientes. Revisa la conexión.</p>;
@@ -106,11 +113,17 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
           {Object.entries(ESTADOS_CUENTA_PERSONA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <label className="check"><input type="checkbox" checked={conSaldo} onChange={e => setConSaldo(e.target.checked)} /> Con saldo a favor</label>
+        {verInvertido && (
+          <select value={orden} onChange={e => setOrden(e.target.value as 'nombre' | 'invertido')} aria-label="Ordenar">
+            <option value="nombre">Ordenar por nombre</option>
+            <option value="invertido">Total invertido (mayor a menor)</option>
+          </select>
+        )}
       </div>
       {!lista.length ? <p className="muted vacio">No hay clientes con ese filtro.</p> : (
         <div className="tabla-scroll">
           <table className="tabla">
-            <thead><tr><th>Nombre</th><th>Membresía</th><th>Contacto</th><th>Categoría</th><th>Líder</th><th className="num">Saldo a favor</th><th aria-label="Acciones" /></tr></thead>
+            <thead><tr><th>Nombre</th><th>Membresía</th><th>Contacto</th><th>Categoría</th><th>Líder</th><th className="num">Saldo a favor</th>{verInvertido && <th className="num"><button type="button" className="btn-texto" onClick={() => setOrden(o => (o === 'invertido' ? 'nombre' : 'invertido'))} aria-label="Ordenar por total invertido">Total invertido {orden === 'invertido' ? '↓' : ''}</button></th>}<th aria-label="Acciones" /></tr></thead>
             <tbody>
               {lista.slice(0, 400).map(p => (
                 <tr key={p.id}>
@@ -120,6 +133,7 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
                   <td>{CATEGORIAS_PERSONA[p.categoria] ?? p.categoria}</td>
                   <td className="small">{lider(p) ? nombreCompletoPersona(lider(p)!) : '—'}</td>
                   <td className="num">{(saldos[p.id] ?? 0) > 0 ? <strong>{MXN.format(saldos[p.id])}</strong> : <span className="muted">—</span>}</td>
+                  {verInvertido && <td className="num">{textoTotal(totalesInv?.totales.get(p.id), !totalesInv)}</td>}
                   <td>
                     <div className="acciones-fila">
                       {puede && <button className="btn mini" onClick={() => setEditando(p)}>Editar</button>}
@@ -153,7 +167,7 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
           onCerrar={() => { setSaldoDe(null); void leerSaldos(); }}
         />
       )}
-      {comprasDePersona && <ComprasPersona p={comprasDePersona} perfil={perfil} soloLectura={soloLectura} onCerrar={() => setComprasDePersona(null)} />}
+      {comprasDePersona && <ComprasPersona p={comprasDePersona} perfil={perfil} soloLectura={soloLectura} verInvertido={verInvertido} onCerrar={() => setComprasDePersona(null)} />}
       <div className="ticket-impresion" aria-hidden="true">{paraImprimir}</div>
     </section>
   );
@@ -207,7 +221,7 @@ function EditarContacto({ p, personas, perfil, onCerrar, onListo }: {
 }
 
 /** Compras de una persona (tienda, en línea y apartados liquidados). Solo consulta. */
-function ComprasPersona({ p, perfil, soloLectura, onCerrar }: { p: PersonaAdmin; perfil: PerfilUsuario; soloLectura: boolean; onCerrar: () => void }) {
+function ComprasPersona({ p, perfil, soloLectura, verInvertido, onCerrar }: { p: PersonaAdmin; perfil: PerfilUsuario; soloLectura: boolean; verInvertido: boolean; onCerrar: () => void }) {
   const apartados = useApartados(db);
   const libro = useComprasBrillo(db);
   const lb = libro instanceof ComprasBrillo ? libro : null;
@@ -215,8 +229,10 @@ function ComprasPersona({ p, perfil, soloLectura, onCerrar }: { p: PersonaAdmin;
   const compras = comprasDe(ventanas, p.id);
   const caja = lb ? lb.ventasDe(p.id) : [];
   const estado = (ventanaId: string, piezaId: string) => lb?.pieza(ventanaId, piezaId)?.estado ?? 'pendiente';
+  const invertido = useTotalesInvertidos(db, verInvertido && apartados.estado === 'listo' ? ventanas : null);
   return (
     <MarcoModal titulo={`Compras de ${nombreCompletoPersona(p)}`} onCerrar={onCerrar} sinConfirmar clase="modal-amplio">
+      {verInvertido && <CuadroTotalInvertido t={invertido ? invertido.totales.get(p.id) ?? TOTAL_VACIO : null} desde={invertido?.desde ?? null} />}
       <div className="resumen-apartados">
         <div className="dato"><span>Compras en tienda y en línea</span><strong>{lb ? caja.length : '…'}</strong><span className="small">{lb ? MXN.format(caja.reduce((s, v) => s + v.normal + v.souvenir, 0)) : ''}</span></div>
         <div className="dato"><span>Apartados liquidados</span><strong>{compras.length}</strong><span className="small">{MXN.format(compras.reduce((s, c) => s + c.total, 0))}</span></div>
