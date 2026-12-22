@@ -2426,3 +2426,14 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .muestra.no-entiende { background: var(--danger-soft); }
 .sin-horario-excel { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--mw-border); border-radius: 8px; }
 .sin-horario-excel p { margin: 4px 0 0; }
+
+/* Plan de Constancia → Agregar persona */
+.agregar-constancia { display: flex; flex-direction: column; gap: 12px; }
+.agregar-constancia fieldset.campo { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.agregar-constancia legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.agregar-constancia .en-linea { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.vista-previa-constancia { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px 14px; background: var(--fondo-suave); }
+.vista-previa-constancia h3 { margin: 0 0 8px; }
+.error-bloque { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--danger-soft); }
+.error-bloque .error { margin: 0 0 6px; }
+.bp-sugerencias button:disabled { opacity: 0.55; cursor: not-allowed; }

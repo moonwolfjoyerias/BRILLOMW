@@ -33,6 +33,13 @@ export interface MesPlan {
 
 export interface Entrega { fecha: string; porNombre: string; nota?: string }
 
+/**
+ * Lo que llevaba antes de BRILLO (al agregarla a mano): los meses desde el
+ * inicio hasta `hasta` cuentan como cumplidos, y al cerrar `hasta` lleva
+ * `monto` acumulado. De ahí en adelante sigue la regla normal.
+ */
+export interface PrevioPlan { monto: number; hasta: string; registradoPor?: string; registradoEn?: string }
+
 export interface PlanConstancia {
   personaId: string;
   personaNombre: string;
@@ -41,6 +48,8 @@ export interface PlanConstancia {
   meses: Record<string, MesPlan>;
   /** Premios entregados, por número de compras del hito ("6", "8"…). */
   entregados: Record<string, Entrega>;
+  /** Lo acumulado antes de BRILLO (ver PrevioPlan). */
+  previo?: PrevioPlan;
   /** Retos anteriores (cuando Admin reinicia después de caerse). */
   anteriores?: { inicio: string; fin: string; acumulado: number; compras: number }[];
   actualizadoEn?: string;
@@ -72,6 +81,8 @@ export interface MesCalculado {
   libre: boolean;
   enCurso: boolean;
   cumplido: boolean;
+  /** Mes cubierto por lo acumulado antes de BRILLO (no tiene monto propio). */
+  previo?: boolean;
 }
 
 export interface ResultadoPlan {
@@ -96,8 +107,32 @@ export interface ResultadoPlan {
 
 export const montoDe = (m: MesPlan | undefined) => (m && Number.isFinite(m.monto) ? Math.max(0, m.monto) : 0);
 
+/** El previo válido del plan (con monto y un `hasta` entre el inicio y el mes pasado), o null. */
+export function previoValido(plan: { inicio: string; previo?: PrevioPlan | null }, hoy: string): PrevioPlan | null {
+  const p = plan.previo;
+  if (!p || typeof p.hasta !== 'string' || !/^\d{4}-\d{2}$/.test(p.hasta) || !Number.isFinite(Number(p.monto))) return null;
+  if (p.hasta < plan.inicio || p.hasta >= hoy) return null;
+  return { ...p, monto: Math.max(0, Number(p.monto)) };
+}
+
+/**
+ * Con lo acumulado antes de BRILLO, ¿desde qué mes ya estaría fuera del reto?
+ * (el primer mes del previo en que N × meta pasa del monto). null si alcanza.
+ */
+export function fueraDesdePrevio(plan: { inicio: string; meses: Record<string, MesPlan>; previo?: PrevioPlan | null }, hoy = mesKey(new Date()), meta = META_COMPRA): string | null {
+  const p = previoValido(plan, hoy);
+  if (!p) return null;
+  let n = 0;
+  for (let mk = plan.inicio, v = 0; mk <= p.hasta && v < 600; mk = sumarMeses(mk, 1), v++) {
+    if (plan.meses[mk]?.libre) continue;
+    n++;
+    if (p.monto < n * meta) return mk;
+  }
+  return null;
+}
+
 /** Cuenta todo el reto hasta el mes en curso. */
-export function calcularPlan(plan: Pick<PlanConstancia, 'inicio' | 'meses' | 'entregados'>, hitos: Hito[], hoy = mesKey(new Date()), meta = META_COMPRA): ResultadoPlan {
+export function calcularPlan(plan: Pick<PlanConstancia, 'inicio' | 'meses' | 'entregados'> & { previo?: PrevioPlan | null }, hitos: Hito[], hoy = mesKey(new Date()), meta = META_COMPRA): ResultadoPlan {
   const meses: MesCalculado[] = [];
   let acumulado = 0;
   let exigidos = 0;
@@ -106,7 +141,19 @@ export function calcularPlan(plan: Pick<PlanConstancia, 'inicio' | 'meses' | 'en
   let montoMesActual = 0;
   let requeridoActual = 0;
   const ultimo = hitos.length ? hitos[hitos.length - 1].meses : 0;
-  for (let mk = plan.inicio, vueltas = 0; mk <= hoy && vueltas < 600; mk = sumarMeses(mk, 1), vueltas++) {
+  let desde = plan.inicio;
+  // Antes de BRILLO: esos meses cuentan como cumplidos y al cerrar `hasta` lleva `monto`.
+  const previo = previoValido(plan, hoy);
+  if (previo) {
+    for (let mk = plan.inicio, vueltas = 0; mk <= previo.hasta && vueltas < 600; mk = sumarMeses(mk, 1), vueltas++) {
+      const libre = !!plan.meses[mk]?.libre;
+      if (!libre) exigidos++;
+      meses.push({ mesKey: mk, numero: libre ? null : exigidos, monto: 0, acumulado: previo.monto, requerido: exigidos * meta, libre, enCurso: false, cumplido: true, previo: true });
+    }
+    acumulado = previo.monto;
+    desde = sumarMeses(previo.hasta, 1);
+  }
+  for (let mk = desde, vueltas = 0; mk <= hoy && vueltas < 600; mk = sumarMeses(mk, 1), vueltas++) {
     const m = plan.meses[mk];
     const monto = montoDe(m);
     const enCurso = mk === hoy;
@@ -301,8 +348,51 @@ export function normalizarPlan(id: string, d: Record<string, unknown> | undefine
     inicio: d.inicio,
     meses: (d.meses && typeof d.meses === 'object' ? d.meses : {}) as Record<string, MesPlan>,
     entregados: (d.entregados && typeof d.entregados === 'object' ? d.entregados : {}) as Record<string, Entrega>,
+    ...(d.previo && typeof d.previo === 'object' && typeof (d.previo as PrevioPlan).hasta === 'string' ? { previo: d.previo as PrevioPlan } : {}),
     anteriores: Array.isArray(d.anteriores) ? (d.anteriores as PlanConstancia['anteriores']) : [],
     actualizadoEn: typeof d.actualizadoEn === 'string' ? d.actualizadoEn : undefined,
     actualizadoPorNombre: typeof d.actualizadoPorNombre === 'string' ? d.actualizadoPorNombre : undefined
   };
 }
+
+// ---------- Agregar a una persona a mano (con lo que llevaba antes de BRILLO) ----------
+
+export interface DatosAgregar {
+  personaId: string;
+  personaNombre: string;
+  /** Mes en que empezó el reto (AAAA-MM). */
+  inicio: string;
+  /** Monto acumulado en el reto, como lo escribe Admin. */
+  monto: number;
+  /** ¿Ese monto ya incluye las compras de este mes? */
+  incluyeEsteMes: boolean;
+  /** Lo que BRILLO ya tiene de compras de la persona este mes. */
+  compraEsteMes: number;
+  /** Premios (por número de compras) que ya se le entregaron antes de BRILLO. */
+  entregados: number[];
+  porNombre: string;
+}
+
+/**
+ * El plan que se guarda al agregar a alguien. Si empezó antes de este mes,
+ * lo acumulado hasta el mes pasado va en `previo` (sin lo de este mes, que
+ * llena la sincronización de BRILLO). Si empezó este mes, no hay previo.
+ */
+export function planAgregado(d: DatosAgregar, hoy = mesKey(new Date()), ahora = new Date()): { plan: PlanConstancia } | { error: string } {
+  if (!/^\d{4}-\d{2}$/.test(d.inicio)) return { error: 'Elige el mes en que empezó el reto.' };
+  if (d.inicio > hoy) return { error: 'El reto no puede empezar después de este mes.' };
+  if (!Number.isFinite(d.monto) || d.monto < 0) return { error: 'Escribe el monto acumulado en pesos (0 o más).' };
+  const plan = planNuevo(d.personaId, d.personaNombre, d.inicio);
+  const en = ahora.toISOString();
+  if (d.inicio < hoy) {
+    const previo = Math.round((d.incluyeEsteMes ? d.monto - d.compraEsteMes : d.monto) * 100) / 100;
+    if (previo < 0) return { error: `El monto (${dinero(d.monto)}) es menor que lo que BRILLO ya tiene de sus compras de este mes (${dinero(d.compraEsteMes)}). Revísalo.` };
+    plan.previo = { monto: previo, hasta: sumarMeses(hoy, -1), registradoPor: d.porNombre, registradoEn: en };
+  }
+  for (const n of d.entregados) plan.entregados[String(n)] = { fecha: en, porNombre: d.porNombre, nota: 'Entregado antes de BRILLO' };
+  return { plan };
+}
+
+/** El plan como quedará con las compras de este mes ya cargadas (para la vista previa). */
+export const planConEsteMes = (plan: PlanConstancia, hoy: string, compraEsteMes: number): PlanConstancia =>
+  compraEsteMes > 0 ? { ...plan, meses: { ...plan.meses, [hoy]: { monto: compraEsteMes, origen: 'BRILLO' } } } : plan;

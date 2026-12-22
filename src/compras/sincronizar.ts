@@ -114,6 +114,13 @@ export async function sincronizarPuntos(db: Firestore, mk: string, opciones: { p
   }
 }
 
+/** Lo que BRILLO tiene de compras de una persona en un mes (lo mismo que sincronizarPuntos pone en su plan). */
+export async function compraDelMes(db: Firestore, personaId: string, mk: string): Promise<number> {
+  if (!cuentaConBrillo(mk)) return 0;
+  const compras = (await getDocs(query(collection(db, COL_COMPRAS), where('personaId', '==', personaId)))).docs.map(d => d.data() as CompraParaPuntos);
+  return puntosDelMesPorPersona(compras, mk).get(personaId)?.mes ?? 0;
+}
+
 /**
  * Después de una compra de una e/l: actualiza sus puntos del mes en que
  * cuenta. No detiene nada si falla (el recálculo del mes lo corrige).
