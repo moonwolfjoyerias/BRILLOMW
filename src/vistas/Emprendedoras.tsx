@@ -27,6 +27,8 @@ import { regla, type Ventana } from '../apartados/modelo';
 import { BotonesImportarClientes } from './ImportarClientes';
 import { guardarPersonas, usePersonasAdmin, type CambioPersonas } from '../personas/acciones';
 import { useComprasBrillo } from '../compras/acciones';
+import { TOTAL_VACIO, useTotalesInvertidos } from '../compras/totalInvertido';
+import { CuadroTotalInvertido, textoTotal } from './TotalInvertido';
 import { quitarFotoPerfil, useFotoPerfil } from '../personas/fotos';
 import { COL_COMPRAS, ComprasBrillo } from '../compras/modelo';
 import {
@@ -83,6 +85,8 @@ const MXN_SALDO = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 
 export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const datos = usePersonasAdmin(db, true);
   const apartados = useApartados(db);
+  const totalesInv = useTotalesInvertidos(db, apartados.estado === 'listo' ? apartados.ventanas : null);
+  const [orden, setOrden] = useState<'nombre' | 'invertido'>('nombre');
   const arbol = useArbol();
   // Rango vigente de cada líder (con el que cobra este mes), del árbol de equipo.
   const rangos = useMemo(() => {
@@ -158,6 +162,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
     .filter(p => !f.rango || (p.tipo === 'lider' && (rangos.get(p.id) ?? 'sin_rango') === f.rango))
     .filter(p => !conSaldo || (saldos[p.id] ?? 0) > 0);
   const lista = personasFiltradas.filter(p => !activaDesde || resumenDesde.has(p.id));
+  if (orden === 'invertido' && totalesInv) lista.sort((a, b) => (totalesInv.totales.get(b.id)?.total ?? 0) - (totalesInv.totales.get(a.id)?.total ?? 0));
   const totalDesde = lista.reduce((total, p) => total + (resumenDesde.get(p.id)?.monto ?? 0), 0);
   const elegida = seleccion ? personas.find(p => p.id === seleccion) : undefined;
   const set = (k: keyof FiltrosPersonas, v: string) => setF(x => ({ ...x, [k]: v }));
@@ -232,6 +237,10 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           </span>
         )}
         <label className="check"><input type="checkbox" checked={conSaldo} onChange={e => setConSaldo(e.target.checked)} /> Con saldo a favor</label>
+        <select value={orden} onChange={e => setOrden(e.target.value as 'nombre' | 'invertido')} aria-label="Ordenar">
+          <option value="nombre">Ordenar por nombre</option>
+          <option value="invertido">Total invertido (mayor a menor)</option>
+        </select>
       </div>
       {activaDesde ? (
         <>
@@ -278,6 +287,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
                       <strong>{nombreCompletoPersona(p) || 'Sin nombre'}</strong>
                       <span className="etiquetas"><Insignias p={p} rango={rangos.get(p.id) ?? 'sin_rango'} /></span>
                       <span className="muted small">{p.usuario}{lider ? ` · Líder: ${nombreCompletoPersona(lider)}` : ' · Sin líder asignada'}</span>
+                      <span className="small total-invertido-fila">Total invertido: <strong>{textoTotal(totalesInv?.totales.get(p.id), !totalesInv)}</strong></span>
                       {activaDesde && comprasDesde && (
                         <span className="muted small">
                           {comprasDesde.compras} compras · {MXN_SALDO.format(comprasDesde.monto)} · Última {fechaCortaMexico(comprasDesde.ultimaCompra)}
@@ -763,8 +773,10 @@ function Compras({ p, ventanas, perfil }: { p: PersonaAdmin; ventanas: Ventana[]
   const total = compras.reduce((s, c) => s + c.total, 0);
   const cuentan = compras.filter(c => estado(c) === 'confirmada').reduce((s, c) => s + c.total, 0) + caja.reduce((s, v) => s + v.normal + v.souvenir, 0);
   const porConfirmar = compras.filter(c => estado(c) === 'pendiente').length;
+  const invertido = useTotalesInvertidos(db, ventanas);
   return (
     <>
+      <CuadroTotalInvertido t={invertido ? invertido.totales.get(p.id) ?? TOTAL_VACIO : null} desde={invertido?.desde ?? null} />
       <div className="resumen-apartados">
         <div className="dato"><span>Compras en tienda y en línea</span><strong>{lb ? caja.length : '…'}</strong><span className="small">{lb ? $(caja.reduce((s, v) => s + v.normal + v.souvenir, 0)) : ''}</span></div>
         <div className="dato"><span>Apartados liquidados</span><strong>{compras.length}</strong><span className="small">{$(total)}</span></div>

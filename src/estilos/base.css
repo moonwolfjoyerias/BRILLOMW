@@ -2437,3 +2437,14 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .error-bloque { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--danger-soft); }
 .error-bloque .error { margin: 0 0 6px; }
 .bp-sugerencias button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Total invertido con MW (ficha → Compras y lista) */
+.total-invertido { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px; background: var(--mw-lilac-soft); }
+.total-invertido-cabeza { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; }
+.total-invertido-cabeza span { font-weight: 600; }
+.total-invertido-cabeza strong { font-size: 1.6rem; color: var(--mw-purple); font-variant-numeric: tabular-nums; }
+.total-invertido-desglose { list-style: none; margin: 10px 0 6px; padding: 0; }
+.total-invertido-desglose li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--mw-border); }
+.total-invertido-desglose li strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.total-invertido p { margin: 0; }
+.total-invertido-fila strong { font-variant-numeric: tabular-nums; }
