@@ -2,12 +2,17 @@
 // Encargado y Admin tienen en la página (portal/*/…-lista-deseos.html),
 // sobre las mismas colecciones. Lo que se haga aquí se ve al instante en
 // la página y al revés.
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import type { Producto } from '../pagina/producto';
+import { stockTotal, type Producto } from '../pagina/producto';
+import { esPendiente, useHuellasDeseos } from '../deseos/huellas';
+import { fotoIdDe, huellasPorProducto, idHuellaDeseo, parecidasADeseo, textoPieza, textoProducto, type HuellaDeseo, type Parecido } from '../deseos/parecidos';
+import { leerHuellas } from '../busquedaFoto/huellasCatalogo';
+import { FotoDeseo } from './RevisionDeseos';
+import { Miniatura } from './Miniatura';
 import { buscarPersonas, nombreCompleto, usePersonas, type Persona } from '../pagina/persona';
 import { COL_DESEOS, COL_RESURTIDO, guardarDeseo, useListaDeseos } from '../deseos/acciones';
 import {
@@ -61,6 +66,8 @@ export function ListaDeseos({ perfil }: { perfil: PerfilUsuario }) {
   const [aviso, setAviso] = useState<string | null>(null);
 
   const deseos = datos.estado === 'listo' ? datos.deseos : [];
+  // Al abrir: huella de cada deseo pendiente que no tenga (en el aparato).
+  const huellasDeseos = useHuellasDeseos(db, datos.estado === 'listo' ? datos.deseos : null);
   const resurtidoTodo = datos.estado === 'listo' ? datos.resurtido : [];
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filtrados = useMemo(() => filtrarDeseos(deseos, f), [deseos, f]);
@@ -192,7 +199,7 @@ export function ListaDeseos({ perfil }: { perfil: PerfilUsuario }) {
       {modal?.tipo === 'nueva' && (
         <NuevaSolicitud personas={personas.estado === 'listo' ? personas.personas : []} perfil={perfil} onHecho={hecho} onCerrar={() => setModal(null)} />
       )}
-      {detalle && <DetalleSolicitud s={detalle} productos={productos} perfil={perfil} onHecho={hecho} onCerrar={() => setModal(null)} />}
+      {detalle && <DetalleSolicitud s={detalle} productos={productos} huellas={huellasDeseos.huellas} perfil={perfil} onHecho={hecho} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'nuevoResurtido' && <NuevoResurtido perfil={perfil} onHecho={hecho} onCerrar={() => setModal(null)} />}
       {detalleRes && <DetalleResurtido s={detalleRes} perfil={perfil} onHecho={hecho} onAviso={setAviso} onCerrar={() => setModal(null)} />}
     </section>
@@ -282,7 +289,8 @@ function NuevaSolicitud({ personas, perfil, onHecho, onCerrar }: { personas: Per
 
 // ------------------------------------------------------------ detalle y estado
 
-function DetalleSolicitud({ s, productos, perfil, onHecho, onCerrar }: { s: SolicitudDeseo; productos: Producto[]; perfil: PerfilUsuario; onHecho: Hecho; onCerrar: () => void }) {
+function DetalleSolicitud({ s, productos, huellas, perfil, onHecho, onCerrar }: { s: SolicitudDeseo; productos: Producto[]; huellas: Map<string, HuellaDeseo>; perfil: PerfilUsuario; onHecho: Hecho; onCerrar: () => void }) {
+  const [buscarDe, setBuscarDe] = useState<string | null>(null);
   const [estado, setEstado] = useState(s.estado);
   const [comentario, setComentario] = useState('');
   const [productoId, setProductoId] = useState<string>(s.productoId ?? '');
@@ -320,6 +328,18 @@ function DetalleSolicitud({ s, productos, perfil, onHecho, onCerrar }: { s: Soli
           <li key={p.id}>
             <strong>{p.producto}{p.variante ? ` — ${p.variante}` : ''}</strong>
             <span className="muted small bloque">Cantidad: {p.cantidad}{p.observaciones ? ` · ${p.observaciones}` : ''}</span>
+            {fotoIdDe(p) && <FotoDeseo fotoId={fotoIdDe(p)} clase="foto-referencia" alt="Foto de lo que busca, enviada desde la página" />}
+            {esPendiente(s) && (
+              <button type="button" className="btn mini" onClick={() => setBuscarDe(buscarDe === p.id ? null : p.id)} aria-expanded={buscarDe === p.id}>
+                {buscarDe === p.id ? 'Ocultar parecidas' : 'Buscar parecidas que ya tenemos'}
+              </button>
+            )}
+            {buscarDe === p.id && (
+              <ParecidasQueTenemos
+                s={s} pieza={p} productos={productos} huella={huellas.get(idHuellaDeseo(s.id, p.id))} perfil={perfil}
+                onHecho={onHecho} enviandoFuera={enviando}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -372,6 +392,75 @@ function DetalleSolicitud({ s, productos, perfil, onHecho, onCerrar }: { s: Soli
         <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar estado'}</button>
       </AccionesModal>
     </MarcoModal>
+  );
+}
+
+/**
+ * "Buscar parecidas que ya tenemos": las 8 piezas con existencia más
+ * parecidas a la pieza del deseo. "Marcar disponible con esta pieza" usa
+ * cambiarEstado con ese producto y manda el aviso de siempre (uno solo).
+ */
+function ParecidasQueTenemos({ s, pieza, productos, huella, perfil, onHecho, enviandoFuera }: {
+  s: SolicitudDeseo; pieza: SolicitudDeseo['piezas'][number]; productos: Producto[]; huella: HuellaDeseo | undefined;
+  perfil: PerfilUsuario; onHecho: Hecho; enviandoFuera: boolean;
+}) {
+  const [huellasCatalogo, setHuellasCatalogo] = useState<Map<string, string> | null>(null);
+  const { enviando, error, enviar } = useEnvio();
+  const porFoto = huella?.tipo === 'foto';
+  useEffect(() => {
+    if (!porFoto) { setHuellasCatalogo(new Map()); return; }
+    let vivo = true;
+    leerHuellas(db).then(m => vivo && setHuellasCatalogo(huellasPorProducto(m))).catch(() => vivo && setHuellasCatalogo(new Map()));
+    return () => { vivo = false; };
+  }, [porFoto]);
+
+  const sugeridas = useMemo(() => {
+    if (!huellasCatalogo) return null;
+    const conExistencia = productos.filter(p => !p.servicio && stockTotal(p) > 0);
+    const piezas = conExistencia.map(p => ({ id: p.id, texto: textoProducto(p), huella: huellasCatalogo.get(p.id) ?? null, producto: p }));
+    return parecidasADeseo(huella, textoPieza(pieza), piezas);
+  }, [huellasCatalogo, productos, huella, pieza]);
+
+  function marcar(p: Producto) {
+    void enviar(async () => {
+      const r = await guardarDeseo(db, COL_DESEOS, s.id,
+        a => (a ? cambiarEstado(a, 'disponible', { comentario: `Coincide con ${p.nombre} (${p.codigo})`, productoId: p.id }, perfil) : { ok: false, error: 'Esa solicitud ya no existe.' }),
+        perfil, equipoActual());
+      if (!r.ok) return r.error;
+      onHecho(s.destinatario === 'emprendedora' ? `Marcada disponible con ${p.nombre}. Se le avisó a ${s.personaNombre}.` : `Marcada disponible con ${p.nombre}.`);
+      return null;
+    });
+  }
+
+  const etiqueta = (x: Parecido) => (x.etiqueta ? `${x.etiqueta}${x.por === 'foto' ? ' por la foto' : ''}` : 'Algo en común');
+  return (
+    <div className="parecidas-deseo" aria-live="polite">
+      {!sugeridas ? <p className="muted small">Buscando…</p>
+        : !sugeridas.length ? <p className="muted small">No encontramos piezas con existencia parecidas a esta.</p>
+          : (
+            <>
+              <p className="muted small">
+                {porFoto ? 'Comparadas con la foto que mandó.' : 'Comparadas por las palabras de la descripción (no mandó foto).'} BRILLO solo sugiere: confirma que sí sea la pieza.
+              </p>
+              <ul className="lista-parecidas-deseo">
+                {sugeridas.map(x => (
+                  <li key={x.id}>
+                    <Miniatura producto={x.producto} className="mini-parecida" alt={x.producto.nombre} />
+                    <span className="datos-parecida">
+                      <span className={`chip ${x.parecido.etiqueta === 'Muy parecida' ? 'ok' : 'neutro'}`}>{etiqueta(x.parecido)}</span>
+                      <strong className="bloque">{x.producto.nombre}</strong>
+                      <span className="muted small bloque">{[x.producto.codigo, `${stockTotal(x.producto)} en existencia`].filter(Boolean).join(' · ')}</span>
+                    </span>
+                    <button type="button" className="btn mini primario" disabled={enviando || enviandoFuera} onClick={() => marcar(x.producto)}>
+                      Marcar disponible con esta pieza
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+      {error && <p className="error small" role="alert">{error}</p>}
+    </div>
   );
 }
 

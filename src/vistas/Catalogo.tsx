@@ -6,6 +6,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { ProductoForm } from './ProductoForm';
 import { RevisionDeseos } from './RevisionDeseos';
+import type { ProductoParaDeseos } from './ProductoForm';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import { eliminarProducto } from '../pagina/guardarProducto';
@@ -52,7 +53,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const [aviso, setAviso] = useState<string | null>(null);
   const [donde, setDonde] = useState(false);
   /** Producto recién creado: se revisa si alguien lo pedía en la Lista de deseos. */
-  const [revisar, setRevisar] = useState<{ id: string; nombre: string } | null>(null);
+  const [revisar, setRevisar] = useState<ProductoParaDeseos | null>(null);
 
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filtrados = useMemo(() => {
