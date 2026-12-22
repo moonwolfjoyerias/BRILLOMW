@@ -43,6 +43,10 @@ export async function getDocs(q: { col: string; w?: { f: string; op: string; v: 
       const v = leer(s.data(), w.f);
       if (w.op === 'array-contains') return Array.isArray(v) && v.includes(w.v);
       if (w.op === 'array-contains-any') return Array.isArray(v) && (w.v as unknown[]).some(x => v.includes(x));
+      if (w.op === '>=') return (v as string | number) >= (w.v as string | number);
+      if (w.op === '>') return (v as string | number) > (w.v as string | number);
+      if (w.op === '<=') return (v as string | number) <= (w.v as string | number);
+      if (w.op === '<') return (v as string | number) < (w.v as string | number);
       return w.op === '==' && v === w.v;
     }));
   return { docs, size: docs.length, empty: !docs.length };
