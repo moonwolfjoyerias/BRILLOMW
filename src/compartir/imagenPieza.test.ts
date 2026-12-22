@@ -1,86 +1,122 @@
 import { describe, expect, it } from 'vitest';
-import { ALTO_FOTO, LADO, MARGEN_SEGURO, datosImagen, dibujarImagen, encajar, nombreArchivo, recortarRenglon, type Caja, type Lienzo } from './imagenPieza';
+import {
+  ALTO_FOTO, LADO, MARGEN_ARRIBA, MARGEN_LADO, ORILLA, aSangre, datosImagen, dibujarImagen, encajar, nombreArchivo, nombreLegible, nombreParaImagen,
+  pareceCodigo, precioCorto, recortarRenglon, renglones, tipoTitulo, type Caja, type Lienzo
+} from './imagenPieza';
 
 /** Lienzo de mentira: mide el texto por su tamaño de letra y guarda lo que se dibuja. */
 function lienzo() {
   const textos: { t: string; x: number; y: number; font: string; align: string }[] = [];
   const dibujos: unknown[][] = [];
   const x = {
-    fillStyle: '', font: '10px x', textAlign: 'left', textBaseline: 'top', globalAlpha: 1,
-    fillRect() {}, save() {}, restore() {},
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '10px x', textAlign: 'left', textBaseline: 'top', shadowColor: '', shadowBlur: 0, shadowOffsetY: 0,
+    fillRect() {}, save() {}, restore() {}, beginPath() {}, stroke() {}, roundRect() {},
     drawImage: (...a: unknown[]) => { dibujos.push(a); },
     fillText(t: string, px: number, py: number) { textos.push({ t, x: px, y: py, font: this.font, align: this.textAlign }); },
-    measureText(t: string) { const px = Number(/(\d+)px/.exec(this.font)?.[1] ?? 10); return { width: t.length * px * 0.62 } as TextMetrics; }
+    measureText(t: string) { const px = Number(/(\d+)px/.exec(this.font)?.[1] ?? 10); return { width: t.length * px * 0.56 } as TextMetrics; }
   };
   return { x: x as unknown as Lienzo, textos, dibujos };
 }
 
-const dentroDel80 = (c: Caja) =>
-  c.x >= MARGEN_SEGURO - 0.5 && c.y >= MARGEN_SEGURO - 0.5 && c.x + c.w <= LADO - MARGEN_SEGURO + 0.5 && c.y + c.h <= LADO - MARGEN_SEGURO + 0.5;
-
+const lejosDeLaOrilla = (c: Caja) => c.x >= ORILLA && c.y >= ORILLA && c.x + c.w <= LADO - ORILLA && c.y + c.h <= LADO - ORILLA;
 const foto = (w: number, h: number) => ({ width: w, height: h }) as unknown as HTMLImageElement;
 const iso = { img: foto(400, 300), sx: 0, sy: 0, sw: 400, sh: 300 };
+const base = { categoria: 'Anillos', nombrePublicoPendiente: false, colorOro: 'Dorado', precioEtiqueta: 349 };
 
-// 4 piezas de ejemplo: nombre corto, nombre muy largo, con talla y sin foto.
+// 4 ejemplos: nombre corto, nombre largo de 2 renglones, con talla y sin foto.
 const CASOS = [
-  { caso: 'nombre corto', p: { nombre: 'Anillo Luna', codigo: 'MWF000', colorOro: 'Dorado', precioEtiqueta: 349 }, v: null, foto: foto(1200, 1600) },
-  { caso: 'nombre muy largo', p: { nombre: 'Collar Corazón Doble con Zirconias Rosas y Cadena Veneciana de 45 cm', codigo: 'COLX001234567XP', colorOro: 'Rosa', precioEtiqueta: 1299 }, v: null, foto: foto(2000, 900) },
-  { caso: 'con talla', p: { nombre: 'Anillo Promesa Clara', codigo: 'ANIR2611180001XP', colorOro: 'Blanco', precioEtiqueta: 489 }, v: { color: 'Zirconia blanca', talla: '7' }, foto: foto(1080, 1080) },
-  { caso: 'sin foto', p: { nombre: 'Arracadas Sol', codigo: 'MWF002', colorOro: 'Amarillo', precioEtiqueta: 380 }, v: null, foto: null }
+  { caso: 'nombre corto', p: { ...base, nombre: 'Anillo Luna' }, v: null, f: foto(1200, 1600) },
+  { caso: 'nombre largo', p: { ...base, categoria: 'Collares', colorOro: 'Rosa', precioEtiqueta: 1299, nombre: 'Collar Corazón Doble con Zirconias Rosas y Cadena Veneciana Diamantada de 45 cm' }, v: null, f: foto(2000, 900) },
+  { caso: 'con talla', p: { ...base, colorOro: 'Blanco', precioEtiqueta: 489, nombre: 'Anillo Promesa Clara' }, v: { color: '', talla: '7' }, f: foto(1080, 1080) },
+  { caso: 'sin foto', p: { ...base, categoria: 'Arracadas', colorOro: 'Amarillo', precioEtiqueta: 380.5, nombre: 'Arracadas Sol' }, v: null, f: null }
 ];
 
-describe('Imagen cuadrada para compartir', () => {
-  it('mide 1080 x 1080; la foto 1080 x 800', () => {
-    expect(LADO).toBe(1080);
-    expect(ALTO_FOTO).toBe(800);
+describe('nombre y precio', () => {
+  it('precio sin ".00" ni "MXN"; con centavos si los hay', () => {
+    expect(precioCorto(1019)).toBe('$1,019');
+    expect(precioCorto(380.5)).toBe('$380.50');
+    expect(precioCorto(12999.99)).toBe('$12,999.99');
   });
+  it('tipo título', () => {
+    expect(tipoTitulo('CADENA CUBANA 60.5CM')).toBe('Cadena Cubana 60.5 cm');
+    expect(tipoTitulo('aretes de perla')).toBe('Aretes de Perla');
+    expect(tipoTitulo('Anillo Luna Oro 18K')).toBe('Anillo Luna Oro 18K');
+  });
+  it('nombre que parece código: categoría + modelo + medida, sin abreviaturas', () => {
+    expect(pareceCodigo('CA AM CUBANA 60.5')).toBe(true);
+    expect(pareceCodigo('AN BL PROMESA CLARA 1Z 7.2MM')).toBe(true);
+    expect(pareceCodigo('Cadena Cubana')).toBe(false);
+    expect(pareceCodigo('CADENA CUBANA')).toBe(false);
+    expect(nombreLegible('CA AM CUBANA 60.5', 'Cadenas')).toBe('Cadena Cubana 60.5 cm');
+    expect(nombreLegible('AN BL PROMESA CLARA 1Z 7.2MM', 'Anillos')).toBe('Anillo Promesa Clara 7.2 mm');
+  });
+  it('siempre el nombre PÚBLICO (nunca el NOEM); el provisional de Aronium se vuelve legible', () => {
+    expect(nombreParaImagen({ nombre: 'Cadena Cubana 60.5 cm', categoria: 'Cadenas', nombrePublicoPendiente: false })).toBe('Cadena Cubana 60.5 cm');
+    expect(nombreParaImagen({ nombre: 'CA AM CUBANA 60.5', categoria: 'Cadenas', nombrePublicoPendiente: true })).toBe('Cadena Cubana 60.5 cm');
+    expect(nombreParaImagen({ nombre: 'CADENA CUBANA', categoria: 'Cadenas', nombrePublicoPendiente: false })).toBe('Cadena Cubana');
+  });
+  it('etiqueta: color de oro y talla', () => {
+    expect(datosImagen(CASOS[2].p, CASOS[2].v)).toEqual({ nombre: 'Anillo Promesa Clara', etiqueta: 'Blanco · Talla 7', precio: '$489' });
+  });
+  it('renglones: hasta 2 con "…"', () => {
+    const r = renglones(s => s.length, 'uno dos tres cuatro cinco seis siete', 10, 2);
+    expect(r).toHaveLength(2);
+    expect(r[0]).toBe('uno dos');
+    expect(r[1].endsWith('…')).toBe(true);
+    expect(recortarRenglon(s => s.length, 'uno', 8)).toBe('uno');
+  });
+});
 
-  it.each(CASOS)('$caso: nombre, precio e isotipo dentro del 80% central; la pieza completa', ({ p, v, foto: f }) => {
-    const L = lienzo();
-    const d = datosImagen(p, v);
-    const r = dibujarImagen(L.x, d, f, iso);
-    expect(dentroDel80(r.nombre)).toBe(true);
-    expect(dentroDel80(r.precio)).toBe(true);
-    expect(dentroDel80(r.isotipo!)).toBe(true);
-    // El precio es el más grande de la franja y es el de etiqueta, sin cambios.
-    const precio = L.textos.find(t => t.t === d.precio)!;
-    expect(precio.font).toMatch(/70px Cinzel/);
-    expect(d.precio).toBe(`$${p.precioEtiqueta.toLocaleString('en-US')}.00 MXN`);
-    // Nombre en un renglón ("…" si no cabe).
-    const nombre = L.textos.find(t => /42px Cinzel/.test(t.font))!;
-    expect(nombre.t === p.nombre || nombre.t.endsWith('…')).toBe(true);
-    // Sin descripción ni etiquetas "CATEGORÍA / CÓDIGO".
-    expect(L.textos.some(t => /CATEGOR|CÓDIGO|COLOR DE ORO/.test(t.t))).toBe(false);
-    // Foto completa (contain) dentro del área de arriba; sin foto, "Sin foto".
-    if (f) {
-      const [, fx, fy, fw, fh] = L.dibujos[0] as number[];
-      expect(fx).toBeGreaterThanOrEqual(0);
-      expect(fy).toBeGreaterThanOrEqual(0);
-      expect(fx + fw).toBeLessThanOrEqual(LADO + 0.5);
-      expect(fy + fh).toBeLessThanOrEqual(ALTO_FOTO + 0.5);
-      expect(fw / fh).toBeCloseTo(f.width / f.height, 5);
-    } else {
-      expect(L.textos.some(t => t.t === 'Sin foto')).toBe(true);
+describe('la foto a sangre', () => {
+  const area = { x: 0, y: 0, w: LADO, h: ALTO_FOTO };
+  it.each([[1200, 900], [1080, 1080], [1600, 1000]])('foto %ix%i: la cubre toda (sin bordes)', (w, h) => {
+    const c = aSangre(w, h, area);
+    expect(c.x).toBeLessThanOrEqual(0);
+    expect(c.y).toBeLessThanOrEqual(0);
+    expect(c.x + c.w).toBeGreaterThanOrEqual(LADO);
+    expect(c.y + c.h).toBeGreaterThanOrEqual(ALTO_FOTO);
+  });
+  it('foto muy vertical u horizontal: recorta a lo más 15% por lado (la pieza no se corta)', () => {
+    for (const [w, h] of [[900, 2000], [3000, 800]]) {
+      const c = aSangre(w, h, area);
+      expect(Math.max(0, -c.x) / c.w).toBeLessThanOrEqual(0.15 + 1e-9);
+      expect(Math.max(0, -c.y) / c.h).toBeLessThanOrEqual(0.15 + 1e-9);
+      expect(c.w).toBeGreaterThanOrEqual(encajar(w, h, area).w - 1e-9);
     }
   });
+});
 
-  it('nombre largo: un renglón con …; talla en el detalle; código chico', () => {
-    expect(datosImagen(CASOS[2].p, CASOS[2].v)).toEqual({ nombre: 'Anillo Promesa Clara', detalle: 'Blanco · Zirconia blanca · Talla 7', codigo: 'ANIR2611180001XP', precio: '$489.00 MXN' });
+describe('imagen 1080 x 1080', () => {
+  it.each(CASOS)('$caso: nada a menos de 60 px de la orilla; nombre arriba, etiqueta y precio abajo', ({ p, v, f }) => {
     const L = lienzo();
-    dibujarImagen(L.x, datosImagen(CASOS[1].p, null), CASOS[1].foto, iso);
-    const n = L.textos.find(t => /42px Cinzel/.test(t.font))!;
-    expect(n.t.endsWith('…')).toBe(true);
-    expect(n.t.length * 42 * 0.62).toBeLessThanOrEqual(LADO - 2 * MARGEN_SEGURO);
-    expect(L.textos.find(t => t.t === 'COLX001234567XP')?.font).toMatch(/20px/);
+    const d = datosImagen(p, v);
+    const r = dibujarImagen(L.x, d, f, iso, '#eee');
+    for (const c of [r.nombre, r.precio, r.isotipo!, ...(r.etiqueta ? [r.etiqueta] : [])]) expect(lejosDeLaOrilla(c)).toBe(true);
+    // Isotipo arriba a la derecha, 60–70 px.
+    expect(r.isotipo!.h).toBeGreaterThanOrEqual(60);
+    expect(r.isotipo!.h).toBeLessThanOrEqual(70);
+    expect(r.isotipo!.y).toBeLessThan(ALTO_FOTO / 4);
+    // Franja: nombre arriba con 48 px; al menos 20 px entre nombre y etiqueta.
+    expect(r.nombre.y).toBe(ALTO_FOTO + MARGEN_ARRIBA);
+    expect(r.nombre.x).toBe(MARGEN_LADO);
+    if (r.etiqueta) expect(r.etiqueta.y - (r.nombre.y + r.nombre.h)).toBeGreaterThanOrEqual(20);
+    // Precio a la derecha, alineado abajo con la etiqueta; Cinzel 72; sin "MXN" ni código.
+    expect(r.precio.x + r.precio.w).toBeCloseTo(LADO - MARGEN_LADO, 5);
+    if (r.etiqueta) expect(r.precio.y + r.precio.h).toBe(r.etiqueta.y + r.etiqueta.h);
+    expect(L.textos.find(t => t.t === d.precio)!.font).toMatch(/700 72px Cinzel/);
+    expect(L.textos.some(t => /MXN|CATEGOR|MWF|ANI/.test(t.t))).toBe(false);
+    // Nombre en Poppins SemiBold 40, máximo 2 renglones.
+    expect(r.renglonesNombre.length).toBeLessThanOrEqual(2);
+    expect(L.textos.filter(t => /600 40px Poppins/.test(t.font))).toHaveLength(r.renglonesNombre.length);
+    // Con foto: llena al menos uno de los dos lados del área (lo demás es el color de su orilla).
+    if (f) expect(r.foto!.w >= LADO - 1 || r.foto!.h >= ALTO_FOTO - 1).toBe(true); else expect(L.textos.some(t => t.t === 'Sin foto')).toBe(true);
   });
-
-  it('encajar: contain y centrado', () => {
-    expect(encajar(2000, 1000, { x: 0, y: 0, w: 1000, h: 800 })).toEqual({ x: 0, y: 150, w: 1000, h: 500 });
+  it('el nombre largo usa 2 renglones', () => {
+    const L = lienzo();
+    const r = dibujarImagen(L.x, datosImagen(CASOS[1].p, null), CASOS[1].f, iso);
+    expect(r.renglonesNombre).toHaveLength(2);
   });
-
-  it('recortar renglón y nombre del archivo', () => {
-    expect(recortarRenglon(s => s.length, 'uno dos tres', 8)).toBe('uno dos…');
-    expect(recortarRenglon(s => s.length, 'uno', 8)).toBe('uno');
+  it('nombre del archivo sin acentos ni espacios', () => {
     expect(nombreArchivo({ codigo: 'ANI 01', nombre: 'x' }, { color: 'Azul Marino', talla: 'Ñ' })).toBe('mw-ani-01-azul-marino-n.jpg');
   });
 });
