@@ -7,8 +7,9 @@ import { escribirEnCatalogoPublico } from '../pagina/catalogoPublico';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_MOVIMIENTOS_STOCK, idMovimiento, nuevoMovimiento } from '../stock/modelo';
 import type { PerfilUsuario } from '../sesion/perfil';
-import type { Producto } from '../pagina/producto';
-import { cambiosProducto, productoNuevo, type FilaAronium } from './aronium';
+import { etiquetaVariante as etiquetaVariantePagina, type Producto } from '../pagina/producto';
+import { cambiosProducto, productoNuevo, type AccionAnillo, type FilaAronium } from './aronium';
+import { datosDeCodigo } from '../pagina/codigoProducto';
 import { cambiosDocumento, documentoNuevo, etiquetaVariante, type AccionMachote } from './machote';
 
 /** Lo que se va a escribir, ya con las dudas de "parecidos" resueltas. */
@@ -16,6 +17,43 @@ export interface Decision {
   fila: FilaAronium;
   /** null = producto nuevo. */
   producto: Producto | null;
+}
+
+/** Un anillo con sus tallas (ver armarAnillo), con el precio ya elegido. */
+export interface DecisionAnillo {
+  anillo: AccionAnillo;
+  precio: number;
+}
+
+export type DecisionCarga = Decision | DecisionAnillo;
+
+/** Como lo muestran tickets y movimientos (etiquetaVariante de la página). */
+const etiquetaMov = (v: { color: string; talla: string }) => { const e = etiquetaVariantePagina(v); return e === 'Única' ? '' : e; };
+
+/** La escritura de un anillo: nuevo (una variante por talla) o actualizado talla por talla. */
+function escrituraAnillo(
+  { anillo: a, precio }: DecisionAnillo, id: string, actual: Record<string, unknown> | null, fecha: string, por: string, origen: string
+): { doc: Record<string, unknown>; movs: Record<string, unknown>[] } {
+  const minimo = a.filas.find(f => f.stockMinimo !== null)?.stockMinimo ?? null;
+  const fila: FilaAronium = { ...a.filas[0], nombre: a.nombre, codigo: a.base, precio, stockMinimo: minimo, cantidad: a.variantes.reduce((s, v) => s + v.stock, 0) };
+  const variantes = a.variantes.map(v => ({ ...v }));
+  const disponible = variantes.some(v => v.stock > 0);
+  const mov = (v: (typeof variantes)[number], antes: number, nueva: boolean) => nuevoMovimiento({
+    productoId: id, varianteId: v.id, producto: a.producto?.nombre ?? a.nombre, variante: etiquetaMov(v), codigo: v.codigo ?? a.base,
+    tipo: nueva ? 'entrada' : 'ajuste', cantidad: v.stock - antes, antes, despues: v.stock, ...(nueva ? {} : { motivo: 'Conteo físico' }),
+    nota: 'Carga masiva de inventario', por, fecha
+  }) as unknown as Record<string, unknown>;
+  if (!a.producto) {
+    const d = productoNuevo(id, variantes[0]?.id ?? '', fila, fecha, por, origen);
+    if (!d.categoria) d.categoria = datosDeCodigo(a.base).categoria ?? '';
+    return { doc: { ...d, variantes, disponible }, movs: variantes.filter(v => v.stock > 0).map(v => mov(v, 0, true)) };
+  }
+  const antes = new Map(a.producto.variantes.map(v => [v.id, v.stock]));
+  const cambio: Record<string, unknown> = { ...cambiosProducto(actual ?? {}, fila, fecha, por, origen), variantes, disponible };
+  // Solo se recuerda el código de Aronium si el producto no tiene la base como código.
+  if (String(actual?.codigo ?? a.producto.codigo).trim().toUpperCase() === a.base) delete cambio.codigoAronium;
+  const movs = variantes.filter(v => (antes.get(v.id) ?? 0) !== v.stock).map(v => mov(v, antes.get(v.id) ?? 0, !antes.has(v.id)));
+  return { doc: cambio, movs };
 }
 
 /** Productos por lote (cada uno = 1–2 escrituras, +1 con catálogo público; el límite es 500). */
@@ -40,7 +78,7 @@ export function motivoError(e: unknown): { motivo: string; detener: boolean } {
 
 export async function aplicarImportacion(
   db: Firestore,
-  decisiones: Decision[],
+  decisiones: DecisionCarga[],
   perfil: PerfilUsuario,
   equipo: string,
   alAvanzar: (a: Avance) => void = () => {}
@@ -55,7 +93,15 @@ export async function aplicarImportacion(
   const nuevoId = () => `prod-${reloj++}`;
 
   // Arma todas las escrituras antes de empezar, para revisar el tamaño del resumen.
-  const escrituras: Escritura[] = decisiones.map(({ fila, producto }) => {
+  const escrituras: Escritura[] = decisiones.map(d0 => {
+    if ('anillo' in d0) {
+      const p = d0.anillo.producto;
+      const id = p ? p.id : nuevoId();
+      const actual = p ? resumen.get(p.id) ?? (p as unknown as Record<string, unknown>) : null;
+      const e = escrituraAnillo(d0, id, actual, fecha, perfil.nombre, origen);
+      return { id, nuevo: !p, doc: e.doc, resumen: productoLigero(p ? { ...actual, ...e.doc, id } : e.doc), movs: e.movs };
+    }
+    const { fila, producto } = d0;
     if (!producto) {
       const id = nuevoId();
       const d = productoNuevo(id, `v-${reloj}-${Math.random().toString(36).slice(2, 6)}`, fila, fecha, perfil.nombre, origen);

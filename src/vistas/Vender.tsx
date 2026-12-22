@@ -72,6 +72,8 @@ import { CambioFisicoModal, CambiosAbiertosModal, GarantiaModal, TicketPresupues
 import { nombrePestana, tieneAlgo, useVentasAbiertas, type VentaAbierta } from '../venta/ventasAbiertas';
 import { PILOTO } from '../piloto';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { AvisoFaltaTalla } from './AvisoFaltaTalla';
+import { tallaFaltante, type TallaFaltante } from '../pagina/codigoTalla';
 import { BotonBuscarPorFoto } from './BuscarPorFoto';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { garantiaParaCliente, repartirGarantias } from '../venta/garantias';
@@ -821,6 +823,8 @@ function BuscadorProductos({
   // Artículo nuevo desde la caja (con el código que no se encontró, si lo hay).
   const [alta, setAlta] = useState<string | null>(null);
   const [noEncontrado, setNoEncontrado] = useState<string | null>(null);
+  // Código de anillo con una talla que no está dada de alta.
+  const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
   const puedeAlta = puedeAltaDesdeCaja(perfil);
   const entrada = useRef<HTMLInputElement>(null);
 
@@ -861,8 +865,13 @@ function BuscadorProductos({
     e.preventDefault();
     if (usuarioDeTarjeta(q) && onTarjeta) { onTarjeta(q); setQ(''); entrada.current?.focus(); return; }
     const exacto = buscarPorCodigo(productos, q);
+    const falta = exacto ? null : tallaFaltante(productos, q);
+    setFaltaTalla(falta);
     if (exacto) {
       tomar(exacto.producto, exacto.varianteId);
+      setQ('');
+    } else if (falta) {
+      sonar('advertencia');
       setQ('');
     } else if (resultados.length === 1) {
       tomar(resultados[0]);
@@ -879,8 +888,13 @@ function BuscadorProductos({
   function alEscanear(texto: string) {
     if (usuarioDeTarjeta(texto) && onTarjeta) { onTarjeta(texto); setQ(''); return; }
     const exacto = buscarPorCodigo(productos, limpiarCodigo(texto));
+    const falta = exacto ? null : tallaFaltante(productos, limpiarCodigo(texto));
+    setFaltaTalla(falta);
     if (exacto) {
       tomar(exacto.producto, exacto.varianteId);
+      setQ('');
+    } else if (falta) {
+      sonar('advertencia');
       setQ('');
     } else {
       sonar('error');
@@ -900,7 +914,7 @@ function BuscadorProductos({
           type="search"
           placeholder="Busca por nombre o código, o escanea la etiqueta"
           value={q}
-          onChange={e => { setQ(e.target.value); setSinExistencia(null); setNoEncontrado(null); }}
+          onChange={e => { setQ(e.target.value); setSinExistencia(null); setNoEncontrado(null); setFaltaTalla(null); }}
           aria-label="Buscar producto"
           autoFocus
         />
@@ -911,6 +925,7 @@ function BuscadorProductos({
         </button>
         {puedeAlta && <button type="button" className="btn" onClick={() => setAlta('')}>+ Artículo nuevo</button>}
       </form>
+      {faltaTalla && <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => { setFaltaTalla(null); entrada.current?.focus(); }} />}
       {noEncontrado && (
         <div className="aviso-sin-stock" role="alert">
           <p><strong>No se encontró</strong> "{noEncontrado}" en el inventario.{puedeAlta ? ' ¿Es un artículo nuevo?' : ' Revisa el código o búscalo por nombre.'}</p>

@@ -18,11 +18,16 @@
 //   color/piedra + talla.
 // - Si hay cualquier error en el archivo no se importa nada: se dice qué
 //   renglón corregir.
+// - Anillos con la talla en el código ("ANIX001258088#8XP" en "Código del
+//   producto"): se juntan por su base en un producto con una variante por
+//   talla (talla y código de la variante salen del código). Si sus tallas
+//   traen precios distintos, Admin elige uno antes de guardar.
 import type { Celda, Hoja } from '../exportar/xlsx';
 import type { ValorLeido } from '../exportar/leerXlsx';
 import { CATEGORIAS, COLORES_ORO, MATERIALES, descuentoSugerido } from '../pagina/opciones';
 import type { Material, Producto, VarianteProducto } from '../pagina/producto';
 import { quitarPrefijoAim } from '../pagina/codigoProducto';
+import { leerCodigoTalla, mismaTalla, nombreSinTalla, productosDelAnillo, variantesConTalla } from '../pagina/codigoTalla';
 
 /** Columnas del machote, en orden. `*` = obligatoria. */
 export const COLUMNAS_MACHOTE = [
@@ -62,6 +67,10 @@ export interface ProductoMachote {
   variantes: VarianteMachote[];
   /** Primer renglón del producto (para los avisos). */
   renglon: number;
+  /** Anillo con tallas en el código cuyos renglones traen precios distintos: Admin elige (se pone en `precio`). */
+  precios?: number[];
+  /** Admin ya eligió el precio (de `precios`). */
+  precioElegido?: boolean;
 }
 
 const sinAcentos = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -185,8 +194,12 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     const dato = (c: Clave) => { const i = col.get(c); return i === undefined ? '' : txt(f[i]); };
     if (COLUMNAS_MACHOTE.every(c => !dato(c.clave))) return; // renglón vacío
     const r = `Renglón ${renglon}`;
-    const codigo = quitarPrefijoAim(dato('codigo'));
-    if (!codigo) { errores.push(`${r}: falta el código del producto.`); return; }
+    const codigoLeido = quitarPrefijoAim(dato('codigo'));
+    if (!codigoLeido) { errores.push(`${r}: falta el código del producto.`); return; }
+    // Anillo con la talla en el código: el producto es la base y la talla es la variante.
+    const ct = leerCodigoTalla(codigoLeido);
+    const codigo = ct ? ct.base : codigoLeido;
+    if (ct && dato('talla') && !mismaTalla(dato('talla'), ct.talla)) errores.push(`${r}: el código ${ct.codigo} es de talla ${ct.talla}, pero la columna Talla dice ${dato('talla')}.`);
     if (/^EJEMPLO/i.test(codigo)) { errores.push(`${r}: es un renglón de ejemplo. Bórralo antes de subir el archivo.`); return; }
     if (/^\d+(\.\d+)?E[+-]?\d+$/i.test(codigo)) { errores.push(`${r}: el código "${codigo}" lo dañó Excel. Escríbelo otra vez como texto.`); return; }
 
@@ -206,15 +219,19 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
     if (existencia === null) errores.push(`${r}: falta la existencia.`);
     else if (!(Number.isInteger(existencia) && existencia >= 0)) errores.push(`${r}: la existencia "${dato('existencia')}" debe ser un número entero, 0 o más.`);
 
-    const variante: VarianteMachote = { renglon, color: dato('color'), talla: dato('talla'), existencia: existencia && existencia > 0 ? existencia : 0, codigo: quitarPrefijoAim(dato('codigoVariante')) };
+    const variante: VarianteMachote = {
+      renglon, color: dato('color'), talla: dato('talla') || ct?.talla || '', existencia: existencia && existencia > 0 ? existencia : 0,
+      codigo: quitarPrefijoAim(dato('codigoVariante')) || ct?.codigo || ''
+    };
     if (variante.codigo) {
       const antes = codigosVariante.get(clave(variante.codigo));
       if (antes) errores.push(`${r}: el código de variante "${variante.codigo}" ya está en el renglón ${antes}.`);
       else codigosVariante.set(clave(variante.codigo), renglon);
     }
 
+    const sinTalla = (n: string) => (ct && n ? nombreSinTalla([n], [ct.talla]) : n);
     const datos = {
-      nombre: dato('nombre'), nombreNoem: dato('nombreNoem'), descripcion: dato('descripcion'), material: material ?? '', categoria: categoria ?? '', colorOro: colorOro ?? '',
+      nombre: sinTalla(dato('nombre')), nombreNoem: sinTalla(dato('nombreNoem')), descripcion: dato('descripcion'), material: material ?? '', categoria: categoria ?? '', colorOro: colorOro ?? '',
       precio: precio !== null && precio > 0 ? precio : null, descuento: descuento !== null && descuento >= 0 && descuento <= 100 ? descuento : null, mostrar: mostrar ?? null
     };
     const ya = porCodigo.get(clave(codigo));
@@ -230,12 +247,17 @@ export function leerMachote(filas: (ValorLeido | string)[][]): { productos: Prod
       const v = datos[k];
       if (v === '' || v === null) return;
       if (ya[k] === '' || ya[k] === null) { (ya as unknown as Record<string, unknown>)[k] = v; return; }
+      // Tallas del mismo anillo con otro precio: se avisa y Admin elige (no es error).
+      if (ct && k === 'precio' && typeof v === 'number' && v !== ya.precio) {
+        ya.precios = [...new Set([...(ya.precios ?? [ya.precio as number]), v])].sort((a, b) => a - b);
+        return;
+      }
       if (typeof v === 'string' ? clave(v) !== clave(String(ya[k])) : v !== ya[k]) distintos.push(titulo);
     };
     mismo('nombre', 'nombre'); mismo('nombreNoem', 'nombre NOEM'); mismo('descripcion', 'descripción'); mismo('material', 'material'); mismo('categoria', 'categoría');
     mismo('colorOro', 'color de oro'); mismo('precio', 'precio'); mismo('descuento', 'descuento'); mismo('mostrar', 'mostrar en catálogo');
     if (distintos.length) errores.push(`${r}: el producto ${codigo} tiene otro ${distintos.join(', ')} que en el renglón ${ya.renglon}. Debe ser igual (o déjalo vacío).`);
-    const repetida = ya.variantes.find(v => clave(v.color) === clave(variante.color) && clave(v.talla) === clave(variante.talla));
+    const repetida = ya.variantes.find(v => clave(v.color) === clave(variante.color) && (clave(v.talla) === clave(variante.talla) || mismaTalla(v.talla, variante.talla)));
     if (repetida) errores.push(`${r}: la variante ${etiquetaVariante(variante)} del producto ${codigo} ya está en el renglón ${repetida.renglon}.`);
     ya.variantes.push(variante);
   });
@@ -270,7 +292,14 @@ export function planearMachote(productos: ProductoMachote[], catalogo: Producto[
   const acciones: AccionMachote[] = [];
   for (const p of productos) {
     const r = `Renglón ${p.renglon} (${p.codigo})`;
-    const encontrados = porCodigo.get(clave(p.codigo)) ?? [];
+    let encontrados = porCodigo.get(clave(p.codigo)) ?? [];
+    // Anillo con tallas en el código: también el que ya tiene esas tallas (o está separado por talla).
+    if (p.variantes.some(v => leerCodigoTalla(v.codigo))) {
+      const del = productosDelAnillo(catalogo, clave(p.codigo));
+      if (del.length > 1) { errores.push(`${r}: este anillo está separado en BRILLO en ${del.length} productos (${del.map(x => x.codigo).join(', ')}). Júntalos en Inventario → Juntar tallas y vuelve a subir el archivo.`); continue; }
+      if (!encontrados.length && del.length) encontrados = del;
+    }
+    if (p.precios && p.precios.length > 1 && !p.precioElegido) { errores.push(`${r}: sus tallas traen precios distintos (${p.precios.map(x => `$${x}`).join(', ')}); elige uno.`); continue; }
     if (encontrados.length > 1) { errores.push(`${r}: en BRILLO hay ${encontrados.length} productos con ese código (${encontrados.map(x => x.nombre).join(', ')}). Corrígelo en Productos antes de subirlo.`); continue; }
     const actual = encontrados[0];
     for (const v of p.variantes) {
@@ -291,12 +320,15 @@ export function planearMachote(productos: ProductoMachote[], catalogo: Producto[
     if (p.precio !== null && r2(p.precio) !== r2(actual.precioEtiqueta)) cambios.push(`precio $${actual.precioEtiqueta} → $${p.precio}`);
     if (p.descuento !== null && p.descuento !== actual.descuento) cambios.push(`descuento ${actual.descuento}% → ${p.descuento}%`);
     if (p.nombreNoem && p.nombreNoem !== (actual.nombreNoem ?? '')) cambios.push(`NOEM ${actual.nombreNoem ? `"${actual.nombreNoem}"` : '(vacío)'} → "${p.nombreNoem}"`);
-    let variantes = actual.variantes.map(v => ({ ...v }));
+    let variantes = variantesConTalla(actual);
     const tocadas = new Set<string>();
     for (const v of p.variantes) {
-      const existe = variantes.find(x => !tocadas.has(x.id) && ((v.codigo && x.codigo && clave(x.codigo) === clave(v.codigo)) || (clave(x.color) === clave(v.color) && clave(x.talla) === clave(v.talla))));
+      const existe = variantes.find(x => !tocadas.has(x.id) && v.codigo && x.codigo && clave(x.codigo) === clave(v.codigo))
+        ?? variantes.find(x => !tocadas.has(x.id) && clave(x.color) === clave(v.color) && (clave(x.talla) === clave(v.talla) || mismaTalla(x.talla, v.talla)));
       if (existe) {
         tocadas.add(existe.id);
+        const original = actual.variantes.find(x => x.id === existe.id);
+        if (original && (original.talla !== existe.talla || (original.codigo ?? '') !== (existe.codigo ?? ''))) cambios.push(`${etiquetaVariante(existe)}: talla del código`);
         if (existe.stock !== v.existencia) cambios.push(`${etiquetaVariante(existe)}: ${existe.stock} → ${v.existencia}`);
         existe.stock = v.existencia;
         if (v.codigo && !existe.codigo) { existe.codigo = v.codigo; cambios.push(`${etiquetaVariante(existe)}: código ${v.codigo}`); }
@@ -308,7 +340,7 @@ export function planearMachote(productos: ProductoMachote[], catalogo: Producto[
       }
     }
     // La variante "única" (sin color ni talla) que tenía antes, si ahora llegan variantes con nombre.
-    const sola = actual.variantes.length === 1 && !actual.variantes[0].color && !actual.variantes[0].talla ? actual.variantes[0] : null;
+    const sola = actual.variantes.length === 1 && !variantes[0].color && !variantes[0].talla ? variantes[0] : null;
     if (sola && !tocadas.has(sola.id) && p.variantes.every(v => v.color || v.talla)) {
       if (sola.stock === 0) {
         variantes = variantes.filter(v => v.id !== sola.id);

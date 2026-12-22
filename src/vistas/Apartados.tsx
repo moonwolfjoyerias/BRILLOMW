@@ -4,6 +4,8 @@
 import { precioEtiquetaPieza } from '../apartados/precioEtiqueta';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { sonar } from '../caja/sonidos';
+import { AvisoFaltaTalla } from './AvisoFaltaTalla';
+import type { TallaFaltante } from '../pagina/codigoTalla';
 import { resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA } from '../apartados/escanear';
 import { CreditosApartados } from './CorreccionesApartados';
 import { Miniatura } from './Miniatura';
@@ -767,6 +769,7 @@ function NuevaVentana({
   const [varianteId, setVarianteId] = useState('');
   const [precio, setPrecio] = useState('');
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
+  const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
 
   const sugerencias = persona ? [] : buscarPersonas(personas, nombre, 6);
@@ -803,6 +806,7 @@ function NuevaVentana({
   function alEscanearPieza(texto: string) {
     if (!texto.trim()) return;
     const r = resolverCodigoApartado(productos, texto);
+    setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
     if (r.tipo === 'encontrado') {
       elegirProducto(r.producto.id);
       if (r.varianteId) setVarianteId(r.varianteId);
@@ -811,7 +815,10 @@ function NuevaVentana({
       return;
     }
     sonar('error');
-    if (r.tipo === 'sin_existencia') {
+    if (r.tipo === 'falta_talla') {
+      setQProducto('');
+      setAvisoCodigo(null);
+    } else if (r.tipo === 'sin_existencia') {
       setQProducto('');
       setAvisoCodigo(TEXTO_SIN_EXISTENCIA);
     } else {
@@ -921,6 +928,7 @@ function NuevaVentana({
         </div>
       </div>
       {avisoCodigo && <p className="error" role="alert">{avisoCodigo}</p>}
+      {faltaTalla && <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => setFaltaTalla(null)} />}
       <select value={productoId} onChange={e => elegirProducto(e.target.value)} aria-label="Producto">
         <option value="">Selecciona un producto…</option>
         {producto && !disponibles.includes(producto) && <option value={producto.id}>{producto.nombre}</option>}

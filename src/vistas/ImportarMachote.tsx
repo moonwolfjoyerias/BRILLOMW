@@ -10,6 +10,7 @@ import { nuevoIdVariante } from '../pagina/edicion';
 import { descargarXlsx } from '../exportar/xlsx';
 import { leerLibroXlsx } from '../exportar/leerXlsx';
 import { leerCsv } from '../importar/aronium';
+import { leerTextoArchivo } from '../importar/codificacion';
 import { aplicarMachote, type Avance } from '../importar/aplicar';
 import { esMachote, hojasMachote, leerMachote, planearMachote, type ProductoMachote } from '../importar/machote';
 import { AccionesModal, MarcoModal } from './Modal';
@@ -24,7 +25,8 @@ async function renglonesDe(f: File): Promise<(string | number | null)[][]> {
     const hojas = await leerLibroXlsx(await f.arrayBuffer());
     return (hojas.find(h => /inventario/i.test(h.nombre) && esMachote(h.filas)) ?? hojas.find(h => esMachote(h.filas)) ?? hojas[0])?.filas ?? [];
   }
-  return leerCsv(await f.text());
+  // CSV en UTF-8 o Windows-1252 (acentos y Ñ), se detecta solo.
+  return leerCsv(await leerTextoArchivo(f));
 }
 
 export function ModalMachote({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; onCerrar: () => void; pestanas: ReactNode }) {
@@ -35,10 +37,12 @@ export function ModalMachote({ perfil, onCerrar, pestanas }: { perfil: PerfilUsu
   const [error, setError] = useState<string | null>(null);
   const [avance, setAvance] = useState<Avance | null>(null);
   const [resultado, setResultado] = useState<string | null>(null);
+  /** Precio elegido de cada anillo cuyas tallas traen precios distintos (por código). */
+  const [precios, setPrecios] = useState<Record<string, number>>({});
   const enviando = avance !== null && resultado === null && error === null;
 
   async function leer(f: File | undefined) {
-    setError(null); setProductos(null); setErroresArchivo([]); setResultado(null); setAvance(null);
+    setError(null); setProductos(null); setErroresArchivo([]); setResultado(null); setAvance(null); setPrecios({});
     if (!f) return;
     setArchivo(f.name);
     try {
@@ -51,7 +55,10 @@ export function ModalMachote({ perfil, onCerrar, pestanas }: { perfil: PerfilUsu
   }
 
   // Ids de variantes nuevas: se fijan al leer el archivo (no cambian al volver a pintar).
-  const plan = useMemo(() => (productos && catalogo.estado === 'listo' ? planearMachote(productos, catalogo.productos, nuevoIdVariante) : null), [productos, catalogo]);
+  const porElegir = (productos ?? []).filter(p => p.precios && p.precios.length > 1 && precios[p.codigo] === undefined);
+  const conPrecio = useMemo(() => productos?.map(p => (p.precios && precios[p.codigo] !== undefined ? { ...p, precio: precios[p.codigo], precioElegido: true } : p)) ?? null, [productos, precios]);
+  const plan = useMemo(() => (conPrecio && !porElegir.length && catalogo.estado === 'listo' ? planearMachote(conPrecio, catalogo.productos, nuevoIdVariante) : null), [conPrecio, porElegir.length, catalogo]);
+  const pendientePrecio = erroresArchivo.length ? null : porElegir[0];
   const errores = [...erroresArchivo, ...(plan?.errores ?? [])];
   const cuenta = { nuevo: 0, actualizar: 0, igual: 0 };
   plan?.acciones.forEach(a => cuenta[a.tipo]++);
@@ -94,6 +101,20 @@ export function ModalMachote({ perfil, onCerrar, pestanas }: { perfil: PerfilUsu
           <p><strong>Corrige el archivo y vuelve a subirlo</strong> (no se guardó nada):</p>
           <ul>{errores.slice(0, 50).map((e, i) => <li key={i}>{e}</li>)}</ul>
           {errores.length > 50 && <p>…y {errores.length - 50} más.</p>}
+        </div>
+      )}
+
+      {pendientePrecio && !resultado && (
+        <div className="tarjeta parecido">
+          <p><strong>Las tallas de este anillo traen precios distintos.</strong> <span className="muted small">({porElegir.length} por revisar)</span></p>
+          <p><strong>{pendientePrecio.nombre}</strong> · <code>{pendientePrecio.codigo}</code> · tallas {pendientePrecio.variantes.map(v => v.talla).join(', ')}</p>
+          {pendientePrecio.precios!.map(pr => (
+            <div key={pr} className="fila-parecido">
+              <span>${pr.toLocaleString('es-MX')}</span>
+              <button className="btn primario" onClick={() => setPrecios(x => ({ ...x, [pendientePrecio.codigo]: pr }))}>Usar ${pr.toLocaleString('es-MX')}</button>
+            </div>
+          ))}
+          <p className="muted small">Un anillo tiene un solo precio para todas sus tallas. No se guarda nada hasta que elijas.</p>
         </div>
       )}
 

@@ -7,6 +7,8 @@
 //   del producto (sin fotosIds), para que Catálogo, Productos y la página las vean.
 // - "Recuperar fotos de duplicados": copia las fotos de los respaldos a los
 //   productos que se quedaron sin fotos al resolver un duplicado.
+// - "Juntar tallas": anillos separados en un producto por talla
+//   ("ANIX…#7XP", "ANIX…#8XP") se juntan en uno con una variante por talla.
 // - "Regenerar catálogo público": arma catalogoPublico desde productos (lo
 //   crea si no existe), igual que el botón de la página.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -21,6 +23,9 @@ import type { Producto } from '../pagina/producto';
 import { olvidarFotos } from '../pagina/fotosProducto';
 import { buscarFotosDentro, repararFotos, type FotosPorReparar, type ResultadoReparacion } from '../pagina/repararFotos';
 import { AccionesModal, MarcoModal } from './Modal';
+import { fotosDe, gruposTallas, planJuntar, type GrupoTallas } from '../pagina/juntarTallas';
+import { juntarTallas } from '../pagina/tallas';
+import { etiquetaVariante } from '../pagina/producto';
 
 // ------------------------------------------------------------ estado compartido
 
@@ -36,8 +41,10 @@ interface Estado {
   recuperar: boolean;
   /** El modal de reparar fotos está abierto. */
   reparar: boolean;
+  /** El modal de juntar tallas está abierto. */
+  tallas: boolean;
 }
-let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false };
+let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false, tallas: false };
 const oyentes = new Set<() => void>();
 const cambiar = (c: Partial<Estado>) => { estado = { ...estado, ...c }; oyentes.forEach(f => f()); };
 const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
@@ -45,6 +52,7 @@ const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () =>
 export const abrirDuplicados = () => cambiar({ duplicados: true });
 export const abrirRecuperarFotos = () => cambiar({ recuperar: true });
 export const abrirRepararFotos = () => cambiar({ reparar: true });
+export const abrirJuntarTallas = () => cambiar({ tallas: true });
 
 /** Corre la revisión completa. `abrirSiHay`: al terminar, abre el modal si hay duplicados. */
 export async function correrRevision(abrirSiHay = true): Promise<void> {
@@ -111,6 +119,7 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
       {e.duplicados && <ModalDuplicados perfil={perfil} onCerrar={() => cambiar({ duplicados: false })} />}
       {e.recuperar && <ModalRecuperarFotos perfil={perfil} onCerrar={() => cambiar({ recuperar: false })} />}
       {e.reparar && <ModalRepararFotos perfil={perfil} onCerrar={() => cambiar({ reparar: false })} />}
+      {e.tallas && <ModalJuntarTallas perfil={perfil} onCerrar={() => cambiar({ tallas: false })} />}
     </>
   );
 }
@@ -123,10 +132,99 @@ export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
     <>
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRevision()}>{e.corriendo ? 'Revisando índice…' : 'Revisar índice del catálogo'}</button>
       <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
+      <button className="btn" onClick={abrirJuntarTallas}>Juntar tallas</button>
       <button className="btn" onClick={abrirRepararFotos}>Reparar fotos que no se ven</button>
       <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRegenerarPublico()}>Regenerar catálogo público</button>
     </>
+  );
+}
+
+// ------------------------------------------------------------ juntar tallas
+
+export function ModalJuntarTallas({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
+  const catalogo = useCatalogo();
+  const grupos = useMemo(() => (catalogo.estado === 'listo' ? gruposTallas(catalogo.productos) : []), [catalogo]);
+  // Lo ya juntado (el grupo desaparece de la lista al actualizarse el catálogo).
+  const [hechos, setHechos] = useState<string[]>([]);
+  return (
+    <MarcoModal titulo="Juntar tallas" onCerrar={onCerrar} clase="modal-amplio" sinConfirmar>
+      <p className="muted small">
+        Anillos dados de alta como un producto por talla (mismo código sin "#talla", por ejemplo ANIX001258088#7XP y ANIX001258088#8XP).
+        Al juntarlos queda un solo producto con una variante por talla, con su existencia y su código. Los que se van se guardan en un respaldo
+        y se eliminan; la existencia total no cambia. Las ventas, apartados y pedidos de antes se quedan como están.
+      </p>
+      {catalogo.estado !== 'listo' ? <p className="muted">Cargando catálogo…</p>
+        : !grupos.length ? <p className={hechos.length ? 'muted small' : 'aviso-ok'}>No hay {hechos.length ? 'más ' : ''}anillos separados por talla.</p>
+          : <p className="small"><strong>{grupos.length}</strong> anillo{grupos.length === 1 ? '' : 's'} por juntar.</p>}
+      {hechos.map((t, i) => <p key={i} className="aviso-ok" role="status">{t}</p>)}
+      {grupos.map(g => <GrupoJuntar key={g.base} grupo={g} perfil={perfil} onListo={t => setHechos(h => [...h, t])} />)}
+    </MarcoModal>
+  );
+}
+
+export function GrupoJuntar({ grupo, perfil, onListo }: { grupo: GrupoTallas; perfil: PerfilUsuario; onListo?: (texto: string) => void }) {
+  const [quedaId, setQuedaId] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(null);
+  // Ids nuevos solo si dos variantes traen el mismo (la vista previa no guarda nada).
+  const plan = useMemo(() => { let n = 0; return planJuntar(grupo, quedaId, () => `v-nueva-${n++}`); }, [grupo, quedaId]);
+  const precios = [...new Set(grupo.productos.map(p => p.precioEtiqueta))];
+
+  async function juntar() {
+    setEnviando(true); setResultado(null);
+    const err = await juntarTallas(db, grupo, plan.queda.id, perfil, equipoActual()).catch((e: unknown) => `No se juntó nada: ${String((e as Error)?.message ?? e)}`);
+    setEnviando(false);
+    const texto = err ?? `Listo: "${plan.nombre}" (${plan.base}) quedó con ${plan.tallas.length} tallas y ${plan.total} pieza${plan.total === 1 ? '' : 's'}; se eliminaron ${plan.salen.length} producto${plan.salen.length === 1 ? '' : 's'} (con respaldo).`;
+    setResultado({ ok: !err, texto });
+    if (!err) onListo?.(texto);
+  }
+
+  return (
+    <section className="grupo-duplicado">
+      <h3>Anillo <code>{grupo.base}</code></h3>
+      <p className="small"><strong>Producto que queda</strong> (propuesto: el que tiene más fotos)</p>
+      <div className="duplicados-lado">
+        {grupo.productos.map(p => (
+          <label key={p.id} className={`duplicado-ficha${p.id === plan.queda.id ? ' queda' : ''}`}>
+            <span className="duplicado-elegir">
+              <input type="radio" name={`tallas-${grupo.base}`} checked={p.id === plan.queda.id} onChange={() => setQuedaId(p.id)} disabled={enviando || resultado?.ok} /> {p.id === plan.queda.id ? 'Se queda' : 'Se va'}
+            </span>
+            <dl className="datos">
+              <dt>Código</dt><dd className="mono">{p.codigo}</dd>
+              <dt>Nombre</dt><dd><strong>{p.nombre}</strong></dd>
+              <dt>Precio</dt><dd>{dinero(p.precioEtiqueta)}</dd>
+              <dt>Existencia</dt><dd>{p.variantes.map(v => `${etiquetaVariante(v)}: ${v.stock}`).join(' · ')}</dd>
+              <dt>Fotos</dt><dd>{fotosDe(p) || 'No'}</dd>
+            </dl>
+          </label>
+        ))}
+      </div>
+      <div className="tarjeta parecido">
+        <p className="small"><strong>Así queda:</strong> {plan.nombre} · código <code>{plan.base}</code> · {dinero(plan.queda.precioEtiqueta)}</p>
+        <table className="tabla">
+          <thead><tr><th>Talla</th><th>Existencia</th><th>Código</th></tr></thead>
+          <tbody>
+            {plan.tallas.map(t => (
+              <tr key={t.variante.id}><td>{etiquetaVariante(t.variante)}</td><td>{t.variante.stock}</td><td className="mono">{t.variante.codigo || '—'}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="small">Existencia total: <strong>{plan.total}</strong> (no cambia).</p>
+        <p className="small">
+          Fotos: {plan.fotosPasanDe ? `pasan ${fotosDe(plan.fotosPasanDe)} de ${plan.fotosPasanDe.codigo}` : plan.fotos ? `se quedan las ${plan.fotos} del que queda` : 'ninguno tiene fotos'}
+          {plan.salen.some(p => fotosDe(p) > 0 && p !== plan.fotosPasanDe) ? '; las de los que se van quedan en su respaldo.' : '.'}
+        </p>
+        <p className="small">Se van: {plan.salen.map(p => p.codigo).join(', ')}.</p>
+        {precios.length > 1 && <p className="aviso-sin-stock small">Los precios no son iguales ({precios.map(dinero).join(', ')}). El precio no cambia: queda el del producto que se queda.</p>}
+      </div>
+      {resultado && <p className={resultado.ok ? 'aviso-ok' : 'error'} role={resultado.ok ? 'status' : 'alert'}>{resultado.texto}</p>}
+      {!resultado?.ok && (
+        <div className="acciones izquierda">
+          <button className="btn primario" disabled={enviando} onClick={() => void juntar()}>{enviando ? 'Juntando…' : `Juntar en un solo producto`}</button>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -5,6 +5,7 @@
 
 /** Mismas claves que DESCUENTOS_POR_MATERIAL en js/catalogo-modelo.js. */
 import { normalCodigo } from './codigoProducto';
+import { esDelAnillo, leerCodigoTalla, varianteDeTalla, variantesConTalla } from './codigoTalla';
 
 export type Material =
   | 'oro-laminado'
@@ -183,7 +184,8 @@ export const textoCodigos = (p: Pick<Producto, 'codigo' | 'codigosExtra' | 'vari
 
 /**
  * Artículo (y variante, si el código es de una variante) que tiene ese código.
- * Sin distinguir mayúsculas ni espacios.
+ * Sin distinguir mayúsculas ni espacios. Si no está y el código trae talla
+ * (ver codigoTalla.ts), la variante de esa talla del anillo con la misma base.
  */
 export function buscarPorCodigo<P extends Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>>(productos: P[], codigo: string): { producto: P; varianteId: string | null } | null {
   const c = normalCodigo(codigo);
@@ -194,6 +196,15 @@ export function buscarPorCodigo<P extends Pick<Producto, 'codigo' | 'codigosExtr
   }
   for (const p of productos) {
     if ((p.codigo && normalCodigo(p.codigo) === c) || (p.codigosExtra ?? []).some(x => normalCodigo(x) === c)) return { producto: p, varianteId: null };
+  }
+  // Código de anillo con talla ("ANIX001258088#8XP"): el anillo con esa base y su variante de esa talla.
+  const t = leerCodigoTalla(codigo);
+  if (t) {
+    for (const p of productos) {
+      if (!esDelAnillo(p, t.base)) continue;
+      const v = varianteDeTalla(variantesConTalla(p), t);
+      if (v) return { producto: p, varianteId: v.id };
+    }
   }
   return null;
 }
