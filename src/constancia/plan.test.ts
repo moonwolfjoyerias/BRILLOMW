@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { aplicarMonto, calcularPlan, leerHojaConstancia, planNuevo } from './plan';
+import { fueraDesdePrevio, planAgregado, planConEsteMes } from './plan';
 
 const HITOS = [{ meses: 6, premio: 'Tablet' }, { meses: 8, premio: 'Pantalla' }, { meses: 10, premio: 'Laptop' }, { meses: 12, premio: 'Viaje' }];
 const plan = (inicio: string, montos: (number | 'libre' | 'x')[]) => {
@@ -76,5 +77,73 @@ describe('Lectura de la hoja del Excel', () => {
     expect(r[1].meses['2026-07']).toMatchObject({ libre: true });
     expect(r[1].avisos[0]).toMatch(/brinca Mayo 2026/);
     expect(r[2].meses['2026-09'].monto).toBe(3551);
+  });
+});
+
+describe('agregar persona con lo que llevaba antes de BRILLO', () => {
+  const H = [{ meses: 6, premio: 'Tablet' }, { meses: 8, premio: 'Pantalla' }, { meses: 10, premio: 'Laptop' }, { meses: 12, premio: 'Viaje' }];
+  const HOY = '2026-12';
+  const base = { personaId: 'p1', personaNombre: 'Ana Demo', inicio: '2026-07', incluyeEsteMes: false, compraEsteMes: 0, entregados: [], porNombre: 'Admin Demo' };
+  const armar = (d: Partial<Parameters<typeof planAgregado>[0]>) => {
+    const r = planAgregado({ ...base, monto: 0, ...d }, HOY, new Date('2026-12-22T12:00:00Z'));
+    if ('error' in r) throw new Error(r.error);
+    return r.plan;
+  };
+
+  it('sin incluir este mes: el previo es lo escrito, hasta el mes pasado, y este mes lo llena BRILLO', () => {
+    const plan = armar({ monto: 45000, compraEsteMes: 2000 });
+    expect(plan.previo).toMatchObject({ monto: 45000, hasta: '2026-11', registradoPor: 'Admin Demo' });
+    const r = calcularPlan(planConEsteMes(plan, HOY, 2000), H, HOY);
+    expect(r.estado).toBe('activa');
+    expect(r.acumulado).toBe(47000);
+    expect(r.compras).toBe(5);
+    expect(r.mesDelReto).toBe(6);
+    expect(r.faltaMes).toBe(1000);
+    expect(r.meses.filter(m => m.previo).map(m => m.mesKey)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+    expect(r.meses.find(m => m.mesKey === '2026-11')).toMatchObject({ cumplido: true, acumulado: 45000 });
+  });
+
+  it('incluyendo este mes: se le resta lo que BRILLO ya tiene de este mes', () => {
+    const plan = armar({ monto: 45000, incluyeEsteMes: true, compraEsteMes: 5000 });
+    expect(plan.previo?.monto).toBe(40000);
+    expect(calcularPlan(planConEsteMes(plan, HOY, 5000), H, HOY).acumulado).toBe(45000);
+    expect(planAgregado({ ...base, monto: 3000, incluyeEsteMes: true, compraEsteMes: 5000 }, HOY)).toEqual({ error: expect.stringMatching(/menor que lo que BRILLO ya tiene/) });
+  });
+
+  it('un monto que no alcanza avisa desde qué mes estaría fuera', () => {
+    const plan = armar({ monto: 30000 });
+    expect(fueraDesdePrevio(plan, HOY)).toBe('2026-10'); // 4 × 8,000 = 32,000 > 30,000
+    expect(fueraDesdePrevio(armar({ monto: 40000 }), HOY)).toBeNull();
+  });
+
+  it('los premios marcados como entregados no salen en "por entregar"', () => {
+    const plan = armar({ monto: 50000, entregados: [6] });
+    expect(plan.entregados['6']).toMatchObject({ porNombre: 'Admin Demo', nota: 'Entregado antes de BRILLO' });
+    const r = calcularPlan(plan, H, HOY);
+    expect(r.hitosAlcanzados.map(h => h.premio)).toEqual(['Tablet']);
+    expect(r.porEntregar).toEqual([]);
+    expect(calcularPlan(armar({ monto: 50000 }), H, HOY).porEntregar.map(h => h.premio)).toEqual(['Tablet']);
+  });
+
+  it('un mes libre en medio del previo no se exige', () => {
+    const conLibre = { ...armar({ monto: 32000 }), meses: { '2026-09': { monto: 0, libre: true } } };
+    expect(fueraDesdePrevio(conLibre, HOY)).toBeNull(); // solo 4 meses exigidos
+    const r = calcularPlan(planConEsteMes(conLibre, HOY, 8000), H, HOY);
+    expect(r.mesDelReto).toBe(5);
+    expect(r.meses.find(m => m.mesKey === '2026-09')).toMatchObject({ libre: true, previo: true, numero: null });
+    expect(r.faltaMes).toBe(0);
+    expect(fueraDesdePrevio(armar({ monto: 32000 }), HOY)).toBe('2026-11');
+  });
+
+  it('si empezó este mes no hay previo, y no puede empezar después', () => {
+    expect(armar({ inicio: HOY, monto: 9999 }).previo).toBeUndefined();
+    expect(planAgregado({ ...base, inicio: '2027-01', monto: 0 }, HOY)).toEqual({ error: expect.stringMatching(/después de este mes/) });
+  });
+
+  it('después del previo sigue la regla normal: un mes sin compras la saca', () => {
+    const plan = { ...armar({ monto: 40000 }), previo: { monto: 40000, hasta: '2026-10' } };
+    const r = calcularPlan(plan, H, HOY);
+    expect(r.estado).toBe('caida');
+    expect(r.caidaEn).toBe('2026-11');
   });
 });

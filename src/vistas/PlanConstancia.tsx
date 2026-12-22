@@ -2,7 +2,7 @@
 // cuánto le falta este mes y para su siguiente premio. Se arranca importando
 // la hoja "PLAN DE CONSTANCIA" del Excel de Administración, y luego Admin
 // carga "lo que va del mes" al corte del día 14 y al cierre de cada mes.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -10,13 +10,16 @@ import { usePersonasAdmin } from '../personas/acciones';
 import { HITOS_CONSTANCIA, nombreCompletoPersona, type PersonaAdmin } from '../personas/modelo';
 import { useArbol } from '../arbol/fuente';
 import { leerLibroXlsx, leerObjetosXlsx } from '../exportar/leerXlsx';
-import { cambiarPlan, emparejarPersona, guardarPlanes, usePlanesConstancia } from '../constancia/acciones';
+import { agregarAlPlan, cambiarPlan, emparejarPersona, guardarPlanes, usePlanesConstancia } from '../constancia/acciones';
 import {
   aplicarMonto,
   calcularPlan,
   columnasCarga,
   dinero,
   etiquetaMes,
+  fueraDesdePrevio,
+  planAgregado,
+  planConEsteMes,
   leerHojaConstancia,
   mesKey,
   META_COMPRA,
@@ -27,7 +30,7 @@ import {
   type ResultadoPlan
 } from '../constancia/plan';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
-import { mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
+import { compraDelMes, mesTiendaHoy, sincronizarPuntos } from '../compras/sincronizar';
 import { cuentaConBrillo } from '../compras/puntos';
 
 const hitos = () => HITOS_CONSTANCIA.map(h => ({ meses: h.meses, premio: h.premio }));
@@ -39,7 +42,7 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
   const personas = usePersonasAdmin(db, false);
   const [busca, setBusca] = useState('');
   const [filtro, setFiltro] = useState<Filtro>('todas');
-  const [ventana, setVentana] = useState<'importar' | 'cargar' | null>(null);
+  const [ventana, setVentana] = useState<'importar' | 'cargar' | 'agregar' | null>(null);
   const [detalle, setDetalle] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [recalculando, setRecalculando] = useState(false);
@@ -73,6 +76,7 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
             : 'Los meses anteriores a diciembre de 2026 se cargan a mano.'}</p>
         </div>
         <div className="acciones izquierda sin-margen">
+          <button className="btn" onClick={() => setVentana('agregar')}>Agregar persona</button>
           <button className="btn" onClick={() => setVentana('importar')}>Importar hoja del Excel</button>
           <button className="btn" onClick={() => setVentana('cargar')}>Corregir a mano</button>
           <button className="btn primario" disabled={recalculando} onClick={async () => {
@@ -121,6 +125,7 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
           </table>
         </div>
       )}
+      {ventana === 'agregar' && <AgregarPersona personas={lista} planes={planes} perfil={perfil} onCerrar={t => { setVentana(null); if (t) avisar(t); }} />}
       {ventana === 'importar' && <Importar personas={lista} planes={planes} perfil={perfil} onCerrar={t => { setVentana(null); if (t) avisar(t); }} />}
       {ventana === 'cargar' && <Cargar personas={lista} planes={planes} perfil={perfil} onCerrar={t => { setVentana(null); if (t) avisar(t); }} />}
       {detalle && planes.get(detalle) && <Detalle plan={planes.get(detalle)!} perfil={perfil} onCerrar={() => setDetalle(null)} />}
@@ -182,7 +187,9 @@ function Detalle({ plan, perfil, onCerrar }: { plan: PlanConstancia; perfil: Per
                 <tr key={mk} className={c && !c.cumplido && !c.enCurso ? 'fila-sin-coincidir' : ''}>
                   <td>{etiquetaMes(mk)}{mk === hoy && <span className="muted small"> (en curso)</span>}{m?.origen === 'excel-hueco' && <div className="muted small">La hoja se brincaba este mes</div>}</td>
                   <td className="num">{m?.libre ? <span className="chip">Libre</span> : c?.numero ?? '—'}</td>
-                  <td className="num">
+                  {c?.previo ? (
+                    <td className="num muted" colSpan={2}>{m?.libre ? '' : 'Antes de BRILLO'}</td>
+                  ) : <><td className="num">
                     {editando === mk ? (
                       <span className="en-linea">
                         <input type="number" min="0" className="input-puntos" value={monto} onChange={e => setMonto(e.target.value)} autoFocus />
@@ -192,7 +199,7 @@ function Detalle({ plan, perfil, onCerrar }: { plan: PlanConstancia; perfil: Per
                       <button className="btn-texto" onClick={() => { setEditando(mk); setMonto(String(m?.monto ?? 0)); }}>{dinero(m?.monto ?? 0)} ✎</button>
                     )}
                   </td>
-                  <td className="num">{c ? dinero(c.acumulado) : '—'}</td>
+                  <td className="num">{c ? dinero(c.acumulado) : '—'}</td></>}
                   <td className="num">{c && !m?.libre ? dinero(c.requerido) : '—'}</td>
                   <td>
                     <button className="btn mini" disabled={enviando} onClick={() => guardar(p => ({ ...p, meses: { ...p.meses, [mk]: { ...(p.meses[mk] ?? { monto: 0 }), libre: !p.meses[mk]?.libre, origen: p.meses[mk]?.origen === 'excel-hueco' ? 'a mano' : p.meses[mk]?.origen } } }), 'mes_libre', `${etiquetaMes(mk)} ${m?.libre ? 'ya no es libre' : 'marcado como libre'}`)}>{m?.libre ? 'Quitar libre' : 'Mes libre'}</button>
@@ -203,6 +210,7 @@ function Detalle({ plan, perfil, onCerrar }: { plan: PlanConstancia; perfil: Per
           </tbody>
         </table>
       </div>
+      {plan.previo && <p className="muted small">Antes de BRILLO llevaba {dinero(plan.previo.monto)} al cerrar {etiquetaMes(plan.previo.hasta)}{plan.previo.registradoPor ? ` (lo registró ${plan.previo.registradoPor})` : ''}.</p>}
       {plan.anteriores && plan.anteriores.length > 0 && <p className="muted small">Retos anteriores: {plan.anteriores.map(a => `${etiquetaMes(a.inicio)}–${etiquetaMes(a.fin)} (${dinero(a.acumulado)}, ${a.compras} compras)`).join(' · ')}</p>}
       <AccionesModal>
         {r.estado === 'caida' && <button className="btn" onClick={() => setReiniciar(true)}>Empezar un reto nuevo</button>}
@@ -215,6 +223,144 @@ function Detalle({ plan, perfil, onCerrar }: { plan: PlanConstancia; perfil: Per
           </AccionesModal>
         </MarcoModal>
       )}
+    </MarcoModal>
+  );
+}
+
+// ------------------------------------------------------------ agregar a una persona a mano
+
+const MESES_CORTOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+function AgregarPersona({ personas, planes, perfil, onCerrar }: { personas: PersonaAdmin[]; planes: Map<string, PlanConstancia>; perfil: PerfilUsuario; onCerrar: (t?: string) => void }) {
+  const hoy = mesTiendaHoy();
+  const [hy, hm] = hoy.split('-').map(Number);
+  const [personaId, setPersonaId] = useState('');
+  const [anio, setAnio] = useState(hy);
+  const [mes, setMes] = useState(hm);
+  const [montoTexto, setMontoTexto] = useState('');
+  const [incluye, setIncluye] = useState<boolean | null>(null);
+  const [entregados, setEntregados] = useState<Set<number>>(new Set());
+  const [deTodas, setDeTodas] = useState(false);
+  const [compra, setCompra] = useState<number | null>(null);
+  const { enviando, error, setError, enviar } = useEnvio();
+  const conCuenta = useMemo(() => personas.filter(p => p.usuario), [personas]);
+  const ocupadas = useMemo(() => new Set(planes.keys()), [planes]);
+  const persona = conCuenta.find(p => p.id === personaId);
+  const inicio = `${anio}-${String(mes).padStart(2, '0')}`;
+  const monto = montoTexto.trim() === '' ? NaN : Number(montoTexto.replace(/[$,\s]/g, ''));
+  const empiezaHoy = inicio === hoy;
+
+  // Lo que BRILLO ya tiene de sus compras de este mes (igual que la sincronización).
+  useEffect(() => {
+    setCompra(null);
+    if (!personaId) return;
+    let vivo = true;
+    void compraDelMes(db, personaId, hoy).then(v => { if (vivo) setCompra(v); }, () => { if (vivo) setCompra(0); });
+    return () => { vivo = false; };
+  }, [personaId, hoy]);
+
+  const listo = !!persona && !ocupadas.has(personaId) && compra !== null && (empiezaHoy || (Number.isFinite(monto) && incluye !== null));
+  const armado = listo ? planAgregado({
+    personaId, personaNombre: nombreCompletoPersona(persona!), inicio, monto: empiezaHoy ? 0 : monto, incluyeEsteMes: !!incluye,
+    compraEsteMes: compra!, entregados: [...entregados], porNombre: perfil.nombre
+  }, hoy) : null;
+  const plan = armado && 'plan' in armado ? armado.plan : null;
+  const r = plan ? calcularPlan(planConEsteMes(plan, hoy, compra!), hitos(), hoy) : null;
+  const fuera = plan ? fueraDesdePrevio(plan, hoy) : null;
+  // Premios que alcanza con lo escrito (para marcar los que ya se entregaron).
+  const comprasEscritas = Number.isFinite(monto) && !empiezaHoy ? Math.floor(monto / META_COMPRA) : r?.compras ?? 0;
+  const alcanza = hitos().filter(h => comprasEscritas >= h.meses);
+
+  function guardar() {
+    if (!plan) return setError(armado && 'error' in armado ? armado.error : 'Completa los datos.');
+    if (fuera && !deTodas) return setError('Marca "Guardar de todas formas" para guardarla aunque ya estaría fuera del reto.');
+    const premios = hitos().filter(h => entregados.has(h.meses)).map(h => h.premio);
+    void enviar(async () => {
+      // Este mes ya va con lo que BRILLO tiene de sus compras (lo mismo que pone la sincronización).
+      const final = compra ? { ...plan, meses: { ...plan.meses, [hoy]: { monto: compra, sinCompra: false, origen: 'BRILLO', cargadoEn: new Date().toISOString() } } } : plan;
+      const err = await agregarAlPlan(db, final, empiezaHoy ? (compra ?? 0) : monto, premios, perfil, equipoActual());
+      if (err) return err;
+      const s = await sincronizarPuntos(db, hoy, { personaId });
+      onCerrar(`${plan.personaNombre} quedó en el Plan de Constancia.${s.ok ? '' : ` (Su mes ya quedó; no se pudieron recalcular sus puntos: ${s.mensaje})`}`);
+      return null;
+    });
+  }
+
+  const anios = Array.from({ length: 4 }, (_, i) => hy - i);
+  return (
+    <MarcoModal titulo="Agregar persona al Plan de Constancia" onCerrar={() => onCerrar()} enviando={enviando} clase="modal-amplio">
+      <div className="agregar-constancia">
+        <div className="campo">
+          <span>Persona</span>
+          <BuscarPersona personas={conCuenta} valor={personaId} onCambiar={id => { setError(null); setPersonaId(id); }} bloqueadas={ocupadas} />
+          {personaId && ocupadas.has(personaId) && <small className="error">Ya está en el plan.</small>}
+        </div>
+        <fieldset className="campo">
+          <legend>¿Desde qué mes empezó el reto?</legend>
+          <span className="en-linea">
+            <select aria-label="Mes de inicio" value={mes} onChange={e => setMes(Number(e.target.value))}>
+              {MESES_CORTOS.map((n, i) => <option key={n} value={i + 1} disabled={anio === hy && i + 1 > hm}>{n}</option>)}
+            </select>
+            <select aria-label="Año de inicio" value={anio} onChange={e => { const a = Number(e.target.value); setAnio(a); if (a === hy && mes > hm) setMes(hm); }}>
+              {anios.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </span>
+        </fieldset>
+        {empiezaHoy ? (
+          <p className="muted small">Empezó este mes: no hay nada de antes de BRILLO. Su mes se llena solo con sus compras de BRILLO{compra ? ` (ya lleva ${dinero(compra)})` : ''}.</p>
+        ) : (
+          <>
+            <label className="campo"><span>Monto acumulado en el reto ($)</span>
+              <input inputMode="decimal" value={montoTexto} onChange={e => setMontoTexto(e.target.value)} placeholder="Por ejemplo 52000" />
+            </label>
+            <fieldset className="campo">
+              <legend>¿Este monto incluye las compras de este mes?</legend>
+              <span className="en-linea">
+                <label className="check"><input type="radio" name="incluye" checked={incluye === true} onChange={() => setIncluye(true)} /> Sí</label>
+                <label className="check"><input type="radio" name="incluye" checked={incluye === false} onChange={() => setIncluye(false)} /> No</label>
+              </span>
+              {compra !== null && personaId && <small className="muted">BRILLO ya tiene {dinero(compra)} de sus compras de {etiquetaMes(hoy)}.</small>}
+            </fieldset>
+          </>
+        )}
+        {alcanza.length > 0 && (
+          <fieldset className="campo">
+            <legend>Premios que alcanza: marca los que YA se le entregaron</legend>
+            {alcanza.map(h => (
+              <label key={h.meses} className="check">
+                <input type="checkbox" checked={entregados.has(h.meses)} onChange={e => setEntregados(x => { const n = new Set(x); if (e.target.checked) n.add(h.meses); else n.delete(h.meses); return n; })} />
+                {h.premio} ({h.meses} compras)
+              </label>
+            ))}
+            <small className="muted">Se guardan con la fecha de hoy, tu nombre y la nota "Entregado antes de BRILLO".</small>
+          </fieldset>
+        )}
+        {armado && 'error' in armado && <p className="error" role="alert">{armado.error}</p>}
+        {r && plan && (
+          <div className="vista-previa-constancia">
+            <h3>Así quedaría</h3>
+            <div className="arbol-datos">
+              <div className="arbol-dato"><span className="muted small">Compras</span><strong>{r.compras}</strong></div>
+              <div className="arbol-dato"><span className="muted small">Sobrante</span><strong>{dinero(r.acumulado - r.compras * META_COMPRA)}</strong></div>
+              <div className="arbol-dato"><span className="muted small">Mes del reto</span><strong>{r.mesDelReto}</strong></div>
+              <div className="arbol-dato"><span className="muted small">Le falta este mes</span><strong>{r.estado === 'caida' ? '—' : dinero(r.faltaMes)}</strong></div>
+              <div className="arbol-dato"><span className="muted small">Siguiente premio</span><strong>{r.siguiente ? `${r.siguiente.premio} · faltan ${dinero(r.faltaSiguiente)}` : 'Completó el reto'}</strong></div>
+            </div>
+            <p className="muted small">Acumulado {dinero(r.acumulado)}{plan.previo ? ` (${dinero(plan.previo.monto)} antes de BRILLO, hasta ${etiquetaMes(plan.previo.hasta)}${compra ? `, y ${dinero(compra)} de este mes en BRILLO` : ''})` : ''}.</p>
+            {fuera && (
+              <div className="error-bloque">
+                <p className="error"><strong>Con este monto ya estaría fuera del reto desde {etiquetaMes(fuera)}.</strong></p>
+                <label className="check"><input type="checkbox" checked={deTodas} onChange={e => setDeTodas(e.target.checked)} /> Guardar de todas formas</label>
+              </div>
+            )}
+          </div>
+        )}
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
+      <AccionesModal>
+        <button className="btn" onClick={() => onCerrar()} disabled={enviando}>Cancelar</button>
+        <button className="btn primario" onClick={guardar} disabled={enviando || !plan || (!!fuera && !deTodas)}>{enviando ? 'Guardando…' : 'Agregar al plan'}</button>
+      </AccionesModal>
     </MarcoModal>
   );
 }
@@ -238,7 +384,7 @@ function Resumen({ r }: { r: ResultadoPlan }) {
 const sinAcentos = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** Buscador de e/l: se escribe parte del nombre o del usuario y se elige de la lista (flechas + Enter). */
-function BuscarPersona({ personas, valor, onCambiar, ocupadas }: { personas: PersonaAdmin[]; valor: string; onCambiar: (id: string) => void; ocupadas?: Set<string> }) {
+function BuscarPersona({ personas, valor, onCambiar, ocupadas, bloqueadas }: { personas: PersonaAdmin[]; valor: string; onCambiar: (id: string) => void; ocupadas?: Set<string>; /** No se pueden elegir (p. ej. ya están en el plan). */ bloqueadas?: Set<string> }) {
   const activas = useMemo(() => personas.filter(p => p.estado !== 'baja').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b))), [personas]);
   const elegida = activas.find(p => p.id === valor);
   const [texto, setTexto] = useState('');
@@ -270,7 +416,7 @@ function BuscarPersona({ personas, valor, onCambiar, ocupadas }: { personas: Per
         onKeyDown={e => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setI(x => Math.min(x + 1, opciones.length - 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setI(x => Math.max(x - 1, 0)); }
-          else if (e.key === 'Enter') { e.preventDefault(); if (opciones[i]) elegir(opciones[i].id); }
+          else if (e.key === 'Enter') { e.preventDefault(); if (opciones[i] && !bloqueadas?.has(opciones[i].id)) elegir(opciones[i].id); }
           else if (e.key === 'Escape') { e.stopPropagation(); setAbierto(false); }
         }}
       />
@@ -278,9 +424,9 @@ function BuscarPersona({ personas, valor, onCambiar, ocupadas }: { personas: Per
         <ul className="bp-sugerencias" role="listbox">
           {opciones.length ? opciones.map((p, j) => (
             <li key={p.id}>
-              <button type="button" className={j === i ? 'activa' : ''} onMouseDown={e => e.preventDefault()} onClick={() => elegir(p.id)}>
+              <button type="button" className={j === i ? 'activa' : ''} disabled={bloqueadas?.has(p.id)} onMouseDown={e => e.preventDefault()} onClick={() => elegir(p.id)}>
                 <strong>{nombreCompletoPersona(p)}</strong>
-                <small>{p.usuario || 'sin usuario'}{ocupadas?.has(p.id) && p.id !== valor ? ' · ya elegida en otro renglón' : ''}</small>
+                <small>{p.usuario || 'sin usuario'}{bloqueadas?.has(p.id) ? ' · ya está en el plan' : ocupadas?.has(p.id) && p.id !== valor ? ' · ya elegida en otro renglón' : ''}</small>
               </button>
             </li>
           )) : <li className="bp-vacio">Nadie coincide con "{texto}".</li>}

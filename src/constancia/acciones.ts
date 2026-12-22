@@ -6,7 +6,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { normalizarNombre, buscarPersonaEnArbol, type Miembro } from '../arbol/modelo';
 import { nombreCompletoPersona, type PersonaAdmin } from '../personas/modelo';
-import { normalizarPlan, type PlanConstancia } from './plan';
+import { dinero, etiquetaMes, normalizarPlan, type PlanConstancia } from './plan';
 
 export const COL_PLAN = 'planConstancia';
 
@@ -61,6 +61,15 @@ export async function cambiarPlan(db: Firestore, personaId: string, cambiar: (p:
   } catch (e) {
     return errorAmable(e);
   }
+}
+
+/**
+ * Agrega a una persona al plan (Agregar persona). Falla si ya tiene plan.
+ * El registro de Actividad dice desde cuándo, cuánto y qué premios ya tenía.
+ */
+export async function agregarAlPlan(db: Firestore, plan: PlanConstancia, monto: number, premiosEntregados: string[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const desc = `Agregó a ${plan.personaNombre} al Plan de Constancia: desde ${etiquetaMes(plan.inicio)}, ${dinero(monto)}, premios entregados: ${premiosEntregados.length ? premiosEntregados.join(', ') : 'ninguno'}.`;
+  return cambiarPlan(db, plan.personaId, actual => (actual ? `${plan.personaNombre} ya está en el plan.` : plan), perfil, equipo, { accion: 'agregar_persona', descripcion: desc });
 }
 
 // ---------- Emparejar nombres del Excel con las e/l ----------
