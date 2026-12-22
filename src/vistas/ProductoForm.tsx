@@ -1,3 +1,4 @@
+import { textoProducto } from '../deseos/parecidos';
 import { olvidarFotos, useGaleria } from '../pagina/fotosProducto';
 import { esCuentaCompartida } from '../sesion/actor';
 import { AccionesModal } from './Modal';
@@ -32,6 +33,11 @@ import { SUBCATEGORIAS_DIJES } from '../pagina/subcategoria';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 
+/** Lo que necesita "¿Alguien pedía algo como esto?" del producto. */
+export interface ProductoParaDeseos { id: string; nombre: string; texto: string; foto?: string }
+const paraDeseos = (id: string, d: Parameters<typeof textoProducto>[0] & { nombre: string }, foto?: string): ProductoParaDeseos =>
+  ({ id, nombre: d.nombre, texto: textoProducto(d), ...(foto ? { foto } : {}) });
+
 export function ProductoForm({
   producto,
   catalogo,
@@ -44,7 +50,8 @@ export function ProductoForm({
   catalogo: Producto[];
   perfil: PerfilUsuario;
   /** `nuevo`: el producto recién creado (para revisar la Lista de deseos). */
-  onCerrar: (guardado: boolean, nuevo?: { id: string; nombre: string }) => void;
+  /** `nuevo`: producto dado de alta, o al que se le agregó foto (para "¿Alguien pedía algo como esto?"). */
+  onCerrar: (guardado: boolean, nuevo?: ProductoParaDeseos) => void;
 }) {
   const [b, setB] = useState<BorradorProducto>(() => (producto ? borradorDesde(producto) : borradorVacio()));
   const [descuentoTocado, setDescuentoTocado] = useState(Boolean(producto));
@@ -186,7 +193,12 @@ export function ProductoForm({
       const errFotos = err ? null : await guardarFotosVariantes(db, producto.id, soloDeVariantes(r.datos.variantes));
       setGuardando(false);
       if (err || errFotos) setError(err || errFotos);
-      else { olvidarFotos(producto.id); onCerrar(true); }
+      else {
+        olvidarFotos(producto.id);
+        // ¿Se le agregó foto? Entonces también se revisa la Lista de deseos.
+        const nueva = r.datos.galeria.find(f => f.src && !fotosAlAbrir.some(a => a.id === f.id));
+        onCerrar(true, nueva ? paraDeseos(producto.id, r.datos, nueva.src) : undefined);
+      }
       return;
     }
     const x = await crearProducto(db, r.datos, perfil, equipo);
@@ -194,7 +206,7 @@ export function ProductoForm({
     setGuardando(false);
     if (!x.ok) setError(x.error);
     else if (errFotos) setError(errFotos);
-    else onCerrar(true, { id: x.id, nombre: r.datos.nombre });
+    else onCerrar(true, paraDeseos(x.id, r.datos, r.datos.galeria.find(f => f.src)?.src));
   }
 
   const precio = Number(b.precioEtiqueta) || 0;

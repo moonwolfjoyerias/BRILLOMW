@@ -894,6 +894,18 @@ input.celda-numero:not([type='checkbox']) { width: 110px; min-height: 38px; }
   .filtros-estadisticas { position: static; }
 }
 .foto-referencia { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; border: 1px solid var(--mw-border); object-fit: contain; background: var(--surface); margin: 0 0 12px; }
+.historial li .foto-referencia { margin: 8px 0; max-height: 220px; }
+/* Lista de deseos: sugerencias por parecido (BRILLO solo sugiere). */
+.foto-deseo-mini { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--mw-border); flex: none; }
+.revision-deseos .deseo-sugerido { align-items: flex-start; gap: 10px; }
+.etiqueta-parecido { margin-bottom: 4px; }
+.parecidas-deseo { margin: 8px 0 4px; padding: 10px; border: 1px solid var(--mw-border); border-radius: 10px; background: var(--surface); }
+.lista-parecidas-deseo { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.lista-parecidas-deseo li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.lista-parecidas-deseo .mini-parecida { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; }
+.lista-parecidas-deseo .datos-parecida { min-width: 0; }
+.lista-parecidas-deseo .btn { min-height: 44px; }
+@media (max-width: 560px) { .lista-parecidas-deseo li { grid-template-columns: 56px minmax(0, 1fr); } .lista-parecidas-deseo .btn { grid-column: 1 / -1; } }
 
 /* ------------------------------------------------------------ caja: cambios, garantías, presupuesto */
 .acciones-caja { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
