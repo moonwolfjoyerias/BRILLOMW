@@ -2491,3 +2491,10 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .lista-sin-foto li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--mw-border); }
 .lista-sin-foto li > span { display: flex; flex-direction: column; }
 .lista-sin-foto img, .lista-sin-foto .miniatura { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; }
+
+/* Contestar con link de búsqueda: las piezas que coinciden. */
+.contestar-piezas { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.contestar-piezas li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.contestar-piezas .contestar-foto { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--mw-border); background: var(--surface); }
+.contestar-piezas .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contestar-piezas .contestar-mas { align-self: center; justify-content: center; }

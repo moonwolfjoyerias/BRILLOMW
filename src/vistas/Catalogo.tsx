@@ -16,6 +16,7 @@ import { HuellasCatalogo } from './HuellasCatalogo';
 import { DondePieza } from './DondePieza';
 import { CompartirPieza } from './CompartirPieza';
 import { MandarLinkApartar } from './MandarLinkApartar';
+import { ContestarConLink, puedeContestarConLink } from './ContestarConLink';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { descargarProductos } from '../exportar/productos';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
@@ -53,6 +54,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const [aviso, setAviso] = useState<string | null>(null);
   const [donde, setDonde] = useState(false);
   /** Producto recién creado: se revisa si alguien lo pedía en la Lista de deseos. */
+  const [contestar, setContestar] = useState(false);
   const [revisar, setRevisar] = useState<ProductoParaDeseos | null>(null);
 
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
@@ -90,6 +92,9 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           <button className="btn" onClick={() => setDonde(true)}>
             ¿Dónde está la pieza?
           </button>
+          {puedeContestarConLink(perfil) && (
+            <button className="btn" disabled={!productos.length} onClick={() => setContestar(true)}>Contestar con link de búsqueda</button>
+          )}
           {perfil.rol === 'admin' && <button className="btn" onClick={() => setHuellas(true)}>Huellas para búsqueda por foto</button>}
           <button className="btn" disabled={!productos.length} onClick={() => descargarProductos(productos.filter(p => p.mostrarEnCatalogo), 'Catálogo', 'catalogo-mw')}>
             Descargar Excel
@@ -223,6 +228,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           }}
         />
       )}
+      {contestar && <ContestarConLink productos={productos} perfil={perfil} onCerrar={() => setContestar(false)} />}
       {donde && <DondePieza productos={productos} perfil={perfil} onCerrar={() => setDonde(false)} />}
       {huellas && <HuellasCatalogo productos={productos} onCerrar={() => setHuellas(false)} />}
     </section>
