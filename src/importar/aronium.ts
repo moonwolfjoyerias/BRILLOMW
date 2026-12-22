@@ -10,11 +10,17 @@
 //   se pregunta si es el mismo.
 // - Si no, se da de alta como "solo tienda" (no sale en el catálogo).
 // - Existencias negativas → 0.
+// - Anillos con la talla en el código ("ANIX001258088#8XP"): los renglones
+//   con la misma base se juntan en UN producto con una variante por talla
+//   (su existencia y su código completo). Si el anillo ya existe se actualiza
+//   talla por talla. Si sus tallas traen precios distintos, Admin elige.
 // - Grupo "60/HUGGIE" = 60 % de descuento + categoría Huggies, "ACERO" =
 //   acero, "NO COMISIONABLE" no cuenta para comisiones, "reparaciones" =
 //   servicio, "otro" = otros.
-import type { Material, Producto } from '../pagina/producto';
+import type { Material, Producto, VarianteProducto } from '../pagina/producto';
 import { quitarPrefijoAim } from '../pagina/codigoProducto';
+import { leerCodigoTalla, nombreSinTalla, normalTalla, productosDelAnillo, varianteDeTalla, variantesConTalla } from '../pagina/codigoTalla';
+import { nuevoIdVariante } from '../pagina/edicion';
 
 export interface FilaAronium {
   /** Renglón del archivo (1 = primer producto), para los avisos. */
@@ -171,11 +177,41 @@ export function datosDeGrupo(grupo: string): DatosGrupo {
 /** Código para comparar "parecidos": sin mayúsculas/minúsculas, acentos, espacios ni signos. */
 export const codigoComparable = (c: string) => sinAcentos(c).toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+export interface TallaAnillo {
+  fila: FilaAronium;
+  talla: string;
+  varianteId: string;
+  /** Existencia que tenía en BRILLO (null = talla nueva). */
+  antes: number | null;
+}
+
+export interface AccionAnillo {
+  tipo: 'anillo';
+  base: string;
+  /** Nombre sin la talla. */
+  nombre: string;
+  filas: FilaAronium[];
+  /** null = anillo nuevo. */
+  producto: Producto | null;
+  tallas: TallaAnillo[];
+  /** Variantes finales del producto (existencia ya del archivo). */
+  variantes: VarianteProducto[];
+  /** Precios distintos de sus tallas (más de uno = Admin elige). */
+  precios: number[];
+  cambios: string[];
+}
+
 export type Accion =
   | { tipo: 'nuevo'; fila: FilaAronium }
   | { tipo: 'actualizar'; fila: FilaAronium; producto: Producto; cambios: string[] }
   | { tipo: 'igual'; fila: FilaAronium; producto: Producto }
-  | { tipo: 'parecido'; fila: FilaAronium; candidatos: Producto[] };
+  | { tipo: 'parecido'; fila: FilaAronium; candidatos: Producto[] }
+  | AccionAnillo
+  /** El anillo está en BRILLO separado en varios productos (uno por talla): se junta antes en el Índice del catálogo. */
+  | { tipo: 'separado'; base: string; filas: FilaAronium[]; productos: Producto[] };
+
+/** La fila de una acción (la primera, en los anillos). */
+export const filaDe = (a: Accion): FilaAronium => ('fila' in a ? a.fila : a.filas[0]);
 
 export interface PlanImportacion {
   acciones: Accion[];
@@ -204,10 +240,65 @@ export function cambiosDe(fila: FilaAronium, p: Producto): string[] {
  * Compara el archivo con los productos de BRILLO. Los productos sin código
  * se comparan por nombre exacto (así, volver a subir el archivo no los duplica).
  */
-export function planear(filas: FilaAronium[], productos: Producto[]): PlanImportacion {
+/**
+ * Un anillo del archivo (renglones con la misma base) contra BRILLO.
+ * `producto` = el anillo en BRILLO (null = nuevo).
+ */
+export function armarAnillo(base: string, filas: FilaAronium[], producto: Producto | null, nuevoId: () => string, netos: Map<string, number> | null = null): AccionAnillo {
+  const variantes = producto ? variantesConTalla(producto) : [];
+  const antesDe = new Map((producto?.variantes ?? []).map(v => [v.id, v.stock]));
+  const tallas: TallaAnillo[] = [];
+  const cambios: string[] = [];
+  const usadas = new Set<string>();
+  const listas: FilaAronium[] = [];
+  for (const f0 of filas) {
+    const t = leerCodigoTalla(f0.codigo)!;
+    const v = varianteDeTalla(variantes.filter(x => !usadas.has(x.id)), t);
+    let fila = f0;
+    if (v && producto && netos) {
+      const neto = netos.get(claveVariante(producto.id, v.id)) ?? 0;
+      if (neto) fila = { ...f0, cantidad: Math.max(0, f0.cantidad + neto), descontado: neto };
+    }
+    listas.push(fila);
+    if (v) {
+      usadas.add(v.id);
+      const antes = antesDe.get(v.id) ?? 0;
+      if (antes !== fila.cantidad) cambios.push(`talla ${t.talla}: ${antes} → ${fila.cantidad}`);
+      v.stock = fila.cantidad;
+      if (!v.talla.trim()) v.talla = t.talla;
+      if (!v.codigo) { v.codigo = t.codigo; if (producto) cambios.push(`talla ${t.talla}: código ${t.codigo}`); }
+      tallas.push({ fila, talla: t.talla, varianteId: v.id, antes });
+    } else {
+      const nueva: VarianteProducto = { id: nuevoId(), color: '', talla: normalTalla(t.talla), stock: fila.cantidad, fotoId: null, codigo: t.codigo };
+      variantes.push(nueva);
+      usadas.add(nueva.id);
+      if (producto) cambios.push(`talla nueva ${t.talla} (${fila.cantidad})`);
+      tallas.push({ fila, talla: t.talla, varianteId: nueva.id, antes: null });
+    }
+  }
+  // La variante "única" (sin talla) que tenía antes: si estaba en 0 se quita.
+  let finales = variantes;
+  const sola = producto && producto.variantes.length === 1 && !variantes[0]?.talla.trim() ? variantes[0] : null;
+  if (sola && !usadas.has(sola.id)) {
+    if (sola.stock === 0) { finales = variantes.filter(v => v.id !== sola.id); cambios.push('se quita la variante "única" (estaba en 0)'); }
+    else cambios.push(`queda la variante "única" con ${sola.stock} pza (revísala en Editar)`);
+  }
+  const precios = [...new Set(listas.map(f => r2(f.precio)))].sort((a, b) => a - b);
+  if (producto && precios.length === 1 && r2(producto.precioEtiqueta) !== precios[0]) cambios.unshift(`precio $${producto.precioEtiqueta} → $${precios[0]}`);
+  const nombre = nombreSinTalla(listas.map(f => f.nombre), tallas.map(t => t.talla));
+  return { tipo: 'anillo', base, nombre, filas: listas, producto, tallas, variantes: finales, precios, cambios };
+}
+
+export function planear(filas: FilaAronium[], productos: Producto[], nuevoId: () => string = nuevoIdVariante): PlanImportacion {
   const porCodigo = new Map<string, Producto>();
   const porComparable = new Map<string, Producto[]>();
   const porNombre = new Map<string, Producto>();
+  // Renglones de anillo con talla en el código: se juntan por base.
+  const porBase = new Map<string, FilaAronium[]>();
+  for (const f of filas) {
+    const t = f.codigo ? leerCodigoTalla(f.codigo) : null;
+    if (t) porBase.set(t.base, [...(porBase.get(t.base) ?? []), f]);
+  }
   for (const p of productos) {
     // Un parecido que ya se confirmó como el mismo se reconoce por su código de Aronium.
     if (p.codigoAronium) porCodigo.set(p.codigoAronium.trim(), p);
@@ -215,7 +306,8 @@ export function planear(filas: FilaAronium[], productos: Producto[]): PlanImport
     for (const c of p.codigosExtra ?? []) if (c.trim() && !porCodigo.has(c.trim())) porCodigo.set(c.trim(), p);
     if (p.codigo) {
       if (!porCodigo.has(p.codigo.trim())) porCodigo.set(p.codigo.trim(), p);
-      const k = codigoComparable(p.codigo);
+      // Las tallas de un anillo no son "parecidas" de ningún otro código.
+      const k = leerCodigoTalla(p.codigo) ? '' : codigoComparable(p.codigo);
       if (k) porComparable.set(k, [...(porComparable.get(k) ?? []), p]);
     } else porNombre.set(sinAcentos(p.nombre).trim().toUpperCase(), p);
   }
@@ -228,6 +320,21 @@ export function planear(filas: FilaAronium[], productos: Producto[]): PlanImport
     if (fila.cantidadOriginal < 0) negativos++;
     if (fila.codigoDanado) danados++;
     const clave = fila.codigo ? `c:${fila.codigo}` : `n:${sinAcentos(fila.nombre).toUpperCase()}`;
+    const t = fila.codigo ? leerCodigoTalla(fila.codigo) : null;
+    if (t) {
+      // El anillo completo se arma en su primer renglón; los demás ya van dentro.
+      if (vistos.has(`b:${t.base}`)) continue;
+      vistos.add(`b:${t.base}`);
+      const tallasVistas = new Set<string>();
+      const suyas = (porBase.get(t.base) ?? []).filter(f => {
+        if (tallasVistas.has(f.codigo)) { repetidos.push(f); return false; }
+        tallasVistas.add(f.codigo);
+        return true;
+      });
+      const del = productosDelAnillo(productos, t.base).filter(p => !p.servicio);
+      acciones.push(del.length > 1 ? { tipo: 'separado', base: t.base, filas: suyas, productos: del } : armarAnillo(t.base, suyas, del[0] ?? null, nuevoId));
+      continue;
+    }
     if (vistos.has(clave)) { repetidos.push(fila); continue; }
     vistos.add(clave);
     const exacto = fila.codigo ? porCodigo.get(fila.codigo) : porNombre.get(sinAcentos(fila.nombre).trim().toUpperCase());
@@ -315,6 +422,8 @@ export function cambiosProducto(actual: Record<string, unknown>, fila: FilaAroni
 
 /** Notas con que las cargas masivas anotan sus movimientos. */
 export const NOTAS_CARGA = ['Importación de Aronium', 'Carga masiva de inventario'];
+/** Juntar tallas solo mueve existencia de un producto a otro (no son ventas ni entradas). */
+const esDeJuntarTallas = (nota: string) => nota.startsWith('Juntar tallas');
 
 export const claveVariante = (productoId: string, varianteId: string) => `${productoId}__${varianteId}`;
 
@@ -322,7 +431,7 @@ export const claveVariante = (productoId: string, varianteId: string) => `${prod
 export function netoMovimientos(movs: { productoId: string; varianteId: string; cantidad: number; nota?: string }[]): Map<string, number> {
   const m = new Map<string, number>();
   for (const x of movs) {
-    if (x.nota && NOTAS_CARGA.includes(x.nota)) continue;
+    if (x.nota && (NOTAS_CARGA.includes(x.nota) || esDeJuntarTallas(x.nota))) continue;
     const n = Number(x.cantidad) || 0;
     if (!n) continue;
     const k = claveVariante(x.productoId, x.varianteId);
@@ -343,6 +452,13 @@ export function ajustarFila(fila: FilaAronium, producto: Producto | null, netos:
 export function ajustarPlan(plan: PlanImportacion, netos: Map<string, number> | null): PlanImportacion {
   if (!netos) return plan;
   const acciones = plan.acciones.map((a): Accion => {
+    if (a.tipo === 'anillo') {
+      if (!a.producto) return a;
+      // Mismos ids para las tallas nuevas.
+      const nuevas = a.tallas.filter(t => t.antes === null).map(t => t.varianteId);
+      let k = 0;
+      return armarAnillo(a.base, a.filas, a.producto, () => nuevas[k++] ?? nuevoIdVariante(), netos);
+    }
     if (a.tipo !== 'actualizar' && a.tipo !== 'igual') return a;
     const fila = ajustarFila(a.fila, a.producto, netos);
     if (fila === a.fila) return a;

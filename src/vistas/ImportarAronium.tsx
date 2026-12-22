@@ -11,8 +11,9 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { Producto } from '../pagina/producto';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { ajustarFila, ajustarPlan, leerInventario, netoMovimientos, planear, type FilaAronium } from '../importar/aronium';
-import { aplicarImportacion, type Avance, type Decision } from '../importar/aplicar';
+import { ajustarFila, ajustarPlan, filaDe, leerInventario, netoMovimientos, planear, type AccionAnillo, type FilaAronium } from '../importar/aronium';
+import { aplicarImportacion, type Avance, type DecisionCarga } from '../importar/aplicar';
+import { leerTextoArchivo } from '../importar/codificacion';
 import { AccionesModal, MarcoModal } from './Modal';
 import { ModalMachote } from './ImportarMachote';
 
@@ -35,16 +36,19 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
   const [error, setError] = useState<string | null>(null);
   /** Respuesta de cada código parecido: id del producto de BRILLO, o 'otro'. */
   const [respuestas, setRespuestas] = useState<Record<number, string>>({});
+  /** Precio elegido de cada anillo cuyas tallas traen precios distintos (por código base). */
+  const [precios, setPrecios] = useState<Record<string, number>>({});
   const [avance, setAvance] = useState<Avance | null>(null);
   const [resultado, setResultado] = useState<string | null>(null);
   const enviando = avance !== null && resultado === null && error === null;
 
   async function leer(f: File | undefined) {
-    setError(null); setFilas(null); setRespuestas({}); setResultado(null); setAvance(null);
+    setError(null); setFilas(null); setRespuestas({}); setPrecios({}); setResultado(null); setAvance(null);
     if (!f) return;
     if (catalogo.estado !== 'listo') { setError('Espera a que cargue el catálogo y vuelve a elegir el archivo.'); return; }
     setArchivo(f.name);
-    const r = leerInventario(await f.text());
+    // UTF-8 o Windows-1252 (acentos y Ñ), se detecta solo.
+    const r = leerInventario(await leerTextoArchivo(f));
     if ('error' in r) { setError(r.error); return; }
     setFilas(r.filas);
   }
@@ -71,13 +75,18 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
     if (!filas || catalogo.estado !== 'listo' || !listoMovs) return null;
     return ajustarPlan(planear(filas, catalogo.productos), descontar ? netos : null);
   }, [filas, catalogo, descontar, netos, listoMovs]);
-  const descontados = useMemo(() => (plan?.acciones ?? []).filter(a => a.fila.descontado).length, [plan]);
+  const descontados = useMemo(() => (plan?.acciones ?? []).filter(a => (a.tipo === 'anillo' ? a.filas.some(f => f.descontado) : filaDe(a).descontado)).length, [plan]);
 
   const cuenta = useMemo(() => {
-    const c = { nuevo: 0, actualizar: 0, igual: 0, parecido: 0 };
+    const c = { nuevo: 0, actualizar: 0, igual: 0, parecido: 0, anillo: 0, separado: 0 };
     plan?.acciones.forEach(a => c[a.tipo]++);
     return c;
   }, [plan]);
+  const anillos = useMemo(() => (plan?.acciones ?? []).flatMap(a => (a.tipo === 'anillo' ? [a] : [])), [plan]);
+  const separados = useMemo(() => (plan?.acciones ?? []).flatMap(a => (a.tipo === 'separado' ? [a] : [])), [plan]);
+  const precioDe = (a: AccionAnillo) => (a.precios.length === 1 ? a.precios[0] : precios[a.base]);
+  const sinPrecio = anillos.filter(a => precioDe(a) === undefined);
+  const pendientePrecio = sinPrecio[0];
   const parecidos = useMemo(() => (plan?.acciones ?? []).flatMap(a => (a.tipo === 'parecido' ? [a] : [])), [plan]);
   const pendiente = parecidos.find(a => !respuestas[a.fila.renglon]);
   const faltan = parecidos.filter(a => !respuestas[a.fila.renglon]).length;
@@ -91,11 +100,17 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
   }
 
   async function importar() {
-    if (!plan || faltan) return;
+    if (!plan || faltan || sinPrecio.length) return;
     const productos = new Map<string, Producto>(catalogo.estado === 'listo' ? catalogo.productos.map(p => [p.id, p]) : []);
-    const decisiones: Decision[] = [];
+    const decisiones: DecisionCarga[] = [];
     for (const a of plan.acciones) {
-      if (a.tipo === 'igual') continue;
+      if (a.tipo === 'igual' || a.tipo === 'separado') continue;
+      if (a.tipo === 'anillo') {
+        const precio = precioDe(a)!;
+        const mismo = a.producto && !a.cambios.length && Math.round(a.producto.precioEtiqueta * 100) === Math.round(precio * 100);
+        if (!mismo) decisiones.push({ anillo: a, precio });
+        continue;
+      }
       if (a.tipo === 'nuevo') decisiones.push({ fila: a.fila, producto: null });
       else if (a.tipo === 'actualizar') decisiones.push({ fila: a.fila, producto: a.producto });
       else {
@@ -155,9 +170,10 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
             <li><strong>{cuenta.actualizar.toLocaleString('es-MX')}</strong> se actualizan</li>
             <li><strong>{cuenta.igual.toLocaleString('es-MX')}</strong> ya están igual</li>
             <li><strong>{cuenta.parecido.toLocaleString('es-MX')}</strong> con código parecido</li>
+            {cuenta.anillo > 0 && <li><strong>{cuenta.anillo.toLocaleString('es-MX')}</strong> anillos con tallas</li>}
           </ul>
           <p className="muted small">
-            {archivo} · {plural(plan.acciones.length + plan.repetidos.length, 'renglón', 'renglones')}
+            {archivo} · {plural(plan.acciones.reduce((n, a) => n + ('filas' in a ? a.filas.length : 1), 0) + plan.repetidos.length, 'renglón', 'renglones')}
             {descontar ? ` · ${plural(descontados, 'producto ajustado', 'productos ajustados')} por lo que se movió en BRILLO` : ''}
             {plan.negativos ? ` · ${plural(plan.negativos, 'existencia negativa queda', 'existencias negativas quedan')} en 0` : ''}
             {plan.repetidos.length ? ` · ${plural(plan.repetidos.length, 'renglón se omite', 'renglones se omiten')} porque su código ya venía antes en el archivo (${plan.repetidos.slice(0, 5).map(f => f.codigo).join(', ')}${plan.repetidos.length > 5 ? '…' : ''})` : ''}
@@ -167,6 +183,44 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
               {plural(plan.danados, 'producto trae', 'productos traen')} el código dañado por Excel (por ejemplo "4.12103E+11"): se importan sin código y se reconocen por su nombre.
               Para conservar esos códigos, exporta de Aronium y sube el archivo sin abrirlo ni guardarlo en Excel.
             </p>
+          )}
+
+          {separados.length > 0 && (
+            <div className="aviso-sin-stock small" role="alert">
+              <p><strong>{plural(separados.length, 'anillo está separado', 'anillos están separados')} en BRILLO</strong> (un producto por talla), así que no se cargan:</p>
+              <ul>{separados.slice(0, 10).map(a => <li key={a.base}><code>{a.base}</code>: {a.productos.map(p => p.codigo).join(', ')}</li>)}</ul>
+              <p>Júntalos en Inventario → <strong>Juntar tallas</strong> y vuelve a subir el archivo.</p>
+            </div>
+          )}
+
+          {pendientePrecio && (
+            <div className="tarjeta parecido">
+              <p><strong>Las tallas de este anillo traen precios distintos.</strong> <span className="muted small">({sinPrecio.length} por revisar)</span></p>
+              <p><strong>{pendientePrecio.nombre}</strong> · <code>{pendientePrecio.base}</code></p>
+              {pendientePrecio.precios.map(pr => (
+                <div key={pr} className="fila-parecido">
+                  <span>${pr.toLocaleString('es-MX')} en {pendientePrecio.filas.filter(f => Math.round(f.precio * 100) === Math.round(pr * 100)).map(f => `talla ${pendientePrecio.tallas.find(t => t.fila.renglon === f.renglon)?.talla ?? ''}`).join(', ')}</span>
+                  <button className="btn primario" onClick={() => setPrecios(x => ({ ...x, [pendientePrecio.base]: pr }))}>Usar ${pr.toLocaleString('es-MX')}</button>
+                </div>
+              ))}
+              <p className="muted small">Un anillo tiene un solo precio para todas sus tallas. No se guarda nada hasta que elijas.</p>
+            </div>
+          )}
+
+          {anillos.length > 0 && (
+            <details open={anillos.length <= 5}>
+              <summary>Ver anillos con tallas ({anillos.length})</summary>
+              <ul className="lista-cambios">
+                {anillos.slice(0, 200).map(a => (
+                  <li key={a.base}>
+                    <strong>{a.nombre}</strong> <span className="muted small">({a.base}) · {a.producto ? (a.cambios.length ? 'se actualiza' : 'ya está igual') : 'nuevo'}
+                      {precioDe(a) !== undefined ? ` · $${precioDe(a)!.toLocaleString('es-MX')}` : ' · falta elegir precio'}</span>
+                    <br />
+                    <span className="small">{a.tallas.map(t => `Talla ${t.talla}: ${t.antes !== null && t.antes !== t.fila.cantidad ? `${t.antes} → ` : ''}${t.fila.cantidad}${t.antes === null && a.producto ? ' (nueva)' : ''}`).join(' · ')}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
 
           {pendiente && (
@@ -206,8 +260,8 @@ function ModalImportar({ perfil, onCerrar, pestanas }: { perfil: PerfilUsuario; 
       <AccionesModal>
         <button className="btn" onClick={onCerrar} disabled={enviando}>{resultado ? 'Cerrar' : 'Cancelar'}</button>
         {plan && !resultado && (
-          <button className="btn primario" disabled={enviando || faltan > 0} onClick={() => void importar()}>
-            {enviando ? 'Importando…' : faltan ? `Revisa ${faltan} parecido${faltan === 1 ? '' : 's'}` : 'Importar'}
+          <button className="btn primario" disabled={enviando || faltan > 0 || sinPrecio.length > 0} onClick={() => void importar()}>
+            {enviando ? 'Importando…' : faltan ? `Revisa ${faltan} parecido${faltan === 1 ? '' : 's'}` : sinPrecio.length ? `Elige el precio de ${plural(sinPrecio.length, 'anillo', 'anillos')}` : 'Importar'}
           </button>
         )}
       </AccionesModal>

@@ -32,7 +32,7 @@ export const idsAparte = (indice: Record<string, unknown> | null | undefined, ex
 
 /** Quita todas las fotos de la galería: índice, miniatura y fotos aparte (dentro de la transacción del producto). */
 /** Huella para la búsqueda por foto, en segundo plano (ver busquedaFoto/trasGuardar.ts). Nunca detiene el guardado. */
-function huellaDespues(db: Firestore, p: Parameters<typeof import('../busquedaFoto/trasGuardar').huellaEnSegundoPlano>[1], fotos: import('../busquedaFoto/trasGuardar').CambioFotos) {
+export function huellaDespues(db: Firestore, p: Parameters<typeof import('../busquedaFoto/trasGuardar').huellaEnSegundoPlano>[1], fotos: import('../busquedaFoto/trasGuardar').CambioFotos) {
   if (typeof window === 'undefined') return;
   void import('../busquedaFoto/trasGuardar').then(m => m.huellaEnSegundoPlano(db, p, fotos)).catch(() => undefined);
 }

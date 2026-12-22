@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ajustarPlan, codigoComparable, datosDeGrupo, leerCsv, leerInventario, netoMovimientos, planear } from './aronium';
+import { ajustarPlan, codigoComparable, datosDeGrupo, leerCsv, leerInventario, filaDe, netoMovimientos, planear } from './aronium';
 import { normalizarProducto } from '../pagina/producto';
 
 const CAB = 'Name,ProductGroup,SKU,Barcode,MeasurementUnit,Markup,Price,Tax,IsTaxInclusivePrice,IsPriceChangeAllowed,IsUsingDefaultQuantity,IsService,IsEnabled,Description,Quantity,Supplier,ReorderPoint,PreferredQuantity,LowStockWarning,WarningQuantity,';
@@ -49,7 +49,7 @@ describe('importar Aronium', () => {
     ]);
     // Hoy BRILLO tiene pa=4 (5−2+1), pb=0 y pc=3.
     const plan = ajustarPlan(planear([f('A1', 5, 1), f('B1', 3, 2), f('C1', 3, 3)], [prod('pa', 'A1', 4), prod('pb', 'B1', 0), prod('pc', 'C1', 3)]), netos);
-    expect(plan.acciones.map(a => [a.tipo, a.fila.cantidad])).toEqual([['igual', 4], ['igual', 0], ['igual', 3]]);
-    expect(plan.acciones[0].fila.descontado).toBe(-1);
+    expect(plan.acciones.map(a => [a.tipo, filaDe(a).cantidad])).toEqual([['igual', 4], ['igual', 0], ['igual', 3]]);
+    expect(filaDe(plan.acciones[0]).descontado).toBe(-1);
   });
 });

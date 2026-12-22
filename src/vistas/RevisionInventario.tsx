@@ -12,6 +12,8 @@ import { etiquetaVariante, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
 import { FILA_ABAJO, FILA_ARRIBA, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { resolverCodigoConteo } from '../apartados/escanear';
+import { AvisoFaltaTalla } from './AvisoFaltaTalla';
+import { textoFaltaTalla, type TallaFaltante } from '../pagina/codigoTalla';
 import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
 import { MarcoModal, correrEnvio } from './Modal';
@@ -136,6 +138,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const [espacioId, setEspacioId] = useState<string>(todo);
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+  const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [pendientes, setPendientes] = useState(0);
   const [terminando, setTerminando] = useState(false);
@@ -169,6 +172,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     if (!t) return;
     setTexto('');
     const r = resolverCodigoConteo(productos, t);
+    setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
+    if (r.tipo === 'falta_talla') { sonar('error'); setAviso({ tipo: 'error', texto: `${textoFaltaTalla(r.falta.talla)} No se sumó.` }); return; }
     if (r.tipo === 'no_encontrado') { sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
     if (r.tipo === 'servicio') { sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
     if (!r.varianteId) { sonar('advertencia'); setElegir(r.producto); return; }
@@ -205,6 +210,10 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         />
         <button className="btn primario" type="submit" disabled={cargando || !texto.trim() || estado === 'terminada'}>Agregar</button>
       </form>
+      {faltaTalla && (
+        <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => setFaltaTalla(null)}
+          onAgregada={(p, varianteId) => { setFaltaTalla(null); void sumarUno({ ...p, variantes: [...p.variantes, { id: varianteId, color: '', talla: faltaTalla.talla, stock: 0, fotoId: null, codigo: faltaTalla.codigo }] }, varianteId); }} />
+      )}
       <p className={`revision-aviso ${aviso?.tipo ?? ''}`} role="status" aria-live="polite">
         {aviso?.texto ?? `Contando en: ${nombreEspacio}`}{pendientes > 0 ? ' · Guardando…' : ''}
       </p>

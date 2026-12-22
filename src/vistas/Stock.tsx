@@ -12,6 +12,9 @@ import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
+import { esDelAnillo, leerCodigoTalla, tallaFaltante } from '../pagina/codigoTalla';
+import { buscarPorCodigo, textoCodigos } from '../pagina/producto';
+import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import { fechaTicket } from '../venta/ticketFormato';
 import { Miniatura } from './Miniatura';
 import { Paginas, usePaginas } from './Paginas';
@@ -40,13 +43,18 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filas = useMemo(() => filasStock(productos, minimo), [productos, minimo]);
   const conteo = { poco: filas.filter(f => f.estado === 'poco').length, agotado: filas.filter(f => f.estado === 'agotado').length };
+  // Código de anillo con talla ("ANIX…#8XP"): se ven las tallas de ese anillo.
+  const conTalla = useMemo(() => leerCodigoTalla(q), [q]);
+  const exacto = useMemo(() => (conTalla ? buscarPorCodigo(productos, q) : null), [conTalla, productos, q]);
+  const falta = useMemo(() => (conTalla && !exacto ? tallaFaltante(productos, q) : null), [conTalla, exacto, productos, q]);
   const visibles = useMemo(() => {
     const t = normal(quitarPrefijoAim(q));
+    const delAnillo = (f: FilaStock) => !!conTalla && (exacto ? f.producto.id === exacto.producto.id && (!exacto.varianteId || f.varianteId === exacto.varianteId) : esDelAnillo(f.producto, conTalla.base));
     return filas
       .filter(f => vista === 'todo' || f.estado === vista)
-      .filter(f => !t || normal(`${f.producto.nombre} ${f.producto.codigo} ${f.variante} ${f.producto.categoria}`).includes(t))
+      .filter(f => !t || (exacto?.varianteId ? delAnillo(f) : delAnillo(f) || normal(`${f.producto.nombre} ${textoCodigos(f.producto)} ${f.variante} ${f.producto.categoria}`).includes(t)))
       .sort((a, b) => a.stock - b.stock || a.producto.nombre.localeCompare(b.producto.nombre, 'es'));
-  }, [filas, q, vista]);
+  }, [filas, q, vista, conTalla, exacto]);
   const pag = usePaginas(visibles, `${q}|${vista}`);
   const totalPiezas = filas.reduce((s, f) => s + f.stock, 0);
 
@@ -77,6 +85,7 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por nombre, código, variante o categoría" aria-label="Buscar" />
         <BotonCamara titulo="Buscar por etiqueta" onCodigo={t => setQ(limpiarCodigo(t))} />
       </div>
+      {falta && <AvisoFaltaTalla key={falta.codigo} falta={falta} perfil={perfil} onCerrar={() => setQ('')} />}
       {!visibles.length ? (
         <p className="muted vacio">No hay piezas con ese filtro.</p>
       ) : (
