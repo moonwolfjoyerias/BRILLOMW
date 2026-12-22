@@ -10,6 +10,8 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import { eliminarProducto } from '../pagina/guardarProducto';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { BotonBuscarPorFoto } from './BuscarPorFoto';
+import { HuellasCatalogo } from './HuellasCatalogo';
 import { DondePieza } from './DondePieza';
 import { CompartirPieza } from './CompartirPieza';
 import { MandarLinkApartar } from './MandarLinkApartar';
@@ -44,6 +46,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const [soloConExistencias, setSoloConExistencias] = useState(false);
   const [categoria, setCategoria] = useState('');
   const [abierto, setAbierto] = useState<Producto | null>(null);
+  const [huellas, setHuellas] = useState(false);
   /** undefined = formulario cerrado; null = producto nuevo; id = editar ese producto. */
   const [editando, setEditando] = useState<string | null | undefined>(undefined);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -86,6 +89,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           <button className="btn" onClick={() => setDonde(true)}>
             ¿Dónde está la pieza?
           </button>
+          {perfil.rol === 'admin' && <button className="btn" onClick={() => setHuellas(true)}>Huellas para búsqueda por foto</button>}
           <button className="btn" disabled={!productos.length} onClick={() => descargarProductos(productos.filter(p => p.mostrarEnCatalogo), 'Catálogo', 'catalogo-mw')}>
             Descargar Excel
           </button>
@@ -112,6 +116,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
             aria-label="Buscar"
           />
           <BotonCamara titulo="Buscar por etiqueta" onCodigo={t => setBusqueda(limpiarCodigo(t))} />
+          <BotonBuscarPorFoto productos={productos} onElegir={p => setAbierto(p)} />
         </div>
         <select value={material} onChange={e => setMaterial(e.target.value)} aria-label="Material">
           <option value="">Todos los materiales</option>
@@ -218,6 +223,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         />
       )}
       {donde && <DondePieza productos={productos} perfil={perfil} onCerrar={() => setDonde(false)} />}
+      {huellas && <HuellasCatalogo productos={productos} onCerrar={() => setHuellas(false)} />}
     </section>
   );
 }

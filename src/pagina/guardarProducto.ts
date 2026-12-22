@@ -31,6 +31,12 @@ export const idsAparte = (indice: Record<string, unknown> | null | undefined, ex
   [...new Set([...(indice?.aparte && Array.isArray(indice.fotos) ? (indice.fotos as unknown[]).map(String) : []), ...extra])];
 
 /** Quita todas las fotos de la galería: índice, miniatura y fotos aparte (dentro de la transacción del producto). */
+/** Huella para la búsqueda por foto, en segundo plano (ver busquedaFoto/trasGuardar.ts). Nunca detiene el guardado. */
+function huellaDespues(db: Firestore, p: Parameters<typeof import('../busquedaFoto/trasGuardar').huellaEnSegundoPlano>[1], fotos: import('../busquedaFoto/trasGuardar').CambioFotos) {
+  if (typeof window === 'undefined') return;
+  void import('../busquedaFoto/trasGuardar').then(m => m.huellaEnSegundoPlano(db, p, fotos)).catch(() => undefined);
+}
+
 function borrarGaleria(tx: Pick<Transaction, 'delete'>, db: Firestore, id: string, idsAntes: string[]) {
   tx.delete(doc(db, 'productosFotos', id));
   tx.delete(doc(db, 'productosMiniaturas', id));
@@ -113,6 +119,7 @@ export async function crearProducto(
     if (fotos) escribirIndiceGaleria(lote, db, id, fotos.indice, fotos.miniatura, [], fotos.ids);
     lote.set(doc(db, 'auditoria', registro.id), registro);
     await lote.commit();
+    if (fotos) huellaDespues(db, { ...nuevo, id }, { miniatura: fotos.miniatura, fotoId: fotos.ids[0] ?? '' });
     return { ok: true, id };
   } catch (e) {
     return { ok: false, error: mensajeError(e) };
@@ -173,6 +180,7 @@ export async function editarProducto(
       else if (quitarFotos) borrarGaleria(tx, db, alAbrir.id, idsAntes);
       tx.set(doc(db, 'auditoria', registro.id), registro);
     });
+    huellaDespues(db, { ...datos, id: alAbrir.id }, fotos ? { miniatura: fotos.miniatura, fotoId: fotos.ids[0] ?? '' } : quitarFotos ? 'quitar' : null);
     return null;
   } catch (e) {
     if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
@@ -238,6 +246,7 @@ export async function agregarFotoAlCompartir(
       escribirIndiceGaleria(tx, db, alAbrir.id, reparto.indice, miniatura, idsAntes, ids);
       tx.set(doc(db, 'auditoria', registro.id), registro);
     });
+    huellaDespues(db, alAbrir, { miniatura, fotoId: ids[0] ?? '' });
     return { ok: true, galeria };
   } catch (e) {
     if (e instanceof Error && e.message === 'ya-tiene-foto') return { ok: false, error: 'Esta pieza ya tiene foto (alguien se la acaba de poner). Cierra y vuelve a abrir Compartir.' };
@@ -302,6 +311,7 @@ export async function eliminarProducto(
       escribirEnResumen(tx, db, partes, alAbrir.id, null);
       tx.set(doc(db, 'auditoria', registro.id), registro);
     });
+    huellaDespues(db, alAbrir, 'quitar');
     return null;
   } catch (e) {
     if (e instanceof Error && e.message === 'no-existe') await quitarFantasmasDelResumen(db, [alAbrir.id]);
