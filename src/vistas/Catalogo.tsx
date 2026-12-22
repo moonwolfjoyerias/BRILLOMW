@@ -17,6 +17,9 @@ import { DondePieza } from './DondePieza';
 import { CompartirPieza } from './CompartirPieza';
 import { MandarLinkApartar } from './MandarLinkApartar';
 import { ContestarConLink, puedeContestarConLink } from './ContestarConLink';
+import { MandarAlGrupo } from './PublicacionDelDia';
+import { motivoNoElegible, publicadasRecientes, textoHace } from '../publicacion/modelo';
+import { leerPublicacionesRecientes } from '../publicacion/acciones';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { descargarProductos } from '../exportar/productos';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
@@ -55,6 +58,21 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const [donde, setDonde] = useState(false);
   /** Producto recién creado: se revisa si alguien lo pedía en la Lista de deseos. */
   const [contestar, setContestar] = useState(false);
+  // Publicación del día: piezas elegidas (null = sin modo de selección).
+  const [elegidas, setElegidas] = useState<string[] | null>(null);
+  const [recientes, setRecientes] = useState<Map<string, string> | null>(null);
+  const [soloNoPublicadas, setSoloNoPublicadas] = useState(false);
+  const [mandando, setMandando] = useState<Producto[] | null>(null);
+  const seleccionando = elegidas !== null;
+  function empezarPublicacion() {
+    setElegidas([]);
+    setSoloNoPublicadas(false);
+    leerPublicacionesRecientes(db).then(ps => setRecientes(publicadasRecientes(ps))).catch(() => setRecientes(new Map()));
+  }
+  const alternar = (p: Producto) => {
+    if (motivoNoElegible(p)) return;
+    setElegidas(es => (es ? (es.includes(p.id) ? es.filter(x => x !== p.id) : [...es, p.id]) : es));
+  };
   const [revisar, setRevisar] = useState<ProductoParaDeseos | null>(null);
 
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
@@ -67,13 +85,14 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         (!material || p.material === material) &&
         enCategoriaFiltro(p, categoria) &&
         (!soloConExistencias || stockTotal(p) > 0) &&
+        (!seleccionando || !soloNoPublicadas || !recientes?.has(p.id)) &&
         (!q || normal(`${p.nombre} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(q))
     )
       // Agotados o no disponibles al final, como en la página (el orden de
       // "lo más nuevo arriba" se conserva dentro de cada grupo).
       .sort((a, b) => Number(!a.disponible || stockTotal(a) <= 0) - Number(!b.disponible || stockTotal(b) <= 0));
-  }, [productos, busqueda, material, categoria, soloConExistencias]);
-  const pag = usePaginas(filtrados, [busqueda, material, categoria, soloConExistencias].join('|'));
+  }, [productos, busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas, recientes]);
+  const pag = usePaginas(filtrados, [busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas].join('|'));
 
   if (catalogo.estado === 'cargando') return <p className="muted">Cargando catálogo…</p>;
   if (catalogo.estado === 'error') return <p className="error">{catalogo.mensaje}</p>;
@@ -92,6 +111,9 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           <button className="btn" onClick={() => setDonde(true)}>
             ¿Dónde está la pieza?
           </button>
+          {puedeContestarConLink(perfil) && !seleccionando && (
+            <button className="btn" disabled={!productos.length} onClick={empezarPublicacion}>Publicación del día</button>
+          )}
           {puedeContestarConLink(perfil) && (
             <button className="btn" disabled={!productos.length} onClick={() => setContestar(true)}>Contestar con link de búsqueda</button>
           )}
@@ -110,6 +132,22 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         <p className="aviso-ok" role="status">
           {aviso}
         </p>
+      )}
+
+      {seleccionando && (
+        <div className="barra-publicacion" role="region" aria-label="Publicación del día">
+          <span><strong>{elegidas.length} {elegidas.length === 1 ? 'elegida' : 'elegidas'}</strong> <span className="muted small">· solo piezas del catálogo con existencia y con foto</span></span>
+          <label className="check">
+            <input type="checkbox" checked={soloNoPublicadas} onChange={e => setSoloNoPublicadas(e.target.checked)} />
+            Aún no publicadas
+          </label>
+          <span className="acciones">
+            <button className="btn" onClick={() => setElegidas(null)}>Cancelar</button>
+            <button className="btn primario" disabled={!elegidas.length} onClick={() => setMandando(elegidas.map(id => productos.find(p => p.id === id)).filter((p): p is Producto => !!p))}>
+              Preparar
+            </button>
+          </span>
+        </div>
       )}
 
       <div className="filtros filtros-catalogo">
@@ -156,7 +194,20 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         <ul className="rejilla">
           {pag.visibles.map(p => (
             <li key={p.id}>
-              <button className="tarjeta" onClick={() => setAbierto(p)}>
+              <button
+                className={`tarjeta${seleccionando ? ' tarjeta-elegible' : ''}${seleccionando && elegidas.includes(p.id) ? ' elegida' : ''}${seleccionando && motivoNoElegible(p) ? ' no-elegible' : ''}`}
+                onClick={() => (seleccionando ? alternar(p) : setAbierto(p))}
+                aria-pressed={seleccionando ? elegidas.includes(p.id) : undefined}
+                disabled={seleccionando && !!motivoNoElegible(p)}
+              >
+                {seleccionando && (
+                  <span className="marca-publicacion">
+                    {motivoNoElegible(p)
+                      ? <span className="chip agotado">{motivoNoElegible(p)}</span>
+                      : <span className={`casilla-publicacion${elegidas.includes(p.id) ? ' marcada' : ''}`} aria-hidden="true">{elegidas.includes(p.id) ? '✓' : ''}</span>}
+                    {recientes?.has(p.id) && <span className="chip pendiente">{textoHace(recientes.get(p.id)!)}</span>}
+                  </span>
+                )}
                 <Foto producto={p} alt={p.nombre} />
                 <div className="tarjeta-cuerpo">
                   <strong className="tarjeta-nombre">{p.nombre || 'Sin nombre'}</strong>
@@ -223,6 +274,20 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
             setRevisar(null);
             if (marcadas) {
               setAviso(`${marcadas} solicitud${marcadas === 1 ? '' : 'es'} de la Lista de deseos marcada${marcadas === 1 ? '' : 's'} como disponible${marcadas === 1 ? '' : 's'}; se les avisó.`);
+              setTimeout(() => setAviso(null), 6000);
+            }
+          }}
+        />
+      )}
+      {mandando && (
+        <MandarAlGrupo
+          productos={mandando}
+          perfil={perfil}
+          onCerrar={n => {
+            setMandando(null);
+            if (n) {
+              setElegidas(null);
+              setAviso(`Publicación del día: ${n} ${n === 1 ? 'pieza mandada' : 'piezas mandadas'} al grupo.`);
               setTimeout(() => setAviso(null), 6000);
             }
           }}
