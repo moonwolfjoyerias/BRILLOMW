@@ -174,6 +174,11 @@ export const orderBy: typeof F.orderBy = PILOTO
   ? (((c: string, dir: 'asc' | 'desc' = 'asc') => Object.assign(F.orderBy(c, dir), { [RESTR]: { tipo: 'orderBy', campo: c, dir } })) as typeof F.orderBy)
   : F.orderBy;
 export const limit: typeof F.limit = PILOTO ? (((n: number) => Object.assign(F.limit(n), { [RESTR]: { tipo: 'limit', n } })) as typeof F.limit) : F.limit;
+// Para leer una colección por páginas (respaldo/armar.ts). La práctica (piloto)
+// no las reconoce: el respaldo no se ofrece en BRILLO PILOTO.
+export const documentId = F.documentId;
+export const startAfter = F.startAfter;
+export const getCountFromServer = F.getCountFromServer;
 
 export const query: typeof F.query = PILOTO
   ? (((base: Consulta, ...cs: F.QueryConstraint[]) => {
