@@ -241,6 +241,7 @@ export function FichaConcesiones({ personaId }: { personaId: string }) {
             <span className="muted small bloque">
               {c.piezas.map(p => p.nombre).join(', ')}
               {c.abonos.length > 0 && ` · Abonos: ${c.abonos.map(a => `${a.folioAbono} ${$(a.monto)} (${fecha(a.fecha)})`).join(', ')}`}
+              {(c.devoluciones ?? []).length > 0 && ` · Regresó: ${(c.devoluciones ?? []).map(d => `${d.piezas.length} pieza${d.piezas.length === 1 ? '' : 's'} ${$(d.monto)} (${fecha(d.fecha)}${d.yaEnInventario ? ', piezas ya estaban en inventario' : ''})`).join(', ')}`}
             </span>
           </li>
         ))}
