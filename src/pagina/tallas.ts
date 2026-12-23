@@ -14,6 +14,7 @@ import { nuevoIdVariante } from './edicion';
 import { miniaturaDe } from './galeriaAparte';
 import { apartadoPor, huellaDespues } from './guardarProducto';
 import { cambiosQueda, planJuntar, type GrupoTallas } from './juntarTallas';
+import { aplicarCodigosTalla, type CodigoPorPasar } from './codigosTallaVariante';
 import { etiquetaVariante, normalizarProducto, type Producto } from './producto';
 import { escribirEnResumen, partesResumenTx } from './resumenCatalogo';
 
@@ -172,4 +173,47 @@ export async function juntarTallas(db: Firestore, grupo: GrupoTallas, quedaId: s
   }
   salenFinal.forEach(p => huellaDespues(db, p, 'quitar'));
   return null;
+}
+
+/**
+ * "Pasar códigos de talla a su variante" (solo Admin): escribe lo que mostró
+ * la vista previa (planCodigosTalla), producto por producto. Solo cambia el
+ * código de la variante y quita ese código de los extra; la existencia,
+ * precios y lo demás se quedan como están (se releen dentro de la transacción).
+ */
+export async function pasarCodigosTalla(db: Firestore, pasar: CodigoPorPasar[], perfil: PerfilUsuario, equipo: string): Promise<{ pasados: number; productos: number } | { error: string }> {
+  if (perfil.rol !== 'admin') return { error: 'Solo Administración puede pasar los códigos.' };
+  const porProducto = new Map<string, CodigoPorPasar[]>();
+  pasar.forEach(c => porProducto.set(c.productoId, [...(porProducto.get(c.productoId) ?? []), c]));
+  let pasados = 0;
+  let productos = 0;
+  const ahora = new Date();
+  try {
+    for (const [productoId, cs] of porProducto) {
+      // La transacción regresa cuántos pasó (si Firestore la reintenta, se cuenta una vez).
+      const n = await runTransaction(db, async tx => {
+        const ref = doc(db, 'productos', productoId);
+        const s = await tx.get(ref);
+        if (!s.exists()) return 0;
+        const datos = s.data() as Record<string, unknown>;
+        const partes = await partesResumenTx(tx, db);
+        const crudas = Array.isArray(datos.variantes) ? (datos.variantes as Record<string, unknown>[]) : [];
+        const extra = Array.isArray(datos.codigosExtra) ? (datos.codigosExtra as unknown[]).map(String) : [];
+        const r = aplicarCodigosTalla(crudas, extra, cs);
+        if (!r.pasados) return 0;
+        const nuevo = { ...datos, variantes: r.variantes, codigosExtra: r.codigosExtra, ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: ahora.toISOString(), origen: `BRILLO (${equipo}) · códigos de talla a su variante` } };
+        tx.set(ref, nuevo);
+        escribirEnResumen(tx, db, partes, productoId, nuevo);
+        const nombre = String(datos.nombre ?? productoId);
+        const reg = nuevoRegistroActividad(perfil, 'catalogo', 'codigos_talla_variante', conOrigen(`${nombre}: ${r.pasados} código(s) de talla pasados a su variante (${cs.map(c => c.codigo).join(', ')})`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+        return r.pasados;
+      });
+      if (n) { pasados += n; productos++; }
+    }
+    return { pasados, productos };
+  } catch (e) {
+    const m = texto(e);
+    return { error: `${pasados ? `Se pasaron ${pasados} código(s) y luego falló: ` : ''}${/permission/i.test(m) ? 'Firebase no dejó guardar (sin permiso).' : m}` };
+  }
 }

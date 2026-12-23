@@ -10,8 +10,8 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { MarcoModal } from './Modal';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo, normalCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
-import { etiquetaVariante, stockTotal, type Producto, codigosDe } from '../pagina/producto';
+import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
+import { etiquetaVariante, stockTotal, type Producto, coincidenciasPorCodigo, type CoincidenciaCodigo } from '../pagina/producto';
 import { ejecutarAccion, useApartados } from '../apartados/acciones';
 import { estaVencida, type Pieza, type Ventana } from '../apartados/modelo';
 import { Confirmar, confirmacionDescancelar, type Confirmacion, type Correr } from './Apartados';
@@ -20,12 +20,13 @@ const DIAS_QUITADAS = 60;
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const fechaCorta = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 
-export function buscarProductosDonde(productos: Producto[], texto: string): Producto[] {
+/** Por código exacto (con la variante, si el código es de una variante) o, si no, por nombre. */
+export function buscarProductosDonde(productos: Producto[], texto: string): CoincidenciaCodigo<Producto>[] {
   const t = normal(quitarPrefijoAim(texto));
   if (!t) return [];
-  const exactos = productos.filter(p => codigosDe(p).some(c => normalCodigo(c) === normalCodigo(texto)));
+  const exactos = coincidenciasPorCodigo(productos, texto);
   if (exactos.length) return exactos;
-  return productos.filter(p => normal(`${p.nombre} ${p.codigo}`).includes(t)).slice(0, 8);
+  return productos.filter(p => normal(`${p.nombre} ${p.codigo}`).includes(t)).slice(0, 8).map(producto => ({ producto, varianteId: null }));
 }
 
 export interface UbicacionPieza {
@@ -105,20 +106,22 @@ export function DondePieza({ productos, perfil, onCerrar }: { productos: Product
       ) : apartados.estado === 'error' ? (
         <p className="error">{apartados.mensaje}</p>
       ) : (
-        encontrados.map(p => {
+        encontrados.map(({ producto: p, varianteId }) => {
           const u = ubicarProducto(p, ventanas);
+          const escaneada = varianteId ? p.variantes.find(v => v.id === varianteId) : undefined;
           const total = u.apartadas.reduce((s, g) => s + g.piezas.length, 0);
           const bolsita = u.apartadas.reduce((s, g) => s + g.piezas.filter(x => x.enBolsita).length, 0);
           return (
             <section key={p.id} className="donde-producto">
               <header><strong>{p.nombre}</strong> <span className="muted small">{p.codigo}</span></header>
+              {escaneada && <p className="donde-escaneada small">Código de la variante <strong>{etiquetaVariante(escaneada)}</strong>: hay <strong>{Math.max(0, escaneada.stock)}</strong> en el local.</p>}
               <div className="donde-numeros">
                 <div><span>Disponibles en el local</span><strong>{u.disponibles}</strong></div>
                 <div><span>Apartadas</span><strong>{total}</strong>{total > 0 && <small>{bolsita} en bolsita</small>}</div>
               </div>
               {p.variantes.length > 1 && (
                 <ul className="donde-variantes">
-                  {p.variantes.map(v => <li key={v.id}><span>{etiquetaVariante(v) || 'Variante'}</span><strong>{Math.max(0, v.stock)}</strong></li>)}
+                  {p.variantes.map(v => <li key={v.id} className={v.id === varianteId ? 'escaneada' : undefined}><span>{etiquetaVariante(v) || 'Variante'}{v.id === varianteId ? ' ← escaneada' : ''}</span><strong>{Math.max(0, v.stock)}</strong></li>)}
                 </ul>
               )}
               <h3>Quién la tiene apartada</h3>

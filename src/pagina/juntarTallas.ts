@@ -5,7 +5,8 @@
 //
 // - Se queda el producto con más fotos (empate: el más antiguo).
 // - Cada talla pasa como variante con su existencia y su código completo; si
-//   dos productos traen la misma talla (y color), se suman.
+//   dos productos traen la misma talla (y color), se suman. El código viejo de
+//   cada anillo ("…#8XP") queda en el código de su variante.
 // - El que se queda toma el código base (sin "#talla"); los códigos extra de
 //   los que se van pasan a sus códigos extra (las etiquetas viejas se siguen
 //   leyendo).
@@ -105,8 +106,23 @@ export function planJuntar<P extends Producto>(grupo: GrupoTallas<P>, quedaId: s
     }
   }
   tallas.sort((a, b) => ordenTalla(a.variante.talla, b.variante.talla) || a.variante.color.localeCompare(b.variante.color));
+  // El código viejo de cada anillo ("ANIX…#8XP") va en el código de SU variante
+  // (la de su talla), para que al escanear la etiqueta vieja se tome esa talla
+  // directo. Si esa variante traía otro código, ese pasa a los códigos extra.
+  const desplazados: string[] = [];
+  const puestos = new Set<string>();
+  for (const p of [queda, ...salen]) {
+    const t = leerCodigoTalla(p.codigo);
+    if (!t) continue;
+    const destino = tallas.find(x => x.de.some(d => d.productoId === p.id) && mismaTalla(x.variante.talla, t.talla));
+    if (!destino || puestos.has(destino.variante.id)) continue;
+    puestos.add(destino.variante.id);
+    const antes = destino.variante.codigo?.trim() ?? '';
+    if (antes && clave(antes) !== clave(t.codigo)) desplazados.push(antes);
+    destino.variante.codigo = t.codigo;
+  }
   const codigoVariante = new Set(tallas.map(t => clave(t.variante.codigo ?? '')).filter(Boolean));
-  const codigosExtra = [...new Set([...queda.codigosExtra, ...salen.flatMap(p => p.codigosExtra), ...salen.map(p => p.codigo)]
+  const codigosExtra = [...new Set([...queda.codigosExtra, ...salen.flatMap(p => p.codigosExtra), ...salen.map(p => p.codigo), ...desplazados]
     .map(c => c.trim()).filter(c => c && clave(c) !== grupo.base && !codigoVariante.has(clave(c))))];
   const fotos = fotosDe(queda);
   const fotosPasanDe = fotos ? null : salen.find(p => fotosDe(p) > 0) ?? null;

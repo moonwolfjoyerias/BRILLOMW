@@ -6,7 +6,9 @@ import { BotonCamara } from '../escaner/EscanerQR';
 import { sonar } from '../caja/sonidos';
 import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import type { TallaFaltante } from '../pagina/codigoTalla';
-import { resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA } from '../apartados/escanear';
+import { elegidaParaApartado, resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA, type CodigoEscaneado } from '../apartados/escanear';
+import { ElegirRepetido } from './ElegirRepetido';
+import type { CoincidenciaCodigo } from '../pagina/producto';
 import { CreditosApartados } from './CorreccionesApartados';
 import { Miniatura } from './Miniatura';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -770,6 +772,7 @@ function NuevaVentana({
   const [precio, setPrecio] = useState('');
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
   const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
+  const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const { enviando, error, setError, enviar } = useEnvio();
 
   const sugerencias = persona ? [] : buscarPersonas(personas, nombre, 6);
@@ -805,11 +808,21 @@ function NuevaVentana({
   // Código leído con la cámara o con el lector de mano (Enter en el buscador), como en la Caja.
   function alEscanearPieza(texto: string) {
     if (!texto.trim()) return;
-    const r = resolverCodigoApartado(productos, texto);
+    tomarCodigo(resolverCodigoApartado(productos, texto));
+  }
+
+  function tomarCodigo(r: CodigoEscaneado) {
     setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
+    setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
     if (r.tipo === 'encontrado') {
       elegirProducto(r.producto.id);
       if (r.varianteId) setVarianteId(r.varianteId);
+      setQProducto('');
+      setAvisoCodigo(null);
+      return;
+    }
+    if (r.tipo === 'repetido') {
+      sonar('advertencia');
       setQProducto('');
       setAvisoCodigo(null);
       return;
@@ -928,6 +941,7 @@ function NuevaVentana({
         </div>
       </div>
       {avisoCodigo && <p className="error" role="alert">{avisoCodigo}</p>}
+      {repetidos.length > 0 && <ElegirRepetido opciones={repetidos} onElegir={c => tomarCodigo(elegidaParaApartado(c))} onCerrar={() => setRepetidos([])} />}
       {faltaTalla && <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => setFaltaTalla(null)} />}
       <select value={productoId} onChange={e => elegirProducto(e.target.value)} aria-label="Producto">
         <option value="">Selecciona un producto…</option>
