@@ -100,7 +100,7 @@ export function ascensosPorConfirmar<P extends PersonaParaVinculo & { tipo?: str
 ): AscensoPorConfirmar<P>[] {
   const out: AscensoPorConfirmar<P>[] = [];
   for (const [miembroId, persona] of personasPorMiembro(miembros, personas)) {
-    if (persona.tipo !== 'lider' || persona.estado === 'inactiva') continue;
+    if (persona.tipo !== 'lider' || persona.estado === 'inactiva' || persona.estado === 'baja') continue;
     const lider = miembros.find(m => m.id === miembroId)!;
     const registrado = persona.rangoActualKey || 'sin_rango';
     let nuevo = registrado;

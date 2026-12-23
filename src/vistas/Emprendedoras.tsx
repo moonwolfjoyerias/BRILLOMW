@@ -57,6 +57,11 @@ import {
   RANGOS_MW,
   rangoLabel,
   reactivar,
+  reactivarBaja,
+  devolverAcceso,
+  esDadaDeBaja,
+  sinBajas,
+  personasVisibles,
   reasignacionAlGuardar,
   sinSolicitudRama,
   superiorSugerida,
@@ -109,6 +114,8 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const [saldos, setSaldos] = useState<Record<string, number>>({});
   const [saldoDe, setSaldoDe] = useState<PersonaAdmin | null>(null);
   const [conSaldo, setConSaldo] = useState(false);
+  // Las dadas de baja no se ven; solo Admin puede mostrarlas para encontrarlas.
+  const [verBajas, setVerBajas] = useState(false);
   const [paraImprimir, setParaImprimir] = useState<ReactNode>(null);
   const [activaDesde, setActivaDesde] = useState('');
   const [mostrarFechaManual, setMostrarFechaManual] = useState(false);
@@ -160,7 +167,8 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   if (datos.estado === 'error') return <p className="error">No se pudieron cargar las emprendedoras y líderes. Revisa la conexión.</p>;
   const { personas, financiero } = datos;
   const ventanas = apartados.estado === 'listo' ? apartados.ventanas : [];
-  const personasFiltradas = filtrarPersonas(personas, { ...f, rango: '' })
+  const conBajas = verBajas && perfil.rol === 'admin';
+  const personasFiltradas = filtrarPersonas(personasVisibles(personas, verBajas, perfil.rol), { ...f, rango: '' })
     .filter(p => !f.rango || (p.tipo === 'lider' && (rangos.get(p.id) ?? 'sin_rango') === f.rango))
     .filter(p => !conSaldo || (saldos[p.id] ?? 0) > 0);
   const lista = personasFiltradas.filter(p => !activaDesde || resumenDesde.has(p.id));
@@ -168,7 +176,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const totalDesde = lista.reduce((total, p) => total + (resumenDesde.get(p.id)?.monto ?? 0), 0);
   const elegida = seleccion ? personas.find(p => p.id === seleccion) : undefined;
   const set = (k: keyof FiltrosPersonas, v: string) => setF(x => ({ ...x, [k]: v }));
-  const lideres = personas.filter(p => p.tipo === 'lider').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
+  const lideres = sinBajas(personas).filter(p => p.tipo === 'lider').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
   const abrirCalendarioActivo = () => {
     const input = fechaActivaRef.current;
     if (input && typeof input.showPicker === 'function') {
@@ -192,7 +200,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
         </div>
         {perfil.rol === 'admin' && (
           <div className="acciones-encabezado">
-            <NumerosRepetidos personas={personas} onVer={setSeleccion} />
+            <NumerosRepetidos personas={sinBajas(personas)} onVer={setSeleccion} />
             <BotonesImportarClientes perfil={perfil} personas={personas} miembros={arbol.estado === 'listo' ? arbol.miembros : null} />
           </div>
         )}
@@ -207,7 +215,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
         </select>
         <select value={f.estado} onChange={e => set('estado', e.target.value)} aria-label="Estado">
           <option value="">Todos los estados</option>
-          {Object.entries(ESTADOS_CUENTA_PERSONA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          {Object.entries(ESTADOS_CUENTA_PERSONA).filter(([k]) => conBajas || k !== 'baja').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select value={f.categoria} onChange={e => set('categoria', e.target.value)} aria-label="Categoría">
           <option value="">Todas las categorías</option>
@@ -240,6 +248,9 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           </span>
         )}
         <label className="check"><input type="checkbox" checked={conSaldo} onChange={e => setConSaldo(e.target.checked)} /> Con saldo a favor</label>
+        {perfil.rol === 'admin' && (
+          <label className="check"><input type="checkbox" checked={verBajas} onChange={e => { setVerBajas(e.target.checked); if (!e.target.checked && f.estado === 'baja') set('estado', ''); }} /> Ver dadas de baja</label>
+        )}
         <select value={orden} onChange={e => setOrden(e.target.value as 'nombre' | 'invertido')} aria-label="Ordenar">
           <option value="nombre">Ordenar por nombre</option>
           <option value="invertido">Total invertido (mayor a menor)</option>
@@ -493,6 +504,32 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
               </div>
             </div>
           )}
+          {perfil.rol === 'admin' && esDadaDeBaja(p) && (
+            <div className="nota-apartado">
+              <strong>Cuenta dada de baja</strong>
+              <p className="small">No aparece en listas ni buscadores; sus ventas, tickets, comisiones y Plan MW pasados se conservan. Al reactivarla queda activa y sin líder asignada, pero <strong>sin acceso a la página</strong> hasta que se lo devuelvas.</p>
+              <div className="acciones izq">
+                <button className="btn primario" disabled={enviando} onClick={() => aplicar(
+                  { personas: [{ id: p.id, aplicar: reactivarBaja }], actividad: [{ accion: 'reactivar_cuenta_baja', descripcion: `${nombre} reactivada por Admin (estaba dada de baja) — sin líder y sin acceso a la página todavía` }] },
+                  `¿Reactivar a ${nombre}? Quedará activa y sin líder asignada, todavía sin acceso a la página.`
+                )}>Reactivar</button>
+              </div>
+            </div>
+          )}
+          {perfil.rol === 'admin' && !esDadaDeBaja(p) && p.crudo.accesoSuspendido === true && (
+            <div className="nota-apartado">
+              <strong>Sin acceso a la página</strong>
+              <p className="small">{p.firebaseUid ? 'Se reactivó después de estar dada de baja. Cuando quieras que vuelva a entrar, devuélvele el acceso.' : 'Se reactivó después de estar dada de baja y ya no tiene acceso ligado: para que entre, créale un acceso nuevo.'}</p>
+              {p.firebaseUid && (
+                <div className="acciones izq">
+                  <button className="btn" disabled={enviando} onClick={() => aplicar(
+                    { personas: [{ id: p.id, aplicar: devolverAcceso }], actividad: [{ accion: 'devolver_acceso', descripcion: `Admin devolvió el acceso a la página a ${nombre}` }] },
+                    `¿Devolver el acceso a la página a ${nombre}?`
+                  )}>Devolver acceso</button>
+                </div>
+              )}
+            </div>
+          )}
           {p.solicitudCambioRamaPendiente && (() => {
             const sol = p.solicitudCambioRamaPendiente;
             const propuesta = personas.find(x => x.id === sol.liderPropuestaId);
@@ -579,7 +616,7 @@ function EditarInfo({ p, personas, ventanas, perfil, onCerrar }: { p: PersonaAdm
   const [reasignar, setReasignar] = useState<'baja' | 'inactiva' | null>(null);
   const { enviando, error, setError, enviar } = useEnvio();
   const set = <K extends keyof DatosInfo>(k: K, v: DatosInfo[K]) => setD(x => ({ ...x, [k]: v }));
-  const candidatas = personas.filter(x => x.tipo === 'lider' && x.id !== p.id).sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
+  const candidatas = personas.filter(x => x.tipo === 'lider' && x.id !== p.id && (!esDadaDeBaja(x) || x.id === p.liderId)).sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
   const nombre = [d.nombre.trim(), d.apellidos.trim()].filter(Boolean).join(' ');
 
   const cambio = (): CambioPersonas => ({
@@ -834,7 +871,9 @@ function Apartados({ p, ventanas }: { p: PersonaAdmin; ventanas: Ventana[] }) {
   );
 }
 
-function Equipo({ p, personas, perfil }: { p: PersonaAdmin; personas: PersonaAdmin[]; perfil: PerfilUsuario }) {
+function Equipo({ p, personas: todas, perfil }: { p: PersonaAdmin; personas: PersonaAdmin[]; perfil: PerfilUsuario }) {
+  // Su equipo sin las dadas de baja (siguen en sus ventas y comisiones pasadas).
+  const personas = useMemo(() => sinBajas(todas), [todas]);
   const { conNivel, porLider } = useMemo(() => descendencia(personas, p.id), [personas, p.id]);
   const [nivelAbierto, setNivelAbierto] = useState<number | null>(null);
   const [agregar, setAgregar] = useState('');

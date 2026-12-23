@@ -3,6 +3,7 @@
 // saldo a favor y compras. Staff lo ve en solo consulta: no edita contacto
 // ni agrega saldo, y en los tickets no puede regresar piezas al inventario. Líder, estado de la cuenta, categoría y tipo se cambian
 // en Emprendedoras y Líderes (Administración), donde están sus reglas.
+import { sinBajas } from '../personas/modelo';
 import { puede } from '../sesion/permisos';
 import { normalTelefono, problemaTelefono } from '../personas/telefono';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
@@ -79,7 +80,8 @@ export function Clientes({ perfil }: { perfil: PerfilUsuario }) {
     return () => clearTimeout(t);
   }, [paraImprimir]);
 
-  const personas = datos.estado === 'listo' ? datos.personas : [];
+  // Sin las dadas de baja (sus tickets viejos siguen con su nombre).
+  const personas = useMemo(() => (datos.estado === 'listo' ? sinBajas(datos.personas) : []), [datos]);
   const lista = useMemo(() => {
     const t = normal(q);
     return personas
