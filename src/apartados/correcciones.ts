@@ -149,3 +149,100 @@ export async function volverAContar(db: Firestore, compraId: string, perfil: Per
   if (!err && aviso.a) avisarCompra(aviso.a.personaId, aviso.a.fecha);
   return err;
 }
+
+// ------------------------------------------------------------ toda una ventana
+
+/** Cambio de Plan MW por mes al marcar (o volver a contar) varias compras a la vez. */
+export function planMWVariasAntesDespues(docs: Iterable<[string, DocCompra]>, compraIds: string[], cuenta: boolean): { mk: string; antes: number; despues: number }[] {
+  const lista = [...docs];
+  const ids = new Set(compraIds);
+  const cambiadas = new Map<string, DocCompra>();
+  const meses = new Set<string>();
+  let personaId = '';
+  for (const [id, d] of lista) {
+    if (!ids.has(id) || d.tipo !== 'apartado') continue;
+    const c = d as CompraPiezaCorregible;
+    if (cuenta ? !(c.estado === 'rechazada' && c.noCuenta) : c.estado !== 'confirmada') continue;
+    const mk = mesDeCompra(c);
+    if (mk) meses.add(mk);
+    personaId = c.personaId;
+    cambiadas.set(id, cuenta
+      ? { ...c, estado: 'confirmada', fechaCuenta: c.fechaCuentaManual?.fecha || (c.noCuenta?.fechaCuentaAntes ?? c.fechaCuenta) }
+      : { ...c, estado: 'rechazada', fechaCuenta: null });
+  }
+  const antes = lista.map(([, d]) => d);
+  const despues = lista.map(([id, d]) => cambiadas.get(id) ?? d);
+  const mes = (l: DocCompra[], mk: string) => puntosDelMesPorPersona(l, mk).get(personaId)?.mes ?? 0;
+  return [...meses].sort().map(mk => ({ mk, antes: mes(antes, mk), despues: mes(despues, mk) }));
+}
+
+/** "Plan MW de diciembre 2026 baja $1,200.00" */
+export const textoCambioPlanMes = (c: { mk: string; antes: number; despues: number }, etiqueta: (mk: string) => string) => {
+  const dif = r2(c.despues - c.antes);
+  return dif === 0 ? `Plan MW de ${etiqueta(c.mk)}: no cambia` : `Plan MW de ${etiqueta(c.mk)} ${dif < 0 ? 'baja' : 'sube'} ${pesos(Math.abs(dif))}`;
+};
+
+/**
+ * "No cuenta (toda la ventana)": marca todas las piezas que hoy cuentan, igual
+ * que una por una (estado 'rechazada' + noCuenta), en UNA transacción y con un
+ * registro en la bitácora con la lista de piezas.
+ */
+export async function marcarVentanaNoCuenta(db: Firestore, ventanaId: string, compraIds: string[], motivo: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const avisos: Aviso[] = [];
+  const err = await ejecutar(async () => {
+    if (!puedeCorregirApartados(perfil)) throw new ErrorCorreccion('Solo Administración puede marcar que una compra no cuenta.');
+    if (!motivo.trim()) throw new ErrorCorreccion('Escribe por qué estas compras no deben contar.');
+    await runTransaction(db, async tx => {
+      avisos.length = 0;
+      const snaps = await Promise.all(compraIds.map(id => tx.get(doc(db, COL_COMPRAS, id))));
+      const a = snaps.filter(s => s.exists() && (s.data() as DocCompra).tipo === 'apartado' && (s.data() as DocCompra).estado === 'confirmada');
+      if (!a.length) throw new ErrorCorreccion('Ninguna pieza de esta ventana cuenta ahora.');
+      const en = new Date();
+      const lineas: string[] = [];
+      let persona = '';
+      for (const s of a) {
+        const d = s.data() as CompraPiezaCorregible;
+        const marca: NoCuenta = { motivo: motivo.trim(), por: perfil.nombre, porRol: perfil.rol, en: en.toISOString(), fechaCuentaAntes: d.fechaCuenta };
+        tx.update(s.ref, { estado: 'rechazada', fechaCuenta: null, motivo: marca.motivo, noCuenta: marca });
+        lineas.push(`${d.producto} (${pesos(d.monto)})`);
+        persona = d.personaNombre;
+        avisos.push({ personaId: d.personaId, fecha: d.fechaCuenta });
+      }
+      const r = nuevoRegistroActividad(perfil, 'apartados', 'ventana_no_cuenta',
+        conOrigen(`Ventana ${ventanaId} de ${persona} NO cuenta para Plan MW (${a.length} pieza${a.length === 1 ? '' : 's'}): ${lineas.join(', ')}. Motivo: ${motivo.trim()}`, equipo), equipo, en);
+      tx.set(doc(db, 'auditoria', r.id), r);
+    });
+  });
+  if (!err) avisos.forEach(x => avisarCompra(x.personaId, x.fecha));
+  return err;
+}
+
+/** "Volver a contar (toda la ventana)": las piezas marcadas "No cuenta" vuelven a contar en su fecha original. */
+export async function volverAContarVentana(db: Firestore, ventanaId: string, compraIds: string[], perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const avisos: Aviso[] = [];
+  const err = await ejecutar(async () => {
+    if (!puedeCorregirApartados(perfil)) throw new ErrorCorreccion('Solo Administración puede volver a contar una compra.');
+    await runTransaction(db, async tx => {
+      avisos.length = 0;
+      const snaps = await Promise.all(compraIds.map(id => tx.get(doc(db, COL_COMPRAS, id))));
+      const a = snaps.filter(s => { const d = s.exists() ? (s.data() as CompraPiezaCorregible) : null; return !!d && d.tipo === 'apartado' && d.estado === 'rechazada' && !!d.noCuenta; });
+      if (!a.length) throw new ErrorCorreccion('Ninguna pieza de esta ventana está marcada como "No cuenta".');
+      const en = new Date();
+      const lineas: string[] = [];
+      let persona = '';
+      for (const s of a) {
+        const d = s.data() as CompraPiezaCorregible;
+        const fechaVuelve = d.fechaCuentaManual?.fecha || d.noCuenta!.fechaCuentaAntes;
+        tx.update(s.ref, { estado: 'confirmada', fechaCuenta: fechaVuelve, motivo: deleteField(), noCuenta: deleteField() });
+        lineas.push(`${d.producto} (${pesos(d.monto)}; se había quitado por: ${d.noCuenta!.motivo})`);
+        persona = d.personaNombre;
+        avisos.push({ personaId: d.personaId, fecha: fechaVuelve });
+      }
+      const r = nuevoRegistroActividad(perfil, 'apartados', 'ventana_vuelve_a_contar',
+        conOrigen(`Ventana ${ventanaId} de ${persona} vuelve a contar para Plan MW (${a.length} pieza${a.length === 1 ? '' : 's'}): ${lineas.join(', ')}`, equipo), equipo, en);
+      tx.set(doc(db, 'auditoria', r.id), r);
+    });
+  });
+  if (!err) avisos.forEach(x => avisarCompra(x.personaId, x.fecha));
+  return err;
+}
