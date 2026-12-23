@@ -96,7 +96,8 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, o
     } else if (d.tipo === 'elegir_variante') { sonar('advertencia'); setTalla(''); setElegir(d.producto); }
   };
   return (
-    <form className="campo-pieza" onSubmit={tomar}>
+    // data-escaneo: el Enter del lector solo agrega la pieza; no pregunta "¿Guardar?" de la ventana.
+    <form className="campo-pieza" onSubmit={tomar} data-escaneo>
       <label className="campo">
         <span>{etiqueta}</span>
         <span className="en-linea">
