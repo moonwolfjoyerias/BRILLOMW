@@ -28,6 +28,8 @@ export const puedeEditarVentas = (rol: PerfilUsuario['rol']) => rol === 'admin';
 /** Por qué solo se pueden cambiar los comentarios (null = se puede editar todo). */
 export function soloComentarios(v: VentaRegistrada): string | null {
   if (v.estado !== 'completada') return 'La venta está cancelada.';
+  // Liquidó piezas de un apartado: sus renglones y pagos no se editan (solo los comentarios).
+  if (v.apartados?.length) return 'Este ticket liquidó piezas de un apartado: solo se pueden editar los comentarios.';
   return null;
 }
 

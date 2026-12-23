@@ -2556,3 +2556,23 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .respaldo-datos dd { margin: 2px 0 0; font-weight: 600; }
 .respaldo-resumen .tabla-scroll { max-height: 360px; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .respaldo-barra span { transition: none; } }
+
+/* Caja: apartados que se cobran aquí */
+.apartados-caja { margin: 10px 0; border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 10px 12px; background: var(--surface); }
+.apartados-caja-cabeza { all: unset; display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; cursor: pointer; min-height: 32px; }
+.apartados-caja-lista { list-style: none; margin: 6px 0 10px; padding: 0; }
+.apartados-caja-lista li { border-top: 1px solid var(--mw-border); padding: 6px 0; }
+.apartados-caja-lista li:first-child { border-top: 0; }
+.apartados-caja-lista .check { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.apartados-caja .ap-pieza { display: flex; flex-direction: column; min-width: 0; }
+.apartados-caja .ap-saldo { display: flex; flex-direction: column; align-items: flex-end; font-weight: 600; font-variant-numeric: tabular-nums; }
+.apartados-caja .elegir-todas { margin-top: 6px; }
+.deposito-caja { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--mw-gold-soft); border-left: 3px solid var(--mw-gold); }
+.se-lleva { margin: 6px 0; }
+.linea-apartado .sin-foto { display: inline-flex; align-items: center; justify-content: center; color: var(--mw-purple); }
+.mandados-caja { margin: 0 0 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--mw-lilac-soft); }
+.mandados-caja ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.mandados-caja li { display: flex; gap: 6px; align-items: center; }
+.mandados-caja .btn.mandado { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: left; gap: 0 8px; }
+.mandados-caja .btn.mandado .muted { grid-column: 1; }
+.mandados-caja .btn.mandado strong { grid-column: 2; grid-row: 1 / span 2; align-self: center; }

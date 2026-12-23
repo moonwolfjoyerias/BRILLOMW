@@ -16,7 +16,8 @@ const ETIQUETA_PAGO: Record<MetodoBase, string> = {
   regalo: 'REGALO',
   souvenir: 'SOUVENIR',
   cambio_fisico: 'CAMBIO FISICO',
-  saldo_favor: 'SALDO A FAVOR'
+  saldo_favor: 'SALDO A FAVOR',
+  deposito_apartado: 'DEPOSITO DE APARTADO'
 };
 const etiquetaPago = (m: string) => (ETIQUETA_PAGO as Record<string, string>)[m] ?? nombreMetodo(m).toUpperCase();
 

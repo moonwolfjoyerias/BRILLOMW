@@ -102,6 +102,8 @@ export interface Ventana {
   avisoVencimientoEnviado?: boolean;
   avisoVencimiento1DiaEnviado?: boolean;
   avisoVencimiento2HorasEnviado?: boolean;
+  /** Piezas que el equipo mandó a cobrar a la caja (Apartados → "Mandar a caja"). */
+  porCobrarEnCaja?: { piezas: string[]; por: string; fecha: string } | null;
   /** Campos que la página agregue en el futuro se conservan tal cual. */
   [extra: string]: unknown;
 }
@@ -474,6 +476,41 @@ export function calcularLiquidar(v: Ventana, idsElegidos: string[], decision: 'a
   const hayDeposito = cubreTodo && v.depositoApartadoDisponible > 0;
   const monto = hayDeposito && decision === 'aplicar' ? Math.max(0, r2(total - v.depositoApartadoDisponible)) : total;
   return { seleccionadas, total, cubreTodo, hayDeposito, monto };
+}
+
+/**
+ * Liquidar en CAJA (apartados/cobroEnCaja.ts): mismos efectos que liquidar()
+ * (pedido, cierre de la ventana, depósito aplicado o a crédito), pero cada
+ * pieza anota cómo se pagó según las formas de pago del ticket (lo de saldo a
+ * favor queda como saldo a favor y no cuenta para Plan MW, igual que hoy) y la
+ * referencia es el folio del ticket. Quita la marca de "mandado a caja".
+ */
+export function liquidarEnCaja(
+  ventana: Ventana,
+  idsElegidos: string[],
+  decision: 'aplicar' | 'credito' | null,
+  folio: string,
+  reparto: (monto: number) => { metodo: string; monto: number }[],
+  usuario: string,
+  ahora = new Date()
+): Resultado {
+  const r = liquidar(ventana, idsElegidos, { metodo: 'local', referencia: `Ticket ${folio}` }, decision, usuario, ahora);
+  if (!r.ok) return r;
+  const fecha = ahoraISO(ahora);
+  const ids = new Set(idsElegidos);
+  for (const p of r.ventana.apartados) {
+    if (!ids.has(p.id)) continue;
+    p.pagos = p.pagos.flatMap(x => {
+      if (x.fecha !== fecha || x.tipo !== 'liquidacion' || x.metodo !== 'local' || x.referencia !== `Ticket ${folio}`) return [x];
+      const partes = reparto(x.monto);
+      return partes.length ? partes.map(y => ({ ...x, metodo: y.metodo, monto: y.monto })) : [{ ...x, metodo: 'caja' }];
+    });
+  }
+  // El historial dice que fue en caja (no "pago en local").
+  r.ventana.auditoria.push(historial(`Cobrado en caja: ticket ${folio}`, usuario, ahora));
+  r.ventana.porCobrarEnCaja = null;
+  r.efectos.actividad = { accion: 'liquidar_ventana_en_caja', descripcion: `${r.efectos.actividad.descripcion} — cobrado en caja, ticket ${folio}` };
+  return r;
 }
 
 /**

@@ -1,6 +1,8 @@
 import { Miniatura } from './Miniatura';
 import { doc, getDoc, setDoc } from '../datos/firestore';
-import { useApartadosParaCaja } from '../apartados/acciones';
+import { ejecutarAccion, useApartadosParaCaja } from '../apartados/acciones';
+import { apartadosDeCliente, conDeposito, depositosDelCarrito, mandadosACaja, METODO_DEPOSITO, totalDepositoAplicado, lineaDeApartado, type MandadoACaja } from '../apartados/cobroEnCaja';
+import { ApartadosDeClienta, DepositosEnCaja, MandadosACaja } from './ApartadosEnCaja';
 import { bloqueadas, piezasEnApartado, textoPiezaEnApartado, type PiezaEnApartado } from '../apartados/enCaja';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_TARJETAS, leerCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta } from '../tarjetas/modelo';
@@ -152,6 +154,13 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   // Solo las ventanas abiertas y las de pedidos sin entregar (no toda la colección).
   const ventanasCaja = useApartadosParaCaja(db, pedidosPagados.estado === 'listo' ? pedidosPagados.pedidos : null);
   const enApartado = (lineas: typeof carrito) => piezasEnApartado(lineas, cliente.tipo !== 'publico' ? cliente.personaId : null, ventanasCaja, pedidosPagados.estado === 'listo' ? pedidosPagados.pedidos : []);
+  // Apartados que se cobran aquí (ver apartados/cobroEnCaja.ts).
+  const apartadosClienta = cliente.tipo !== 'publico' ? apartadosDeCliente(ventanasCaja, cliente.personaId) : [];
+  const depositos = depositosDelCarrito(carrito, ventanasCaja);
+  const depositoAplicado = totalDepositoAplicado(depositos);
+  const hayApartados = carrito.some(l => l.apartado);
+  const [seLleva, setSeLleva] = useState(true);
+  const mandados = mandadosACaja(ventanasCaja);
   const [autorizadas, setAutorizadas] = useState<Set<string>>(new Set());
   const [bloqueo, setBloqueo] = useState<PiezaEnApartado[] | null>(null);
   function intentarCobrar() {
@@ -229,7 +238,25 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
     }
     setCliente(c);
     if (carrito.some(l => l.garantia)) setCarrito(cs => repartirGarantias(cs.map(l => garantiaParaCliente(l, c, productos))));
+    // Las piezas de apartado son de su dueña: si cambia la clienta, se quitan.
+    if (carrito.some(l => l.apartado && l.apartado.usuarioId !== c.personaId)) setCarrito(cs => cs.filter(l => !l.apartado || l.apartado.usuarioId === c.personaId));
     return true;
+  }
+
+  /** Apartado mandado desde Apartados: elige a la clienta y carga sus piezas. */
+  async function cargarMandado(m: MandadoACaja) {
+    const persona = personasCaja.estado === 'listo' ? personasCaja.personas.find(p => p.id === m.ventana.usuarioId) : undefined;
+    if (!persona) { setAviso(`No encuentro a ${m.ventana.usuarioNombre} en Emprendedoras y Líderes: elígela a mano.`); return; }
+    if (cliente.personaId !== persona.id && !(await cambiarCliente(clienteDesdePersona(persona, nombreCompleto(persona))))) return;
+    setCarrito(cs => [...cs.filter(l => l.apartado?.ventanaId !== m.ventana.id), ...m.piezas.map(p => lineaDeApartado(m.ventana, p))]);
+    setAviso(null);
+  }
+  async function quitarMandado(m: MandadoACaja) {
+    const r = await ejecutarAccion(db, {
+      ventanaId: m.ventana.id,
+      accion: a => (a ? { ok: true, ventana: { ...a, porCobrarEnCaja: null }, efectos: { actividad: { accion: 'quitar_de_caja', descripcion: `Se quitó de la caja el apartado de ${a.usuarioNombre}` } } } : { ok: false, error: 'Ese apartado ya no existe.' })
+    }, perfil, equipoActual());
+    if (!r.ok) setAviso(r.error);
   }
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const personasCaja = usePersonas();
@@ -341,6 +368,19 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <ul className="lineas">
                 {[...carrito].reverse().map(l => {
                   const pu = precioUnitario(l, cliente);
+                  if (l.apartado) {
+                    return (
+                      <li key={l.clave} className="linea con-foto linea-apartado">
+                        <span className="sin-foto" aria-hidden="true">⧗</span>
+                        <div className="linea-desc">
+                          <strong><span className="chip pendiente">Apartado</span> {l.descripcion.replace(/^Apartado · /, '')}</strong>
+                          <span className="muted small">Lo que falta por pagar · ya se descontó del inventario al apartar</span>
+                        </div>
+                        <button className="btn mini" onClick={() => setCarrito(c => c.filter(x => x.clave !== l.clave))}>Quitar</button>
+                        <strong className="linea-importe">{dinero(pu)}</strong>
+                      </li>
+                    );
+                  }
                   if (l.garantia) {
                     return (
                       <li key={l.clave} className="linea con-foto">
@@ -385,7 +425,16 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
             </section>
           </div>
           <div className="panel-venta">
+            <MandadosACaja mandados={mandados} onCargar={m => void cargarMandado(m)} onQuitar={m => void quitarMandado(m)} />
             <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} deshabilitado={reasignandoCambio} />
+            {cliente.tipo !== 'publico' && <ApartadosDeClienta nombre={cliente.nombre} grupos={apartadosClienta} carrito={carrito} onAgregar={ls => { setCarrito(cs => [...cs, ...ls]); sonar('aceptado'); }} />}
+            <DepositosEnCaja depositos={depositos} onUsar={(id, usar) => setCarrito(cs => conDeposito(cs, id, usar))} />
+            {hayApartados && (
+              <label className="check se-lleva">
+                <input type="checkbox" checked={seLleva} onChange={e => setSeLleva(e.target.checked)} /> Se lleva las piezas apartadas ahora
+                {!seLleva && <span className="muted small"> (quedan en su bolsita, como hoy)</span>}
+              </label>
+            )}
             {aviso && <p className="error" role="alert">{aviso}</p>}
             {cambio && (
               <p className="nota-apartado small">
@@ -419,6 +468,12 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
               <dd className="muted small">{dinero(totales.iva)}</dd>
               <dt className="total">Total</dt>
               <dd className="total">{dinero(totales.total)}</dd>
+              {depositoAplicado > 0 && (
+                <>
+                  <dt>Depósito de apartado</dt>
+                  <dd>−{dinero(depositoAplicado)}</dd>
+                </>
+              )}
               {cambio && (
                 <>
                   <dt>Cambio físico</dt>
@@ -443,7 +498,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                 Vaciar
               </button>
               <button className="btn primario cobrar" onClick={intentarCobrar} disabled={!hayVenta || reasignandoCambio}>
-                Cobrar {dinero(aplicarCreditos(totales.total, aFavor, 0, false).porPagar)}
+                Cobrar {dinero(aplicarCreditos(Math.max(0, totales.total - depositoAplicado), aFavor, 0, false).porPagar)}
               </button>
             </AccionesModal>
             <div className="acciones-caja-mosaico">
@@ -583,7 +638,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       )}
       {cobrando && (
         <Cobro
-          total={totales.total}
+          total={Math.max(0, Math.round((totales.total - depositoAplicado) * 100) / 100)}
           aFavor={aFavor}
           saldo={cliente.tipo !== 'publico' ? saldo : 0}
           puedeGuardarSaldo={cliente.tipo !== 'publico' && !!cliente.personaId}
@@ -591,7 +646,9 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           onVerificacion={() => setParaImprimir(<TicketVerificacion cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} ancho={anchoGuardado()} />)}
           onCancelar={() => setCobrando(false)}
           onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios, excedente) => {
-            const r = await registrarVenta(db, { caja, fechaDia: hoy, cliente, carrito, pagos, recibido, cambio: cambioEfectivo, excedente, perfil, equipo: equipoActual(), cambioId: cambio?.id ?? null, comentarios, promociones: promos.total > 0 ? { resultado: promos, cupones } : undefined });
+            // El depósito del apartado (si se usa) va como su propio pago: sale en el ticket, no es dinero de hoy.
+            const conDep = depositoAplicado > 0 ? [{ metodo: METODO_DEPOSITO, monto: depositoAplicado, referencia: null }, ...pagos.filter(p => p.monto > 0)] : pagos;
+            const r = await registrarVenta(db, { caja, fechaDia: hoy, cliente, carrito, pagos: conDep, recibido, cambio: cambioEfectivo, excedente, perfil, equipo: equipoActual(), cambioId: cambio?.id ?? null, comentarios, promociones: promos.total > 0 ? { resultado: promos, cupones } : undefined, seLlevaApartados: seLleva });
             if (!r.ok) {
               if (r.preciosDesactualizados) {
                 setRevisionPrecios(r.preciosDesactualizados);

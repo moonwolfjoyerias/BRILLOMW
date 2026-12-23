@@ -196,6 +196,7 @@ type Modal =
   | { tipo: 'nueva' }
   | { tipo: 'deposito'; v: Ventana }
   | { tipo: 'liquidar'; v: Ventana }
+  | { tipo: 'mandar'; v: Ventana }
   | { tipo: 'quitar'; v: Ventana; pieza: Pieza }
   | { tipo: 'comprobante'; v: Ventana }
   | { tipo: 'vencida'; v: Ventana }
@@ -380,6 +381,7 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
       )}
       {modal?.tipo === 'deposito' && <ConfirmarDeposito v={modal.v} ventanas={ventanas} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'liquidar' && <Liquidar v={modal.v} ventanas={ventanas} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === 'mandar' && <MandarACaja v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'quitar' && <QuitarPieza v={modal.v} pieza={modal.pieza} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'comprobante' && <PedirComprobante v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'vencida' && <ContactoVencida v={modal.v} onCerrar={() => setModal(null)} />}
@@ -462,8 +464,12 @@ function FilaVentana({
   if (v.estado === 'activa') {
     if (n) {
       acciones.push(
-        <button key="liq" className="btn primario mini" onClick={() => onModal({ tipo: 'liquidar', v })}>
-          {v.fechaDeclaracionPago ? 'Ya pagó todo' : 'Liquidar apartado'}
+        ...(v.porCobrarEnCaja ? [<span key="encaja" className="chip estado-aviso">En caja por cobrar ({v.porCobrarEnCaja.piezas.length} {plural(v.porCobrarEnCaja.piezas.length, 'pieza')})</span>] : []),
+        <button key="caja" className="btn primario mini" onClick={() => onModal({ tipo: 'mandar', v })}>
+          {v.porCobrarEnCaja ? 'Cambiar lo mandado a caja' : 'Mandar a caja'}
+        </button>,
+        <button key="liq" className="btn mini" onClick={() => onModal({ tipo: 'liquidar', v })}>
+          {v.fechaDeclaracionPago ? 'Ya pagó todo' : 'Liquidar (transferencia o saldo)'}
         </button>,
         <button
           key="can"
@@ -1000,7 +1006,9 @@ function useSaldoPersona(personaId: string): number {
   return saldo;
 }
 
-export function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo = 0 }: {
+export function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo = 0, sinLocal = false }: {
+  /** Liquidar: el pago en tienda pasa por la caja ("Mandar a caja"); aquí solo pagos a distancia. */
+  sinLocal?: boolean;
   metodo: MetodoApartado;
   setMetodo: (m: MetodoApartado) => void;
   referencia: string;
@@ -1014,7 +1022,7 @@ export function CamposPago({ metodo, setMetodo, referencia, setReferencia, saldo
         <span>Método</span>
         <select value={metodo} onChange={e => setMetodo(e.target.value as MetodoApartado)}>
           <option value="transferencia">Transferencia</option>
-          <option value="local">Pago en local</option>
+          {!sinLocal && <option value="local">Pago en local</option>}
           {(saldo > 0 || metodo === 'saldo_favor') && <option value="saldo_favor">Saldo a favor ({dinero(saldo)})</option>}
         </select>
       </label>
@@ -1238,7 +1246,7 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
   const [elegidas, setElegidas] = useState<string[]>(() => activas.filter(p => !declaradas.size || declaradas.has(p.id)).map(p => p.id));
   const [decision, setDecision] = useState<'aplicar' | 'credito'>('aplicar');
   const saldo = useSaldoPersona(v.usuarioId);
-  const [metodo, setMetodo] = useState<MetodoApartado>(solicitudSaldo(v)?.para === 'liquidar' ? 'saldo_favor' : 'local');
+  const [metodo, setMetodo] = useState<MetodoApartado>(solicitudSaldo(v)?.para === 'liquidar' ? 'saldo_favor' : 'transferencia');
   const [referencia, setReferencia] = useState('');
   const { enviando, error, setError, enviar } = useEnvio();
   const calc = calcularLiquidar(v, elegidas, decision);
@@ -1308,10 +1316,72 @@ function Liquidar({ v, ventanas, perfil, correr, onCerrar }: { v: Ventana; venta
           <label className="check"><input type="checkbox" checked={revisado} onChange={e => setRevisado(e.target.checked)} /> Ya revisé: no se cobraron en caja</label>
         </div>
       )}
-      {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} />}
+      {calc.monto > 0 && <CamposPago metodo={metodo} setMetodo={setMetodo} referencia={referencia} setReferencia={setReferencia} saldo={saldo} sinLocal />}
+      {calc.monto > 0 && <p className="muted small">¿Paga en tienda? Usa “Mandar a caja”: se cobra ahí, sale su ticket y entra al corte.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando || !elegidas.length || (!!avisoCero && !revisado)}>{enviando ? 'Guardando…' : 'Confirmar liquidación'}</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+// ------------------------------------------------------------ mandar a caja
+
+/**
+ * Pago en tienda: las piezas elegidas quedan "por cobrar en caja" (la caja
+ * las muestra arriba; al cobrarlas sale el ticket y entran al corte).
+ */
+function MandarACaja({ v, perfil, correr, onCerrar }: { v: Ventana; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void }) {
+  const activas = piezasActivas(v);
+  const ya = v.porCobrarEnCaja?.piezas ?? [];
+  const [elegidas, setElegidas] = useState<string[]>(() => (ya.length ? activas.filter(p => ya.includes(p.id)) : activas).map(p => p.id));
+  const { enviando, error, setError, enviar } = useEnvio();
+  const total = activas.filter(p => elegidas.includes(p.id)).reduce((s, p) => s + p.saldo, 0);
+  const todas = elegidas.length === activas.length;
+  const alternar = (id: string) => setElegidas(es => (es.includes(id) ? es.filter(x => x !== id) : [...es, id]));
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (!elegidas.length) return setError('Elige al menos una pieza.');
+    const ids = [...elegidas];
+    void enviar(() => correr({
+      ventanaId: v.id,
+      accion: a => {
+        if (!a) return { ok: false, error: 'Ese apartado ya no existe.' };
+        const nueva = { ...a, porCobrarEnCaja: { piezas: ids, por: perfil.nombre, fecha: new Date().toISOString() } };
+        return { ok: true, ventana: nueva, efectos: { actividad: { accion: 'mandar_a_caja', descripcion: `${ids.length} ${plural(ids.length, 'pieza')} del apartado de ${a.usuarioNombre} mandadas a cobrar en caja` } } };
+      }
+    }, `Mandado a caja: ${v.usuarioNombre} (${dinero(total)}).`));
+  }
+  function quitar() {
+    void enviar(() => correr({
+      ventanaId: v.id,
+      accion: a => (a ? { ok: true, ventana: { ...a, porCobrarEnCaja: null }, efectos: { actividad: { accion: 'quitar_de_caja', descripcion: `Se quitó de la caja el apartado de ${a.usuarioNombre}` } } } : { ok: false, error: 'Ese apartado ya no existe.' })
+    }, 'Se quitó de la lista de la caja.'));
+  }
+  return (
+    <MarcoModal titulo="Mandar a caja" onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
+      <p className="muted">{v.usuarioNombre} paga en tienda: la caja lo verá en “Apartados mandados a caja”, lo cobra ahí, sale su ticket y entra al corte.</p>
+      <fieldset className="piezas-liquidar">
+        <legend>Piezas que va a pagar</legend>
+        {activas.map(p => (
+          <label key={p.id} className="check">
+            <input type="checkbox" checked={elegidas.includes(p.id)} onChange={() => alternar(p.id)} />
+            <span>{p.producto}{p.variante ? ` · ${p.variante}` : ''}</span>
+            <strong>{dinero(p.saldo)}</strong>
+          </label>
+        ))}
+      </fieldset>
+      <p className="resumen-cobro">Por cobrar en caja: {dinero(total)}</p>
+      {v.depositoApartadoDisponible > 0 && (
+        <p className="muted small">{todas
+          ? `Son todas sus piezas: en la caja se pregunta si usa su depósito de ${dinero(v.depositoApartadoDisponible)}.`
+          : `El depósito de ${dinero(v.depositoApartadoDisponible)} solo se puede usar si paga todas sus piezas.`}</p>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        {v.porCobrarEnCaja && <button type="button" className="btn" disabled={enviando} onClick={quitar}>Quitar de la caja</button>}
+        <button type="submit" className="btn primario" disabled={enviando || !elegidas.length}>{enviando ? 'Guardando…' : 'Mandar a caja'}</button>
       </AccionesModal>
     </MarcoModal>
   );

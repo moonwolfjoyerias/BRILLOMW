@@ -218,6 +218,7 @@ export async function anularTicket(db: Firestore, folio: string, motivo: string,
       const v = s.data() as VentaRegistrada;
       if (v.estado !== 'completada') throw new ErrorDuplicado('Ese ticket ya estaba cancelado.');
       if (v.cambioFisico) throw new ErrorDuplicado('Ese ticket tiene un cambio físico: edítalo (quita las piezas) en lugar de anularlo.');
+      if (v.apartados?.length) throw new ErrorDuplicado('Este ticket liquidó piezas de un apartado (ya pasaron a liquidadas, a su pedido y a Plan MW), así que no se puede cancelar ni cambiar desde aquí. Si hubo un error, avisa a Administración para corregir el apartado.');
       const comisiones = await prepararCancelacionComisionesVenta(tx, db, v, perfil, motivo, equipo, new Date().toISOString());
       // Lecturas
       const vendidas = v.lineas.filter(l => !l.esServicio && l.productoId && l.varianteId);
