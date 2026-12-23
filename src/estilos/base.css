@@ -2557,6 +2557,12 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .respaldo-resumen .tabla-scroll { max-height: 360px; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .respaldo-barra span { transition: none; } }
 
+/* Reportes: promedio de dinero recibido por día */
+.tarjeta-promedio-dia { cursor: default; grid-column: span 2; }
+.tarjeta-promedio-dia small { font-size: 0.8rem; line-height: 1.35; }
+.tarjeta-promedio-dia .sin-dato { font-size: 1rem; color: var(--mw-text-muted); font-weight: 500; }
+@media (max-width: 600px) { .tarjeta-promedio-dia { grid-column: auto; } }
+
 /* Nueva ventana de apartado: lista de piezas */
 .lista-piezas-ventana { margin: 12px 0; border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; }
 .lista-piezas-ventana h3 { margin: 0 0 8px; font-size: 1rem; display: flex; gap: 8px; align-items: center; }
