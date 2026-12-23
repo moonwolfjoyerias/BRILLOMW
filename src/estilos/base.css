@@ -2541,3 +2541,18 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 /* Código de una variante escaneado: se marca esa variante. */
 .donde-variantes li.escaneada { border-color: var(--mw-purple); background: var(--mw-lilac-soft); font-weight: 600; }
 .donde-escaneada { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--mw-lilac-soft); }
+/* Configuración → Respaldo */
+.respaldo .interruptor { white-space: normal; align-items: flex-start; margin: 4px 0 12px; font-size: 0.92rem; }
+.respaldo .interruptor input { margin-top: 2px; flex-shrink: 0; }
+.respaldo .config-campos .campo input { width: 100%; max-width: 340px; box-sizing: border-box; }
+.respaldo-aviso { margin: 6px 0 14px; padding: 10px 12px; border-left: 3px solid var(--mw-gold); background: var(--mw-gold-soft); border-radius: 6px; font-weight: 500; }
+.respaldo-avance { margin: 0 0 12px; }
+.respaldo-avance p { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.respaldo-barra { height: 8px; border-radius: 999px; background: var(--mw-border); overflow: hidden; }
+.respaldo-barra span { display: block; height: 100%; background: var(--mw-purple); border-radius: inherit; transition: width 200ms ease; }
+.respaldo-resumen { margin-top: 16px; }
+.respaldo-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; margin: 0 0 12px; }
+.respaldo-datos dt { font-size: 0.8rem; color: var(--mw-text-muted); }
+.respaldo-datos dd { margin: 2px 0 0; font-weight: 600; }
+.respaldo-resumen .tabla-scroll { max-height: 360px; overflow: auto; }
+@media (prefers-reduced-motion: reduce) { .respaldo-barra span { transition: none; } }

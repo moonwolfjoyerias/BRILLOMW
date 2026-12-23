@@ -334,13 +334,17 @@ describe('BRILLO nunca usa mi-equipo', () => {
     expect(usan).toEqual([]);
   });
 
+  // El respaldo (Configuración → Respaldo) solo copia estas colecciones tal
+  // cual al archivo; no las usa para ningún cálculo.
+  const SOLO_RESPALDO = 'respaldo/colecciones.ts';
+
   it('solo arbol/fuente.ts usa los documentos del árbol (brilloArbol)', () => {
-    const usan = codigo().filter(f => f.ruta !== 'arbol/fuente.ts' && /['"]brilloArbol['"]/.test(f.texto)).map(f => f.ruta);
+    const usan = codigo().filter(f => f.ruta !== 'arbol/fuente.ts' && f.ruta !== SOLO_RESPALDO && /['"]brilloArbol['"]/.test(f.texto)).map(f => f.ruta);
     expect(usan).toEqual([]);
   });
 
   it('el historial congelado de mi-equipo no se usa para ningún cálculo', () => {
-    const usan = codigo().filter(f => !f.ruta.endsWith('.css') && lineasDeCodigo(f.texto).some(l => /historialMiEquipo|historial-mi-equipo/i.test(l))).map(f => f.ruta);
+    const usan = codigo().filter(f => !f.ruta.endsWith('.css') && f.ruta !== SOLO_RESPALDO && lineasDeCodigo(f.texto).some(l => /historialMiEquipo|historial-mi-equipo/i.test(l))).map(f => f.ruta);
     expect(usan).toEqual([]);
   });
 });
