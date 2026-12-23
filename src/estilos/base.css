@@ -2562,3 +2562,19 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .tarjeta-promedio-dia small { font-size: 0.8rem; line-height: 1.35; }
 .tarjeta-promedio-dia .sin-dato { font-size: 1rem; color: var(--mw-text-muted); font-weight: 500; }
 @media (max-width: 600px) { .tarjeta-promedio-dia { grid-column: auto; } }
+
+/* Nueva ventana de apartado: lista de piezas */
+.lista-piezas-ventana { margin: 12px 0; border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; }
+.lista-piezas-ventana h3 { margin: 0 0 8px; font-size: 1rem; display: flex; gap: 8px; align-items: center; }
+.lista-piezas-ventana ul { list-style: none; margin: 0; padding: 0; }
+.lista-piezas-ventana li { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--mw-border); }
+.lista-piezas-ventana li:first-child { border-top: 0; }
+.lista-piezas-ventana .lp-nombre { display: flex; flex-direction: column; min-width: 0; }
+.lista-piezas-ventana .lp-precio input { width: 100%; text-align: right; }
+.lista-piezas-ventana .lp-total { display: flex; justify-content: space-between; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mw-border); font-size: 1.05rem; }
+.lista-piezas-ventana .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Emprendedoras → Números repetidos (solo lectura) */
+.numeros-repetidos { display: grid; gap: 1rem; margin-top: 0.75rem; }
+.grupo-repetido h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.grupo-repetido .tabla { width: 100%; }

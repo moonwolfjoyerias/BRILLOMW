@@ -1,6 +1,7 @@
 // Reportes de Documentos (por rango de fechas), puros para probarlos:
 // tipo de pago, tipo de pago por cliente, por usuario (quien cobró),
 // descuentos manuales, piezas más vendidas y movimientos de efectivo.
+import { normalTelefono } from '../personas/telefono';
 import { dineroQueEntro, metodosDinero } from '../pagos/tipos';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { TurnoCaja } from '../caja/turno';
@@ -102,7 +103,7 @@ export function relacionSinAlta(ventas: VentaRegistrada[]): FilaSinAlta[] {
   const m = new Map<string, FilaSinAlta>();
   for (const v of ventas) {
     if (v.estado !== 'completada' || !v.cliente.sinAlta) continue;
-    const tel = (v.cliente.sinAlta.telefono || '').replace(/\D/g, '');
+    const tel = normalTelefono(v.cliente.sinAlta.telefono);
     const k = tel || v.cliente.nombre.trim().toLowerCase();
     const f = m.get(k) ?? { nombre: v.cliente.nombre, telefono: v.cliente.sinAlta.telefono || '', compras: 0, piezas: 0, total: 0, ultima: '', folios: [] };
     f.compras++;

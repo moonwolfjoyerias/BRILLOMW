@@ -104,8 +104,8 @@ export function useApartados(db: Firestore): EstadoApartados {
 interface Opciones {
   /** Ventana a modificar; null = ventana nueva (la crea la acción). */
   ventanaId: string | null;
-  /** Producto/variante cuya existencia se descuenta (apartar una pieza). */
-  descontar?: { productoId: string; varianteId: string };
+  /** Producto/variante cuya existencia se descuenta (apartar una o varias piezas; repetida = 2 piezas). */
+  descontar?: { productoId: string; varianteId: string } | { productoId: string; varianteId: string }[];
   /** Mensaje si no hay existencia de lo que se descuenta (por omisión, el de apartar). */
   sinExistencia?: string;
   /** Pagar con el saldo a favor de la e/l: se descuenta en la misma transacción. */
@@ -132,6 +132,7 @@ export async function ejecutarAccion(
     return { ok: false, error: 'Sin conexión a internet. Para guardar apartados se necesita conexión.' };
   }
   const refCreditos = doc(db, ...DOC_CREDITOS);
+  const aDescontar = !op.descontar ? [] : Array.isArray(op.descontar) ? op.descontar : [op.descontar];
   try {
     const ventana = await runTransaction(db, async tx => {
       // 1) Lecturas (todas antes de escribir).
@@ -143,7 +144,7 @@ export async function ejecutarAccion(
       const creditos = (snapC.exists() ? snapC.data() : {}) as Record<string, number>;
       // Productos que podrían cambiar de existencia: el que se aparta y las piezas activas.
       const idsProductos = new Set<string>();
-      if (op.descontar?.productoId) idsProductos.add(op.descontar.productoId);
+      aDescontar.forEach(d => d.productoId && idsProductos.add(d.productoId));
       actual && piezasActivas(actual).forEach(p => p.productoId && idsProductos.add(p.productoId));
       const productos = new Map<string, { ref: DocumentReference; datos: Record<string, unknown>; variantes: Record<string, unknown>[]; nombre: string; codigo: string } | null>();
       for (const id of idsProductos) {
@@ -174,13 +175,19 @@ export async function ejecutarAccion(
       // 3) Existencias: descontar (apartar) y restaurar (cancelar).
       const cambios = new Map<string, Record<string, unknown>[]>();
       const variantesDe = (id: string) => cambios.get(id) ?? productos.get(id)?.variantes ?? null;
-      if (op.descontar) {
-        const vs = variantesDe(op.descontar.productoId);
+      // Una por pieza: dos de la misma variante descuentan 2 (y deben alcanzar las 2).
+      for (const d of aDescontar) {
+        const vs = variantesDe(d.productoId);
+        const nombre = productos.get(d.productoId)?.nombre;
         if (!vs) throw new ErrorAccion('Ese producto ya no existe en el catálogo.');
-        const v = vs.find(x => x.id === op.descontar!.varianteId);
+        const v = vs.find(x => x.id === d.varianteId);
         if (!v) throw new ErrorAccion('Esa variante ya no existe en el catálogo.');
-        if (!(Number(v.stock) > 0)) throw new ErrorAccion(op.sinExistencia ?? 'Ya no hay existencia de esa variante (alguien más la apartó o vendió).');
-        cambios.set(op.descontar.productoId, cambiarExistencia(vs, op.descontar.varianteId, -1));
+        if (!(Number(v.stock) > 0)) {
+          throw new ErrorAccion(op.sinExistencia ?? (aDescontar.length > 1 && nombre
+            ? `Ya no alcanza la existencia de ${nombre} (alguien más la apartó o vendió, o pusiste más piezas de las que hay). No se guardó nada.`
+            : 'Ya no hay existencia de esa variante (alguien más la apartó o vendió).'));
+        }
+        cambios.set(d.productoId, cambiarExistencia(vs, d.varianteId, -1));
       }
       for (const p of efectos.restaurarStock ?? []) {
         const vs = variantesDe(p.productoId);
@@ -224,10 +231,10 @@ export async function ejecutarAccion(
         escribirEnResumen(tx, db, partesResumen, id, { ...p.datos, ...cambio });
       });
       // Historial de Stock.
-      if (op.descontar) {
-        const p = productos.get(op.descontar.productoId)!;
-        anotarMovimiento(tx, db, { ...op.descontar, producto: { nombre: p.nombre, codigo: p.codigo, variantes: p.variantes }, tipo: 'apartado', cantidad: -1, referencia: nueva.id, nota: nueva.usuarioNombre, por: perfil.nombre }, ahora);
-      }
+      aDescontar.forEach((d, i) => {
+        const p = productos.get(d.productoId)!;
+        anotarMovimiento(tx, db, { productoId: d.productoId, varianteId: d.varianteId, producto: { nombre: p.nombre, codigo: p.codigo, variantes: p.variantes }, tipo: 'apartado', cantidad: -1, referencia: nueva.id, nota: nueva.usuarioNombre, por: perfil.nombre }, i ? new Date(ahora.getTime() + i) : ahora);
+      });
       for (const r of efectos.restaurarStock ?? []) {
         const p = productos.get(r.productoId);
         if (p) anotarMovimiento(tx, db, { ...r, producto: { nombre: p.nombre, codigo: p.codigo, variantes: p.variantes }, tipo: 'cancelacion_apartado', cantidad: 1, referencia: nueva.id, nota: nueva.usuarioNombre, por: perfil.nombre }, ahora);

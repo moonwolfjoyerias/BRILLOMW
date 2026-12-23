@@ -2,6 +2,7 @@
 // desde el sitio): de inscripción (`solicitudesInscripcion`) y de evento
 // (`solicitudesEventos`). Mismas reglas que js/solicitudes-modelo.js y
 // js/solicitudes-eventos-modelo.js de la página.
+import { mensajeTelefonoRepetido, mismoTelefono, normalTelefono, quienTieneTelefono } from '../personas/telefono';
 import { CAMPOS_FINANCIEROS, type PersonaAdmin } from '../personas/modelo';
 
 type Doc = Record<string, unknown>;
@@ -156,8 +157,7 @@ export function generarCredenciales(nombreCompleto: string, usuariosPersonas: st
 
 export function existeCorreoOTelefono(personas: Pick<PersonaAdmin, 'id' | 'correo' | 'telefono'>[], correo: string, telefono: string): boolean {
   const c = correo.trim().toLowerCase();
-  const t = telefono.replace(/\D/g, '');
-  return personas.some(p => (c && p.correo.trim().toLowerCase() === c) || (t && p.telefono.replace(/\D/g, '') === t));
+  return personas.some(p => (c && p.correo.trim().toLowerCase() === c) || mismoTelefono(p.telefono, telefono));
 }
 
 /**
@@ -189,7 +189,7 @@ export function armarPersonaNueva(d: DatosPersonaNueva, cred: { usuario: string;
     categoria: d.categoria,
     viveEnSLP: d.viveEnSLP,
     estado: 'activa',
-    telefono: d.telefono,
+    telefono: normalTelefono(d.telefono),
     correo: d.correo,
     fotoUrl: '',
     usuario: cred.usuario,
@@ -276,14 +276,18 @@ export const RIESGO_EQUIPO_INFLADO_TOPE = 3;
  */
 export function revisarInscripcion(s: SolicitudInscripcion, todas: Solicitud[], personas: PersonaAdmin[]): { riesgo: boolean; conteo: number | null; duplicada: string | null } {
   const correo = (v: string) => v.trim().toLowerCase();
-  const tel = (v: string) => v.replace(/\D/g, '');
+  const tel = (v: string) => normalTelefono(v);
   const c = correo(s.correo);
   const t = tel(s.telefono);
   const otras = todas.filter((x): x is SolicitudInscripcion => x.tipo === 'inscripcion' && x.id !== s.id);
   let duplicada: string | null = null;
   if (s.estado === 'pendiente') {
     if (otras.some(x => x.estado === 'pendiente' && ((c && correo(x.correo) === c) || (t && tel(x.telefono) === t)))) duplicada = 'Hay otra solicitud pendiente con este correo o teléfono.';
-    else if (personas.some(p => (c && correo(p.correo) === c) || (t && tel(p.telefono) === t))) duplicada = 'Ya existe una cuenta registrada con este correo o teléfono.';
+    else {
+      const mismoTel = quienTieneTelefono(personas, s.telefono);
+      if (mismoTel) duplicada = mensajeTelefonoRepetido(mismoTel);
+      else if (personas.some(p => c && correo(p.correo) === c)) duplicada = 'Ya existe una cuenta registrada con este correo.';
+    }
   }
   if (s.origen !== 'publico') return { riesgo: false, conteo: null, duplicada };
   const lider = (s.liderIndicado ?? '').trim().toLowerCase();
