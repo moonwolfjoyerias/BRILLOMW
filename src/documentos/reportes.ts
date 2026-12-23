@@ -2,7 +2,7 @@
 // tipo de pago, tipo de pago por cliente, por usuario (quien cobró),
 // descuentos manuales, piezas más vendidas y movimientos de efectivo.
 import { normalTelefono } from '../personas/telefono';
-import { dineroQueEntro } from '../pagos/tipos';
+import { dineroQueEntro, metodosDinero } from '../pagos/tipos';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { TurnoCaja } from '../caja/turno';
 
@@ -55,6 +55,45 @@ export interface Reporte {
   movimientos: { fecha: string; caja: string; tipo: 'retiro' | 'ingreso'; monto: number; motivo: string; por: string }[];
   /** Quiénes compraron con "Mayoreo sin alta" (para invitarlas a darse de alta). */
   sinAlta: FilaSinAlta[];
+  /** Promedio de dinero recibido por día con caja abierta (ver promedioDineroPorDia). */
+  promedioDia: PromedioDia;
+}
+
+export interface PromedioDia {
+  /** Días del periodo con al menos un turno de caja (abrió alguna caja). */
+  dias: number;
+  /** Dinero que entró (ventas + abonos a concesión) en el periodo. */
+  total: number;
+  /** Por día; null si no hubo días con caja. */
+  porDia: number | null;
+  efectivo: number;
+  terminal: number;
+  transferencia: number;
+  /** Otros tipos de pago que son dinero (dados de alta en Configuración). */
+  otros: number;
+}
+
+/**
+ * Promedio de dinero recibido por día: solo el DINERO QUE ENTRÓ (efectivo,
+ * terminal, transferencia y otros tipos que son dinero; nunca saldo a favor,
+ * cambio físico, gala, regalo, souvenir, concesión ni tarjeta de regalo) de
+ * las ventas completadas, más los abonos a concesión cobrados en caja,
+ * entre los días en que abrió alguna caja (no entre todos los días).
+ */
+export function promedioDineroPorDia(todas: VentaRegistrada[], turnos: Pick<TurnoCaja, 'fecha' | 'abonosConcesion'>[]): PromedioDia {
+  const dinero = new Set(metodosDinero());
+  const por: Record<string, number> = {};
+  const sumar = (metodo: string, monto: number) => { if (dinero.has(metodo)) por[metodo] = (por[metodo] ?? 0) + (Number(monto) || 0); };
+  todas.filter(v => v.estado === 'completada').forEach(v => v.pagos.forEach(p => sumar(p.metodo, p.monto)));
+  turnos.forEach(t => (t.abonosConcesion ?? []).forEach(a => sumar(a.metodo, a.monto)));
+  const dias = new Set(turnos.map(t => t.fecha).filter(Boolean)).size;
+  const total = r2(Object.values(por).reduce((a, b) => a + b, 0));
+  const otros = Object.entries(por).filter(([m]) => !['efectivo', 'tarjeta', 'transferencia'].includes(m)).reduce((a, [, b]) => a + b, 0);
+  const dia = (x: number) => (dias ? r2(x / dias) : 0);
+  return {
+    dias, total, porDia: dias ? r2(total / dias) : null,
+    efectivo: dia(por.efectivo ?? 0), terminal: dia(por.tarjeta ?? 0), transferencia: dia(por.transferencia ?? 0), otros: dia(otros)
+  };
 }
 
 export interface FilaSinAlta { nombre: string; telefono: string; compras: number; piezas: number; total: number; ultima: string; folios: string[] }
@@ -121,6 +160,7 @@ export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = 
     masVendidas: [...piezas.values()].sort((a, b) => b.piezas - a.piezas || b.importe - a.importe),
     movimientos: turnos.flatMap(t => (t.movimientos ?? []).map(m => ({ fecha: t.fecha, caja: t.caja, tipo: m.tipo, monto: m.monto, motivo: m.motivo, por: m.por?.nombre ?? '' })))
       .sort((a, b) => a.fecha.localeCompare(b.fecha)),
-    sinAlta: relacionSinAlta(ventas)
+    sinAlta: relacionSinAlta(ventas),
+    promedioDia: promedioDineroPorDia(ventas, turnos)
   };
 }

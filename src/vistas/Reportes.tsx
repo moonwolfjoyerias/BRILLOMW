@@ -64,6 +64,16 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
         <div className="tarjeta-dato"><span className="muted">Ventas</span><strong>{n(r.ventas)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Total vendido</span><strong>{$(r.total)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Dinero que entró</span><strong>{$(r.dineroEntro)}</strong></div>
+        <div className="tarjeta-dato tarjeta-promedio-dia">
+          <span className="muted">Promedio de dinero recibido por día</span>
+          {r.promedioDia.porDia === null ? <strong className="sin-dato">Sin días de caja en este periodo</strong> : (
+            <>
+              <strong>{$(r.promedioDia.porDia)}</strong>
+              <small className="muted">Efectivo {$(r.promedioDia.efectivo)} · Terminal {$(r.promedioDia.terminal)} · Transferencia {$(r.promedioDia.transferencia)}{r.promedioDia.otros > 0 ? ` · Otros ${$(r.promedioDia.otros)}` : ''} por día</small>
+              <small className="muted">Entre {n(r.promedioDia.dias)} {r.promedioDia.dias === 1 ? 'día' : 'días'} con caja abierta</small>
+            </>
+          )}
+        </div>
         {r.pagadoConSaldo > 0 && <div className="tarjeta-dato"><span className="muted">Pagado con saldo a favor</span><strong>{$(r.pagadoConSaldo)}</strong></div>}
         <div className="tarjeta-dato"><span className="muted">Ticket promedio</span><strong>{$(r.ticketPromedio)}</strong></div>
         <div className="tarjeta-dato"><span className="muted">Piezas</span><strong>{n(r.piezas)}</strong></div>
