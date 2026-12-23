@@ -26,6 +26,7 @@ import { personasPorMiembro } from '../arbol/planmw';
 import { useApartados } from '../apartados/acciones';
 import { regla, type Ventana } from '../apartados/modelo';
 import { BotonesImportarClientes } from './ImportarClientes';
+import { NumerosRepetidos } from './NumerosRepetidos';
 import { guardarPersonas, usePersonasAdmin, type CambioPersonas } from '../personas/acciones';
 import { useComprasBrillo } from '../compras/acciones';
 import { TOTAL_VACIO, useTotalesInvertidos } from '../compras/totalInvertido';
@@ -191,6 +192,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
         </div>
         {perfil.rol === 'admin' && (
           <div className="acciones-encabezado">
+            <NumerosRepetidos personas={personas} onVer={setSeleccion} />
             <BotonesImportarClientes perfil={perfil} personas={personas} miembros={arbol.estado === 'listo' ? arbol.miembros : null} />
           </div>
         )}

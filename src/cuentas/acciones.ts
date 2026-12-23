@@ -8,6 +8,7 @@
 // - Restablecer contraseña: la función de servidor cambiarPasswordCuenta (la
 //   misma que usa la página); desde el navegador no se puede cambiar la
 //   contraseña de otra persona.
+import { problemaTelefono } from '../personas/telefono';
 import { seguirCuentaEnNomina } from '../nomina/acciones';
 import { collection, doc, getDocs, query, runTransaction, where, type Firestore } from '../datos/firestore';
 import { auth } from '../firebase';
@@ -112,6 +113,8 @@ export async function crearCuentaEL(
   ascenderLider = false
 ): Promise<Resultado> {
   if (sinConexion()) return { ok: false, error: 'Sin conexión a internet. Para crear cuentas se necesita conexión.' };
+  const telRepetido = problemaTelefono(personas, d.telefono);
+  if (telRepetido) return { ok: false, error: telRepetido };
   const err = validarEL(d, existeCorreoOTelefono(personas, d.correo, d.telefono));
   if (err) return { ok: false, error: err };
   const lider = d.liderId ? personas.find(p => p.id === d.liderId) : undefined;
