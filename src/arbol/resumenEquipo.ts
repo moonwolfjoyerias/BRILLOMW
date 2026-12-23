@@ -113,7 +113,7 @@ export async function escribirCalculados(
 export function cuentaResumenDe(id: string, x: Record<string, unknown>): CuentaResumen {
   const nombre = [x.nombre, x.apellidos].map(v => String(v ?? '').trim()).filter(Boolean).join(' ') || String(x.usuario ?? '').trim();
   const telefono = String(x.telefono ?? '').trim();
-  return { id, nombre, ...(telefono ? { telefono } : {}) };
+  return { id, nombre, ...(telefono ? { telefono } : {}), ...(x.estado === 'baja' ? { baja: true as const } : {}) };
 }
 
 /** Las cuentas de personas/ con solo nombre y teléfono. */
@@ -146,12 +146,12 @@ export function invalidarCuentasResumen(db?: Firestore): void {
 
 /**
  * Huella de lo que los resúmenes usan de personas/: qué cuentas existen y su
- * nombre y teléfono. Cambios en otros campos (saldo, foto, etc.) no la mueven.
+ * nombre, teléfono y si está dada de baja. Cambios en otros campos (saldo, foto, etc.) no la mueven.
  */
 export function huellaCuentas(docs: { id: string; data: () => unknown }[]): string {
   const filas = docs.map(d => cuentaResumenDe(d.id, (d.data() ?? {}) as Record<string, unknown>))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map(c => [c.id, c.nombre, c.telefono ?? '']);
+    .map(c => [c.id, c.nombre, c.telefono ?? '', c.baja ? 'baja' : '']);
   return JSON.stringify(filas);
 }
 
