@@ -2632,3 +2632,14 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .regreso-piezas .variante-regreso { grid-column: 1 / -1; margin: 0; }
 .resumen-regreso { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 12px; border-radius: 10px; background: var(--mw-lilac-soft); }
 .resumen-regreso strong { font-size: 1.2rem; color: var(--mw-purple-dark); }
+
+/* Compras de la ficha: piezas de apartado agrupadas por ventana (se despliegan al tocar). */
+.fila-titulo.fila-ventana { width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.fila-ventana .flecha-ventana { display: inline-block; width: 1em; color: var(--mw-purple-dark); }
+.fila-ventana .chip { margin-left: 4px; }
+.acciones-ventana { margin: 6px 0 2px; gap: 6px; }
+.piezas-ventana > li { border: 0; border-radius: 0; background: none; box-shadow: none; margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 0; border-top: 1px dashed var(--mw-border); }
+.piezas-ventana > li:first-child { border-top: 0; }
+.fila-ventana .chip.mixto { background: var(--mw-lilac-soft); color: var(--mw-purple-dark); }
+.historial-compras-persona .piezas-ventana > li { border: 0; border-top: 1px dashed var(--mw-border); border-radius: 0; background: none; box-shadow: none; padding: 4px 0; }
+.historial-compras-persona .piezas-ventana > li:first-child { border-top: 0; }
