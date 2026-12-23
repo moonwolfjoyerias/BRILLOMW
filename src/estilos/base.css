@@ -757,6 +757,28 @@ input.celda-numero:not([type='checkbox']) { width: 110px; min-height: 38px; }
 .tarjeta-persona .etiquetas .chip { align-self: center; }
 .perfil-persona { position: sticky; top: 12px; margin: 0; }
 .perfil-persona .pestanas { margin: 12px 0; }
+/* Computadora y tablet horizontal: lista y ficha ocupan el alto de la pantalla bajo la barra
+   (57px) y cada una tiene su propio scroll; el encabezado de la ficha se queda fijo arriba. */
+@media (min-width: 900px) {
+  .personas-columnas.con-detalle {
+    position: sticky; top: 69px;
+    height: calc(100vh - 81px); height: calc(100dvh - 81px);
+    align-items: stretch;
+  }
+  .personas-columnas.con-detalle > .lista-personas,
+  .personas-columnas.con-detalle > .perfil-persona {
+    min-height: 0; max-height: 100%; overflow-y: auto;
+  }
+  .personas-columnas.con-detalle > .lista-personas { align-content: start; padding: 2px 6px 12px 2px; }
+  .personas-columnas.con-detalle > .perfil-persona { position: relative; top: 0; padding-top: 0; }
+  .perfil-persona-fija {
+    position: sticky; top: 0; z-index: 2;
+    background: var(--surface);
+    margin: 0 -20px; padding: 18px 20px 0;
+    border-bottom: 1px solid var(--mw-border);
+  }
+  .perfil-persona-fija .pestanas { margin-bottom: 0; }
+}
 .perfil-persona h3 { margin-top: 18px; }
 .perfil-persona .resumen-apartados { margin: 8px 0; }
 .texto-normal { font-family: inherit !important; font-size: 0.95rem !important; }
@@ -777,7 +799,7 @@ input.celda-numero:not([type='checkbox']) { width: 110px; min-height: 38px; }
 .foto-ine { margin: 0; }
 .foto-ine img { width: 100%; border-radius: 8px; border: 1px solid var(--mw-border); }
 .solicitudes h1 .chip { vertical-align: middle; font-family: 'Poppins', system-ui, sans-serif; }
-@media (max-width: 1100px) {
+@media (max-width: 899px) {
   .personas-columnas.con-detalle { grid-template-columns: 1fr; }
   .personas-columnas.con-detalle .lista-personas { display: none; }
   .perfil-persona { position: static; }
