@@ -2,6 +2,7 @@
 // Aprobar una inscripción crea el acceso real (Firebase Auth) y luego, en
 // UNA transacción: la persona, sus datos de constancia/rifa, su perfil de
 // acceso, la solicitud resuelta, Actividad y el aviso a quien la invitó.
+import { problemaTelefono } from '../personas/telefono';
 import { collection, doc, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
 import { useEffect, useState } from 'react';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -107,6 +108,8 @@ export async function aprobarInscripcion(
     if (lider.tipo !== 'lider' && !opciones.ascenderLider) return { ok: false, error: `${lider.nombre} aún no es líder.` };
   }
   if (s.estado !== 'pendiente') return { ok: false, error: 'Esta solicitud ya fue resuelta y no puede aprobarse de nuevo.' };
+  const telRepetido = problemaTelefono(personas, s.telefono);
+  if (telRepetido) return { ok: false, error: telRepetido + ' No se puede aprobar esta solicitud.' };
   if (existeCorreoOTelefono(personas, s.correo, s.telefono)) return { ok: false, error: 'Ya existe una cuenta con ese correo o teléfono. No se puede aprobar esta solicitud.' };
   const usuariosPersonas = personas.map(p => p.usuario);
   const usuariosSolicitudes = solicitudes.flatMap(x => (x.tipo === 'inscripcion' && x.credenciales ? [x.credenciales.usuario] : []));

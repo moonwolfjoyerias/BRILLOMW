@@ -225,7 +225,7 @@ export function crearPieza(d: DatosPieza, ahora: Date): Pieza {
  */
 export function abrirVentana(
   datos: { usuarioId: string; usuarioNombre: string; telefono: string; categoria: string },
-  pieza: DatosPieza,
+  pieza: DatosPieza | DatosPieza[],
   creditoPrevio: number,
   usuario: string,
   ahora = new Date()
@@ -257,9 +257,14 @@ export function abrirVentana(
   };
   fijarDeposito(v, creditoPrevio);
   v.auditoria.push(historial(creditoPrevio > 0 ? 'Ventana abierta con crédito previo reutilizado' : 'Ventana creada', usuario, ahora));
-  const p = crearPieza(pieza, ahora);
-  v.apartados.push(p);
-  v.auditoria.push(historial(`Pieza agregada: ${p.producto}`, usuario, ahora));
+  const lista = Array.isArray(pieza) ? pieza : [pieza];
+  if (!lista.length) return { ok: false, error: 'Agrega al menos una pieza.' };
+  for (const d of lista) {
+    const p = crearPieza(d, ahora);
+    v.apartados.push(p);
+    v.auditoria.push(historial(`Pieza agregada: ${p.producto}`, usuario, ahora));
+  }
+  const texto = textoPiezas(lista);
   return {
     ok: true,
     ventana: v,
@@ -269,24 +274,34 @@ export function abrirVentana(
         accion: 'nueva_ventana',
         descripcion: creditoPrevio > 0
           ? `Ventana abierta para ${datos.usuarioNombre} reutilizando crédito guardado`
-          : `Ventana abierta para ${datos.usuarioNombre} con la pieza ${pieza.producto}`
+          : `Ventana abierta para ${datos.usuarioNombre} con ${texto}`
       }
     }
   };
 }
 
 /** Suma una pieza a una ventana que ya está abierta (no vencida ni cerrada). */
-export function agregarPieza(ventana: Ventana, pieza: DatosPieza, usuario: string, ahora = new Date()): Resultado {
+export function agregarPieza(ventana: Ventana, pieza: DatosPieza | DatosPieza[], usuario: string, ahora = new Date()): Resultado {
   if (ventana.estado === 'vencida' || ventana.estado === 'cerrada') return { ok: false, error: 'Esa ventana ya no está abierta.' };
+  const lista = Array.isArray(pieza) ? pieza : [pieza];
+  if (!lista.length) return { ok: false, error: 'Agrega al menos una pieza.' };
   const v = copia(ventana);
-  const p = crearPieza(pieza, ahora);
-  v.apartados.push(p);
-  v.auditoria.push(historial(`Pieza agregada: ${p.producto}`, usuario, ahora));
+  for (const d of lista) {
+    const p = crearPieza(d, ahora);
+    v.apartados.push(p);
+    v.auditoria.push(historial(`Pieza agregada: ${p.producto}`, usuario, ahora));
+  }
   return {
     ok: true,
     ventana: v,
-    efectos: { actividad: { accion: 'agregar_pieza_ventana_existente', descripcion: `Pieza ${pieza.producto} agregada a la ventana ya activa de ${v.usuarioNombre}` } }
+    efectos: { actividad: { accion: 'agregar_pieza_ventana_existente', descripcion: `${lista.length === 1 ? 'Pieza' : 'Piezas'} ${textoPiezas(lista, false)} agregada${lista.length === 1 ? '' : 's'} a la ventana ya activa de ${v.usuarioNombre}` } }
   };
+}
+
+/** "la pieza Anillo" / "3 piezas (Anillo, Arete, Arete)". */
+function textoPiezas(lista: DatosPieza[], conArticulo = true): string {
+  if (lista.length === 1) return conArticulo ? `la pieza ${lista[0].producto}` : lista[0].producto;
+  return `${lista.length} piezas (${lista.map(d => d.producto).join(', ')})`;
 }
 
 // ------------------------------------------------------------ depósito

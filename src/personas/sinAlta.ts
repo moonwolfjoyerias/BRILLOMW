@@ -11,6 +11,7 @@
 //    meses salen del Excel de antes de BRILLO.
 //  - simularPlan: rango y comisión antes y después, de ella y de su línea
 //    hacia arriba, con la calculadora oficial (arbol/modelo.ts).
+import { normalTelefono } from './telefono';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { ClienteVenta } from '../venta/carrito';
 import { compraDeVenta, type CompraVenta } from '../compras/modelo';
@@ -18,11 +19,8 @@ import { INICIO_PUNTOS_BRILLO, montoQueCuenta, quincenaDe } from '../compras/pun
 import { agregarCuentaAlArbol, comisionesDelMes, mesSiguiente, ponerPuntos, puntosDelMes, rangoDelMes, type Miembro } from '../arbol/modelo';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-/** Teléfono para comparar: solo dígitos, los últimos 10 (sin +52 ni espacios). */
-export const telefonoComparable = (t: string | null | undefined) => {
-  const d = String(t ?? '').replace(/\D/g, '');
-  return d.length > 10 ? d.slice(-10) : d;
-};
+/** Teléfono para comparar: la misma forma de 10 dígitos que en todo BRILLO (personas/telefono). */
+export const telefonoComparable = (t: string | null | undefined) => normalTelefono(t);
 const nombreComparable = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** ¿Es una venta "Mayoreo sin alta" que todavía no está ligada a nadie? */
