@@ -2567,3 +2567,8 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .lista-piezas-ventana .lp-precio input { width: 100%; text-align: right; }
 .lista-piezas-ventana .lp-total { display: flex; justify-content: space-between; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mw-border); font-size: 1.05rem; }
 .lista-piezas-ventana .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Emprendedoras → Números repetidos (solo lectura) */
+.numeros-repetidos { display: grid; gap: 1rem; margin-top: 0.75rem; }
+.grupo-repetido h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.grupo-repetido .tabla { width: 100%; }

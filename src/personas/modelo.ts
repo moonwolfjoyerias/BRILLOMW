@@ -3,6 +3,7 @@
 // mismos documentos (`personas/{id}`, `personasFinanciero/{id}` y el acceso
 // `users/{uid}`). Funciones puras: reciben el documento tal como está en el
 // servidor y regresan el nuevo completo, conservando lo que BRILLO no conozca.
+import { normalTelefono, problemaTelefono } from './telefono';
 import type { Ventana } from '../apartados/modelo';
 
 type Doc = Record<string, unknown>;
@@ -231,6 +232,12 @@ export function validarInfo(d: DatosInfo, p: PersonaAdmin, personas: PersonaAdmi
   if (!d.nombre.trim()) return 'Escribe el nombre de la persona.';
   if (!CATEGORIAS_PERSONA[d.categoria]) return 'La categoría no es válida.';
   if (!ESTADOS_CUENTA_PERSONA[d.estado]) return 'El estado no es válido.';
+  const tel = normalTelefono(d.telefono);
+  if (tel && tel.length !== 10) return 'El teléfono debe tener 10 dígitos.';
+  if (tel && tel !== normalTelefono(p.telefono)) {
+    const repetido = problemaTelefono(personas, tel, p.id);
+    if (repetido) return repetido;
+  }
   if (d.liderId) {
     if (d.liderId === p.id) return 'No puede ser su propia líder.';
     if (!personas.some(x => x.id === d.liderId && x.tipo === 'lider')) return 'Elige una líder de la lista.';

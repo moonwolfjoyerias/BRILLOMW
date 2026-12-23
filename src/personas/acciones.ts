@@ -4,7 +4,8 @@
 // apartados si cambia su etiqueta, el registro en Actividad (módulo
 // personas) y los avisos.
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, onSnapshot, runTransaction, type Firestore, type Transaction } from '../datos/firestore';
+import { collection, doc, getDocs, onSnapshot, runTransaction, type Firestore, type Transaction } from '../datos/firestore';
+import { normalTelefono, problemaTelefono } from './telefono';
 import { useEffect, useState } from 'react';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
@@ -71,9 +72,23 @@ export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, per
       const actuales = await Promise.all(cambio.personas.map(c => tx.get(doc(db, 'personas', c.id))));
       const ventanasCat = cambio.categoria ? await leerVentanas(tx, db, cambio.categoria.ventanaIds) : [];
       const ventanasCompras = cambio.limpiarCompras ? await leerVentanas(tx, db, cambio.limpiarCompras.ventanaIds) : [];
-      actuales.forEach((s, i) => {
+      const nuevos = actuales.map((s, i) => {
         if (!s.exists()) throw new ErrorPersonas('Esa persona ya no existe.');
         const nuevo = cambio.personas[i].aplicar({ ...s.data(), id: s.id });
+        // Si cambia el teléfono: se guarda en 10 dígitos y no puede ser el de otra cuenta.
+        const telAntes = String(s.data().telefono ?? '');
+        if (nuevo.telefono !== undefined && String(nuevo.telefono) !== telAntes) nuevo.telefono = normalTelefono(String(nuevo.telefono));
+        return { s, nuevo, cambioTel: !!nuevo.telefono && normalTelefono(String(nuevo.telefono)) !== normalTelefono(telAntes) };
+      });
+      if (nuevos.some(x => x.cambioTel)) {
+        const todas = (await getDocs(collection(db, 'personas'))).docs.map(d => normalizarPersonaAdmin(d.id, d.data()));
+        for (const x of nuevos.filter(n => n.cambioTel)) {
+          const otras = todas.filter(p => !nuevos.some(n => n.s.id === p.id)).concat(nuevos.filter(n => n.s.id !== x.s.id).map(n => normalizarPersonaAdmin(n.s.id, n.nuevo)));
+          const problema = problemaTelefono(otras, String(x.nuevo.telefono), x.s.id);
+          if (problema) throw new ErrorPersonas(problema);
+        }
+      }
+      nuevos.forEach(({ s, nuevo }) => {
         tx.set(doc(db, 'personas', s.id), nuevo);
         // Su acceso queda al día (nombre, rol, activa), como en la página.
         if (nuevo.firebaseUid) tx.set(doc(db, 'users', String(nuevo.firebaseUid)), perfilUsuarioPersona(nuevo), { merge: true });

@@ -4,6 +4,7 @@
 // ni agrega saldo, y en los tickets no puede regresar piezas al inventario. Líder, estado de la cuenta, categoría y tipo se cambian
 // en Emprendedoras y Líderes (Administración), donde están sus reglas.
 import { puede } from '../sesion/permisos';
+import { normalTelefono, problemaTelefono } from '../personas/telefono';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { collection, getDocs } from '../datos/firestore';
 import { db } from '../firebase';
@@ -26,7 +27,6 @@ import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-const soloDigitos = (s: string) => s.replace(/\D/g, '');
 
 export const puedeEditarClientes = (p: Pick<PerfilUsuario, 'rol' | 'permisosBrillo'>) => puede(p, 'editarClientes');
 
@@ -35,11 +35,13 @@ export interface DatosContacto { nombre: string; apellidos: string; telefono: st
 /** Error en texto o null. El teléfono y el correo no se pueden repetir con otra persona. */
 export function validarContacto(d: DatosContacto, id: string, personas: Pick<PersonaAdmin, 'id' | 'telefono' | 'correo'>[]): string | null {
   if (!d.nombre.trim()) return 'Escribe el nombre.';
-  const tel = soloDigitos(d.telefono);
+  const tel = normalTelefono(d.telefono);
   if (tel && tel.length !== 10) return 'El teléfono debe tener 10 dígitos.';
   if (d.correo.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.correo.trim())) return 'El correo no es válido.';
-  const otra = personas.find(p => p.id !== id && ((tel && soloDigitos(p.telefono) === tel) || (d.correo.trim() && p.correo.trim().toLowerCase() === d.correo.trim().toLowerCase())));
-  if (otra) return 'Ya hay otra cuenta con ese teléfono o correo.';
+  const repetido = problemaTelefono(personas, tel, id);
+  if (repetido) return repetido;
+  const otra = personas.find(p => p.id !== id && d.correo.trim() && p.correo.trim().toLowerCase() === d.correo.trim().toLowerCase());
+  if (otra) return 'Ya hay otra cuenta con ese correo.';
   return null;
 }
 
