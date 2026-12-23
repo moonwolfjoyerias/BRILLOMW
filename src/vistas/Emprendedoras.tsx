@@ -109,6 +109,15 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   }, [arbol, datos]);
   const [f, setF] = useState<FiltrosPersonas>({ texto: '', tipo: '', estado: '', categoria: '', liderId: '', rango: '' });
   const [seleccion, setSeleccion] = useState<string | null>(null);
+  // Computadora y tablet horizontal: al abrir una ficha, la página sube hasta las dos columnas
+  // (cada una con su propio scroll y del alto de la pantalla).
+  const columnasRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = columnasRef.current;
+    if (!seleccion || !el || typeof window.matchMedia !== 'function' || !window.matchMedia('(min-width: 900px)').matches) return;
+    const arriba = el.getBoundingClientRect().top + window.scrollY - 69;
+    if (Math.abs(window.scrollY - arriba) > 2) window.scrollTo({ top: arriba });
+  }, [seleccion]);
   const [cambiarLider, setCambiarLider] = useState<PersonaAdmin | null>(null);
   // Saldo a favor (antes en la pestaña Clientes, que ahora es esta misma).
   const [saldos, setSaldos] = useState<Record<string, number>>({});
@@ -285,7 +294,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           {errorDesde && <p className="error small" role="alert">{errorDesde}</p>}
         </>
       ) : <p className="muted small">{lista.length} persona{lista.length === 1 ? '' : 's'}</p>}
-      <div className={elegida ? 'personas-columnas con-detalle' : 'personas-columnas'}>
+      <div ref={columnasRef} className={elegida ? 'personas-columnas con-detalle' : 'personas-columnas'}>
         <div className="lista-personas">
           {!lista.length ? (
             <p className="muted">No encontramos personas. Prueba con otro nombre, usuario o teléfono.</p>
@@ -418,6 +427,9 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
   onCerrar: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('info');
+  // La ficha tiene su propio scroll (en computadora): al cambiar de persona o de pestaña vuelve arriba.
+  const fichaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (fichaRef.current) fichaRef.current.scrollTop = 0; }, [p.id, tab]);
   const [modal, setModal] = useState<null | 'editar' | 'convertir' | 'reasignar' | 'borrar'>(null);
   const [avisoBorrar, setAvisoBorrar] = useState<string | null>(null);
   const { enviando, error, aplicar } = useCambio(perfil);
@@ -440,7 +452,9 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
   };
 
   return (
-    <div className="tarjeta-caja perfil-persona">
+    <div className="tarjeta-caja perfil-persona" ref={fichaRef}>
+      {/* Nombre, chips, Cerrar y pestañas se quedan fijos arriba al deslizar la ficha. */}
+      <div className="perfil-persona-fija">
       <div className="fila-titulo">
         <div className="perfil-persona-cabeza">
           <Avatar id={p.id} nombre={p.nombre} grande />
@@ -455,6 +469,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
       <nav className="pestanas" aria-label="Perfil">
         {tabs.map(([k, v]) => <button key={k} className={tab === k ? 'nav-boton activo' : 'nav-boton'} onClick={() => setTab(k)}>{v}</button>)}
       </nav>
+      </div>
 
       {tab === 'info' && (
         <>
