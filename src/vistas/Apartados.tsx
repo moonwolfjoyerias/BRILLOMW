@@ -8,6 +8,7 @@ import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import type { TallaFaltante } from '../pagina/codigoTalla';
 import { elegidaParaApartado, resolverCodigoApartado, TEXTO_NO_ENCONTRADO, TEXTO_SIN_EXISTENCIA, type CodigoEscaneado } from '../apartados/escanear';
 import { ElegirRepetido } from './ElegirRepetido';
+import { piezasParaGuardar, puedeAgregar, totalLista, type RenglonPieza } from '../apartados/listaPiezas';
 import type { CoincidenciaCodigo } from '../pagina/producto';
 import { CreditosApartados } from './CorreccionesApartados';
 import { Miniatura } from './Miniatura';
@@ -770,6 +771,9 @@ function NuevaVentana({
   const [productoId, setProductoId] = useState('');
   const [varianteId, setVarianteId] = useState('');
   const [precio, setPrecio] = useState('');
+  // Piezas de la ventana (varias, de varios modelos; la misma variante varias veces si hay existencia).
+  const [lista, setLista] = useState<RenglonPieza[]>([]);
+  const [avisoLista, setAvisoLista] = useState<string | null>(null);
   const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
   const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
   const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
@@ -815,10 +819,13 @@ function NuevaVentana({
     setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
     setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
     if (r.tipo === 'encontrado') {
-      elegirProducto(r.producto.id);
-      if (r.varianteId) setVarianteId(r.varianteId);
       setQProducto('');
       setAvisoCodigo(null);
+      // Código de una variante (o producto de una sola): entra directo a la lista.
+      const vs = r.producto.variantes.filter(v => v.stock > 0);
+      const directa = r.varianteId ?? (vs.length === 1 ? vs[0].id : null);
+      if (directa) { agregarALista(r.producto, directa); return; }
+      elegirProducto(r.producto.id);
       return;
     }
     if (r.tipo === 'repetido') {
@@ -840,39 +847,50 @@ function NuevaVentana({
     }
   }
 
+  function agregarALista(p: Producto, vId: string, precioTexto?: string) {
+    const err = puedeAgregar(lista, p, vId);
+    if (err) { sonar('error'); setAvisoLista(err); return false; }
+    sonar('aceptado');
+    setAvisoLista(null);
+    setLista(l => [...l, { clave: `${p.id}|${vId}|${Date.now()}|${l.length}`, productoId: p.id, varianteId: vId, precio: precioTexto ?? String(precioMayoreo(p)) }]);
+    setProductoId('');
+    setVarianteId('');
+    setPrecio('');
+    return true;
+  }
+
   function guardar(e: FormEvent) {
     e.preventDefault();
-    const total = leerMonto(precio);
-    const variante = producto?.variantes.find(v => v.id === varianteId);
-    if (!nombre.trim() || !producto || !variante || total === null || total <= 0) {
-      return setError('Escribe el nombre y selecciona un producto, una variante y un precio válido.');
+    if (!nombre.trim()) return setError('Escribe el nombre de la persona.');
+    // Si eligió una pieza y no la pasó a la lista, cuenta también (igual que antes con una sola).
+    let renglones = lista;
+    if (producto && varianteId) {
+      const err = puedeAgregar(lista, producto, varianteId);
+      if (err) return setError(err);
+      renglones = [...lista, { clave: 'pendiente', productoId: producto.id, varianteId, precio }];
     }
-    const datosPieza = {
-      productoId: producto.id,
-      varianteId: variante.id,
-      producto: producto.nombre,
-      variante: etiquetaVariante(variante),
-      colorOro: producto.colorOro || '',
-      material: producto.material || null,
-      total
-    };
+    const r = piezasParaGuardar(renglones, productos, leerMonto);
+    if (!r.ok) return setError(r.error);
+    const piezas = r.piezas;
     const nombreLimpio = nombre.trim();
     void enviar(() =>
       correr(
         {
           ventanaId: existente?.id ?? null,
-          descontar: { productoId: producto.id, varianteId: variante.id },
+          descontar: piezas.map(x => ({ productoId: x.productoId, varianteId: x.varianteId })),
           accion: (actual, creditoDe) =>
             actual && actual.estado !== 'vencida' && actual.estado !== 'cerrada'
-              ? agregarPieza(actual, datosPieza, perfil.nombre)
+              ? agregarPieza(actual, piezas, perfil.nombre)
               : abrirVentana(
                   { usuarioId, usuarioNombre: nombreLimpio, telefono: telefono.trim(), categoria },
-                  datosPieza,
+                  piezas,
                   creditoDe(usuarioId),
                   perfil.nombre
                 )
         },
-        existente ? `Pieza agregada a la ventana activa de ${nombreLimpio}.` : `Ventana creada para ${nombreLimpio}.`
+        existente
+          ? `${piezas.length === 1 ? 'Pieza agregada' : `${piezas.length} piezas agregadas`} a la ventana activa de ${nombreLimpio}.`
+          : `Ventana creada para ${nombreLimpio} con ${piezas.length} pieza${piezas.length === 1 ? '' : 's'}.`
       )
     );
   }
@@ -908,7 +926,7 @@ function NuevaVentana({
         </ul>
       )}
       {persona && <p className="muted small">Cuenta real encontrada: categoría y teléfono se llenaron de su perfil.</p>}
-      {existente && <p className="nota-apartado">{nombre.trim()} ya tiene una ventana abierta: la pieza se sumará ahí.</p>}
+      {existente && <p className="nota-apartado">{nombre.trim()} ya tiene una ventana abierta: las piezas se sumarán ahí.</p>}
       {!existente && credito > 0 && <p className="nota-apartado">Tiene {dinero(credito)} de crédito guardado: la ventana se abre sin pedir depósito.</p>}
       <div className="rejilla-form dos">
         <label className="campo">
@@ -925,7 +943,7 @@ function NuevaVentana({
         </label>
       </div>
       <div className="campo">
-        <span>Producto *</span>
+        <span>Agregar pieza (busca o escanea; con el código de la variante entra directo)</span>
         <div className="buscar-con-camara">
           <input
             type="search"
@@ -966,7 +984,7 @@ function NuevaVentana({
           <select value={varianteId} onChange={e => setVarianteId(e.target.value)} disabled={!producto || !variantes.length}>
             <option value="">{!producto ? 'Primero selecciona un producto' : variantes.length ? 'Selecciona…' : 'Sin existencia disponible'}</option>
             {variantes.map(v => (
-              <option key={v.id} value={v.id}>{etiquetaVariante(v)} — {v.stock} disponibles</option>
+              <option key={v.id} value={v.id}>{etiquetaVariante(v)} — {Math.max(0, v.stock - lista.filter(r => r.productoId === producto!.id && r.varianteId === v.id).length)} disponibles</option>
             ))}
           </select>
         </label>
@@ -975,10 +993,39 @@ function NuevaVentana({
           <input value={precio} onChange={e => setPrecio(e.target.value)} inputMode="decimal" placeholder="Se llena al elegir el producto" />
         </label>
       </div>
+      <div className="acciones izquierda">
+        <button type="button" className="btn" disabled={!producto || !varianteId} onClick={() => producto && agregarALista(producto, varianteId, precio)}>+ Agregar a la lista</button>
+      </div>
+      {avisoLista && <p className="error" role="alert">{avisoLista}</p>}
+      <div className="lista-piezas-ventana">
+        <h3>Piezas de la ventana {lista.length > 0 && <span className="chip">{lista.length}</span>}</h3>
+        {!lista.length ? (
+          <p className="muted small">Aún no hay piezas. Escanea o elige una y presiona “Agregar a la lista”.</p>
+        ) : (
+          <>
+            <ul>
+              {lista.map((r, i) => {
+                const p = productos.find(x => x.id === r.productoId);
+                const v = p?.variantes.find(x => x.id === r.varianteId);
+                return (
+                  <li key={r.clave}>
+                    <span className="lp-nombre"><strong>{p?.nombre ?? 'Pieza'}</strong><span className="muted small">{v ? etiquetaVariante(v) : ''}{v?.codigo ? ` · ${v.codigo}` : p?.codigo ? ` · ${p.codigo}` : ''}</span></span>
+                    <label className="lp-precio"><span className="sr-only">Precio de {p?.nombre}</span>
+                      <input value={r.precio} inputMode="decimal" aria-label={`Precio de ${p?.nombre ?? 'la pieza'}`} onChange={e => { const t = e.target.value; setLista(l => l.map((x, j) => (j === i ? { ...x, precio: t } : x))); }} />
+                    </label>
+                    <button type="button" className="btn mini" onClick={() => { setLista(l => l.filter((_, j) => j !== i)); setAvisoLista(null); }} aria-label={`Quitar ${p?.nombre ?? 'pieza'}`}>Quitar</button>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="lp-total">Total <strong>{dinero(totalLista(lista, leerMonto))}</strong></p>
+          </>
+        )}
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="submit" className="btn primario" disabled={enviando}>
-          {enviando ? 'Guardando…' : existente ? 'Agregar pieza' : 'Abrir ventana'}
+          {enviando ? 'Guardando…' : existente ? (lista.length > 1 ? `Agregar ${lista.length} piezas` : 'Agregar pieza') : lista.length > 1 ? `Abrir ventana con ${lista.length} piezas` : 'Abrir ventana'}
         </button>
       </AccionesModal>
     </MarcoModal>

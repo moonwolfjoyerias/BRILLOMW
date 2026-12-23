@@ -2556,3 +2556,14 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .respaldo-datos dd { margin: 2px 0 0; font-weight: 600; }
 .respaldo-resumen .tabla-scroll { max-height: 360px; overflow: auto; }
 @media (prefers-reduced-motion: reduce) { .respaldo-barra span { transition: none; } }
+
+/* Nueva ventana de apartado: lista de piezas */
+.lista-piezas-ventana { margin: 12px 0; border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; }
+.lista-piezas-ventana h3 { margin: 0 0 8px; font-size: 1rem; display: flex; gap: 8px; align-items: center; }
+.lista-piezas-ventana ul { list-style: none; margin: 0; padding: 0; }
+.lista-piezas-ventana li { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--mw-border); }
+.lista-piezas-ventana li:first-child { border-top: 0; }
+.lista-piezas-ventana .lp-nombre { display: flex; flex-direction: column; min-width: 0; }
+.lista-piezas-ventana .lp-precio input { width: 100%; text-align: right; }
+.lista-piezas-ventana .lp-total { display: flex; justify-content: space-between; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--mw-border); font-size: 1.05rem; }
+.lista-piezas-ventana .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
