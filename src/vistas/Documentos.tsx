@@ -2,6 +2,10 @@
 // de fechas: ventas (también canceladas), cambios físicos, garantías y
 // cortes. Cada ticket se abre, se reimprime y (Administración, el mismo
 // día) se cancela, igual que en Caja → Ventas.
+import { leerConcesionesConDevoluciones } from '../concesiones/devolucion';
+import { devolucionesEnPeriodo } from '../concesiones/modelo';
+import { diaTienda } from '../compras/puntos';
+import type { DevueltoConcesion } from '../documentos/reportes';
 import { SaldosDocumentos } from './SaldosDocumentos';
 import { BotonRegresarInventario } from './RegresarInventario';
 import { useState, type FormEvent } from 'react';
@@ -40,7 +44,7 @@ type Resultado =
   | { tipo: 'cambios'; datos: CambioFisico[] }
   | { tipo: 'garantias'; datos: Garantia[] }
   | { tipo: 'cortes'; datos: TurnoCaja[] }
-  | { tipo: 'reportes'; ventas: VentaRegistrada[]; turnos: TurnoCaja[] }
+  | { tipo: 'reportes'; ventas: VentaRegistrada[]; turnos: TurnoCaja[]; devueltas: DevueltoConcesion }
   | { tipo: 'referencias'; datos: VentaRegistrada[] };
 
 export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
@@ -87,11 +91,13 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
         const s = await getDocs(query(collection(db, COL_GARANTIAS), limit(MAX_LECTURAS)));
         setRes({ tipo, datos: s.docs.map(d => d.data() as Garantia) });
       } else if (tipo === 'reportes') {
-        const [sv, st] = await Promise.all([
+        const [sv, st, cs] = await Promise.all([
           getDocs(query(collection(db, COLECCION_VENTAS), where('fechaDia', '>=', desde), where('fechaDia', '<=', hasta), limit(MAX_LECTURAS))),
-          getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)))
+          getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS))),
+          // Piezas que regresaron de concesiones: restan del total vendido del periodo en que regresaron.
+          leerConcesionesConDevoluciones(db).catch(() => [])
         ]);
-        setRes({ tipo, ventas: sv.docs.map(d => d.data() as VentaRegistrada), turnos: st.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
+        setRes({ tipo, ventas: sv.docs.map(d => d.data() as VentaRegistrada), turnos: st.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })), devueltas: devolucionesEnPeriodo(cs, desde, hasta, diaTienda) });
       } else if (tipo === 'cortes') {
         const s = await getDocs(query(collection(db, COLECCION_TURNOS), where('fecha', '>=', desde), where('fecha', '<=', hasta), limit(MAX_LECTURAS)));
         setRes({ tipo: 'cortes', datos: s.docs.map(d => ({ ...(d.data() as TurnoCaja), id: d.id })) });
@@ -139,7 +145,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
         <button className="btn primario" type="submit" disabled={buscando}>{buscando ? 'Buscando…' : 'Buscar'}</button>
       </form>}
       {error && <p className="error">{error}</p>}
-      {res?.tipo === 'reportes' && <Reportes ventas={res.ventas.filter(v => delLugar(v.caja))} turnos={res.turnos.filter(t => delLugar(t.caja))} desde={desde} hasta={hasta} />}
+      {res?.tipo === 'reportes' && <Reportes ventas={res.ventas.filter(v => delLugar(v.caja))} turnos={res.turnos.filter(t => delLugar(t.caja))} desde={desde} hasta={hasta} devueltas={res.devueltas} />}
       {res && res.tipo !== 'reportes' && res.tipo !== 'referencias' && (
         <div className="filtros-documentos">
           <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />

@@ -57,7 +57,14 @@ export interface Reporte {
   sinAlta: FilaSinAlta[];
   /** Promedio de dinero recibido por día con caja abierta (ver promedioDineroPorDia). */
   promedioDia: PromedioDia;
+  /** Total de los tickets, antes de restar las devoluciones de concesión. */
+  totalBruto: number;
+  /** Piezas que regresaron de concesiones en el periodo (restan del total vendido y de las piezas, como una devolución). */
+  devolucionesConcesion: DevueltoConcesion;
 }
+
+export interface DevueltoConcesion { monto: number; piezas: number; devoluciones: number }
+const SIN_DEVOLUCIONES: DevueltoConcesion = { monto: 0, piezas: 0, devoluciones: 0 };
 
 export interface PromedioDia {
   /** Días del periodo con al menos un turno de caja (abrió alguna caja). */
@@ -116,9 +123,11 @@ export function relacionSinAlta(ventas: VentaRegistrada[]): FilaSinAlta[] {
   return [...m.values()].sort((a, b) => b.ultima.localeCompare(a.ultima) || b.total - a.total);
 }
 
-export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = []): Reporte {
+export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = [], devueltas: DevueltoConcesion = SIN_DEVOLUCIONES): Reporte {
   const ventas = todas.filter(v => v.estado === 'completada');
-  const total = r2(ventas.reduce((s, v) => s + v.totales.total, 0));
+  const totalBruto = r2(ventas.reduce((s, v) => s + v.totales.total, 0));
+  // Lo que regresó de concesiones resta del total vendido (no toca el dinero que entró).
+  const total = r2(totalBruto - devueltas.monto);
   const metodos = new Map<string, FilaMetodo>();
   for (const v of ventas) {
     for (const p of v.pagos) {
@@ -148,8 +157,10 @@ export function calcularReporte(todas: VentaRegistrada[], turnos: TurnoCaja[] = 
     ventas: ventas.length,
     canceladas: todas.length - ventas.length,
     total,
-    piezas: ventas.reduce((s, v) => s + v.totales.piezas, 0),
-    ticketPromedio: ventas.length ? r2(total / ventas.length) : 0,
+    totalBruto,
+    devolucionesConcesion: devueltas,
+    piezas: ventas.reduce((s, v) => s + v.totales.piezas, 0) - devueltas.piezas,
+    ticketPromedio: ventas.length ? r2(totalBruto / ventas.length) : 0,
     porMetodo: [...metodos.values()].sort((a, b) => b.monto - a.monto),
     dineroEntro: dineroQueEntro(Object.fromEntries([...metodos.values()].map(x => [x.metodo, { monto: x.monto }]))),
     pagadoConSaldo: r2(metodos.get('saldo_favor')?.monto ?? 0),

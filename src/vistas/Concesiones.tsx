@@ -13,7 +13,8 @@ import { usePersonas } from '../pagina/persona';
 import { equipoActual } from '../plataforma';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
 import { TicketAbono } from '../venta/Ticket';
-import { deudaDe, filtrarConcesiones, type Concesion, type ConcesionAnterior } from '../concesiones/modelo';
+import { deudaDe, filtrarConcesiones, puedeDevolverConcesion, type Concesion, type ConcesionAnterior } from '../concesiones/modelo';
+import { RegresoPiezasConcesion } from './RegresoPiezasConcesion';
 import {
   cancelarConcesion, pasarConcesionesAnteriores, registrarAbono, useConcesionesAbiertas, useConcesionesDe, vistaPreviaConcesionesAnteriores,
   type TicketAbono as DatosTicketAbono
@@ -33,6 +34,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
   const [q, setQ] = useState('');
   const [abonar, setAbonar] = useState<Concesion | null>(null);
   const [cancelar, setCancelar] = useState<Concesion | null>(null);
+  const [regreso, setRegreso] = useState<Concesion | null>(null);
   const [pasar, setPasar] = useState(false);
   const [ticket, setTicket] = useState<DatosTicketAbono | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -78,6 +80,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
                   <td className="num"><strong>{$(c.saldo)}</strong></td>
                   <td className="acciones-fila">
                     <button className="btn primario mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir abonos'} onClick={() => setAbonar(c)}>Registrar abono</button>
+                    {puedeDevolverConcesion(perfil.rol) && <button className="btn mini" onClick={() => setRegreso(c)}>Regresó piezas</button>}
                     {esAdmin && <button className="btn mini" onClick={() => setCancelar(c)}>Cancelar</button>}
                   </td>
                 </tr>
@@ -90,6 +93,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
         <RegistrarAbono c={abonar} perfil={perfil} caja={caja} fechaDia={fechaDia} onCerrar={() => setAbonar(null)}
           onListo={t => { setAbonar(null); setTicket(t); setAviso(`Abono ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.liquidada ? 'La concesión quedó pagada.' : `Queda ${$(t.saldoQueda)}.`}`); }} />
       )}
+      {regreso && <RegresoPiezasConcesion c={regreso} perfil={perfil} onCerrar={() => setRegreso(null)} onListo={m => { setRegreso(null); setAviso(m); }} />}
       {cancelar && <CancelarConcesion c={cancelar} perfil={perfil} onCerrar={() => setCancelar(null)} onListo={m => { setCancelar(null); setAviso(m); }} />}
       {pasar && <PasarAnteriores perfil={perfil} onCerrar={() => setPasar(false)} onListo={m => { setPasar(false); setAviso(m); }} />}
       {ticket && <ImprimirAbono t={ticket} onCerrar={() => setTicket(null)} />}
@@ -233,7 +237,7 @@ export function FichaConcesiones({ personaId }: { personaId: string }) {
         {e.concesiones.map(c => (
           <li key={c.id}>
             <strong>{fecha(c.fecha)} · venta {c.folioVenta}</strong> · total {$(c.total)} · abonado {$(c.pagado)} ·{' '}
-            {c.estado === 'abierta' ? <strong>saldo {$(c.saldo)}</strong> : c.estado === 'pagada' ? 'pagada' : `cancelada (${c.motivoCancelacion ?? ''})`}
+            {c.estado === 'abierta' ? <strong>saldo {$(c.saldo)}</strong> : c.estado === 'pagada' ? 'pagada' : c.estado === 'devuelta' ? 'devuelta (regresó todas las piezas)' : `cancelada (${c.motivoCancelacion ?? ''})`}
             <span className="muted small bloque">
               {c.piezas.map(p => p.nombre).join(', ')}
               {c.abonos.length > 0 && ` · Abonos: ${c.abonos.map(a => `${a.folioAbono} ${$(a.monto)} (${fecha(a.fecha)})`).join(', ')}`}

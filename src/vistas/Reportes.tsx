@@ -6,7 +6,7 @@ import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { TurnoCaja } from '../caja/turno';
 import { nombreCaja } from '../caja/turno';
 import { nombreMetodo } from '../venta/carrito';
-import { calcularReporte, type FilaGrupo } from '../documentos/reportes';
+import { calcularReporte, type DevueltoConcesion, type FilaGrupo } from '../documentos/reportes';
 import { descargarXlsx, type Hoja } from '../exportar/xlsx';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -40,8 +40,8 @@ function TablaGrupos({ titulo, filas, metodos, nombre = (s: string) => s }: { ti
   );
 }
 
-export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegistrada[]; turnos: TurnoCaja[]; desde: string; hasta: string }) {
-  const r = calcularReporte(ventas, turnos);
+export function Reportes({ ventas, turnos, desde, hasta, devueltas }: { ventas: VentaRegistrada[]; turnos: TurnoCaja[]; desde: string; hasta: string; devueltas?: DevueltoConcesion }) {
+  const r = calcularReporte(ventas, turnos, devueltas);
   const metodos = r.porMetodo.map(m => m.metodo);
   const grupoHoja = (nombre: string, filas: FilaGrupo[], etiqueta = (s: string) => s): Hoja => ({
     nombre,
@@ -62,7 +62,9 @@ export function Reportes({ ventas, turnos, desde, hasta }: { ventas: VentaRegist
     <div className="reportes">
       <div className="tarjetas-datos">
         <div className="tarjeta-dato"><span className="muted">Ventas</span><strong>{n(r.ventas)}</strong></div>
-        <div className="tarjeta-dato"><span className="muted">Total vendido</span><strong>{$(r.total)}</strong></div>
+        <div className="tarjeta-dato"><span className="muted">Total vendido</span><strong>{$(r.total)}</strong>
+          {r.devolucionesConcesion.monto > 0 && <small className="muted">Tickets {$(r.totalBruto)} − devoluciones de concesión {$(r.devolucionesConcesion.monto)} ({n(r.devolucionesConcesion.piezas)} {r.devolucionesConcesion.piezas === 1 ? 'pieza' : 'piezas'})</small>}
+        </div>
         <div className="tarjeta-dato"><span className="muted">Dinero que entró</span><strong>{$(r.dineroEntro)}</strong></div>
         <div className="tarjeta-dato tarjeta-promedio-dia">
           <span className="muted">Promedio de dinero recibido por día</span>

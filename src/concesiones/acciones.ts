@@ -9,7 +9,7 @@ import { COLECCION_TURNOS, idTurno, type IdCaja } from '../caja/turno';
 import { COLECCION_CONTADORES, COLECCION_REFERENCIAS, COLECCION_VENTAS } from '../venta/registrarVenta';
 import {
   COL_CONCESIONES, CONTADOR_ABONOS, concesionesAnteriores, conAbono, folioAbono, nuevaConcesion, problemaAbono,
-  type AbonoConcesion, type AbonoTurno, type Concesion, type ConcesionAnterior, type VentaConConcesion
+  type AbonoConcesion, type AbonoTurno, type Concesion, type ConcesionAnterior, type DevolucionConcesion, type VentaConConcesion
 } from './modelo';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -28,7 +28,8 @@ export function normalizarConcesion(id: string, d: Record<string, unknown>): Con
     abonos: Array.isArray(d.abonos) ? (d.abonos as AbonoConcesion[]) : [],
     pagado,
     saldo: Number(d.saldo ?? total - pagado) || 0,
-    estado: d.estado === 'pagada' || d.estado === 'cancelada' ? d.estado : 'abierta',
+    estado: d.estado === 'pagada' || d.estado === 'cancelada' || d.estado === 'devuelta' ? d.estado : 'abierta',
+    devoluciones: Array.isArray(d.devoluciones) ? (d.devoluciones as DevolucionConcesion[]) : [],
     creadaPor: String(d.creadaPor ?? ''),
     notas: String(d.notas ?? ''),
     ...(d.motivoCancelacion ? { motivoCancelacion: String(d.motivoCancelacion), canceladaPor: String(d.canceladaPor ?? ''), canceladaEn: String(d.canceladaEn ?? '') } : {})

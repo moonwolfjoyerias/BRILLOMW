@@ -2621,6 +2621,18 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .grupo-repetido h3 { margin: 0 0 0.4rem; font-size: 1rem; }
 .grupo-repetido .tabla { width: 100%; }
 
+/* Caja → Concesiones → Regresó piezas */
+.regreso-piezas { list-style: none; margin: 8px 0 12px; padding: 0; }
+.regreso-piezas > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--mw-border); }
+.regreso-piezas > li:first-child { border-top: 0; }
+.regreso-piezas > li.devuelta { opacity: .65; }
+.regreso-piezas .chip { margin-left: 8px; }
+.regreso-piezas .num { text-align: right; font-variant-numeric: tabular-nums; }
+.regreso-piezas .tachado { text-decoration: line-through; }
+.regreso-piezas .variante-regreso { grid-column: 1 / -1; margin: 0; }
+.resumen-regreso { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 12px; border-radius: 10px; background: var(--mw-lilac-soft); }
+.resumen-regreso strong { font-size: 1.2rem; color: var(--mw-purple-dark); }
+
 /* Compras de la ficha: piezas de apartado agrupadas por ventana (se despliegan al tocar). */
 .fila-titulo.fila-ventana { width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .fila-ventana .flecha-ventana { display: inline-block; width: 1em; color: var(--mw-purple-dark); }
