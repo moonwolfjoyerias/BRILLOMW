@@ -16,7 +16,8 @@ import { equipoActual } from '../plataforma';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { puedeEditarNomina, type PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { etiquetaVariante, stockTotal, type Producto, buscarPorCodigo, textoCodigos } from '../pagina/producto';
+import { etiquetaVariante, stockTotal, type Producto, coincidenciasPorCodigo, textoCodigos, type CoincidenciaCodigo } from '../pagina/producto';
+import { ElegirRepetido } from './ElegirRepetido';
 import { buscarPersonas, nombreCompleto, personaDeTarjeta, usePersonas, usuarioDeTarjeta } from '../pagina/persona';
 import { fechaLocal, leerMonto, nombreCaja, type IdCaja } from '../caja/turno';
 import { cajaDelEquipo, cajasActivas, cajasCargadas, useCajas } from '../caja/cajas';
@@ -831,6 +832,8 @@ function BuscadorProductos({
   const [noEncontrado, setNoEncontrado] = useState<string | null>(null);
   // Código de anillo con una talla que no está dada de alta.
   const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
+  // El mismo código en dos o más productos: se pregunta cuál.
+  const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const puedeAlta = puedeAltaDesdeCaja(perfil);
   const entrada = useRef<HTMLInputElement>(null);
 
@@ -870,10 +873,15 @@ function BuscadorProductos({
   function alEnviar(e: FormEvent) {
     e.preventDefault();
     if (usuarioDeTarjeta(q) && onTarjeta) { onTarjeta(q); setQ(''); entrada.current?.focus(); return; }
-    const exacto = buscarPorCodigo(productos, q);
-    const falta = exacto ? null : tallaFaltante(productos, q);
+    const todas = coincidenciasPorCodigo(productos, q);
+    const exacto = todas.length === 1 ? todas[0] : null;
+    const falta = todas.length ? null : tallaFaltante(productos, q);
     setFaltaTalla(falta);
-    if (exacto) {
+    setRepetidos(todas.length > 1 ? todas : []);
+    if (todas.length > 1) {
+      sonar('advertencia');
+      setQ('');
+    } else if (exacto) {
       tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else if (falta) {
@@ -893,10 +901,15 @@ function BuscadorProductos({
   // no, queda escrito en el buscador para ver qué hay parecido.
   function alEscanear(texto: string) {
     if (usuarioDeTarjeta(texto) && onTarjeta) { onTarjeta(texto); setQ(''); return; }
-    const exacto = buscarPorCodigo(productos, limpiarCodigo(texto));
-    const falta = exacto ? null : tallaFaltante(productos, limpiarCodigo(texto));
+    const todas = coincidenciasPorCodigo(productos, limpiarCodigo(texto));
+    const exacto = todas.length === 1 ? todas[0] : null;
+    const falta = todas.length ? null : tallaFaltante(productos, limpiarCodigo(texto));
     setFaltaTalla(falta);
-    if (exacto) {
+    setRepetidos(todas.length > 1 ? todas : []);
+    if (todas.length > 1) {
+      sonar('advertencia');
+      setQ('');
+    } else if (exacto) {
       tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else if (falta) {
@@ -920,7 +933,7 @@ function BuscadorProductos({
           type="search"
           placeholder="Busca por nombre o código, o escanea la etiqueta"
           value={q}
-          onChange={e => { setQ(e.target.value); setSinExistencia(null); setNoEncontrado(null); setFaltaTalla(null); }}
+          onChange={e => { setQ(e.target.value); setSinExistencia(null); setNoEncontrado(null); setFaltaTalla(null); setRepetidos([]); }}
           aria-label="Buscar producto"
           autoFocus
         />
@@ -932,6 +945,11 @@ function BuscadorProductos({
         {puedeAlta && <button type="button" className="btn" onClick={() => setAlta('')}>+ Artículo nuevo</button>}
       </form>
       {faltaTalla && <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => { setFaltaTalla(null); entrada.current?.focus(); }} />}
+      {repetidos.length > 0 && (
+        <ElegirRepetido opciones={repetidos}
+          onElegir={c => { setRepetidos([]); setQ(''); tomar(c.producto, c.varianteId); entrada.current?.focus(); }}
+          onCerrar={() => { setRepetidos([]); entrada.current?.focus(); }} />
+      )}
       {noEncontrado && (
         <div className="aviso-sin-stock" role="alert">
           <p><strong>No se encontró</strong> "{noEncontrado}" en el inventario.{puedeAlta ? ' ¿Es un artículo nuevo?' : ' Revisa el código o búscalo por nombre.'}</p>

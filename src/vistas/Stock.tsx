@@ -13,7 +13,7 @@ import { CampoPieza } from './CajaExtras';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo, quitarPrefijoAim } from '../pagina/codigoProducto';
 import { esDelAnillo, leerCodigoTalla, tallaFaltante } from '../pagina/codigoTalla';
-import { buscarPorCodigo, textoCodigos } from '../pagina/producto';
+import { coincidenciasPorCodigo, textoCodigos } from '../pagina/producto';
 import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import { fechaTicket } from '../venta/ticketFormato';
 import { Miniatura } from './Miniatura';
@@ -45,16 +45,21 @@ export function Stock({ perfil, productoInicial, embebido = false }: { perfil: P
   const conteo = { poco: filas.filter(f => f.estado === 'poco').length, agotado: filas.filter(f => f.estado === 'agotado').length };
   // Código de anillo con talla ("ANIX…#8XP"): se ven las tallas de ese anillo.
   const conTalla = useMemo(() => leerCodigoTalla(q), [q]);
-  const exacto = useMemo(() => (conTalla ? buscarPorCodigo(productos, q) : null), [conTalla, productos, q]);
+  // Código exacto (de una variante, del producto o de un anillo con talla).
+  const todas = useMemo(() => coincidenciasPorCodigo(productos, q), [productos, q]);
+  const exacto = todas[0] ?? null;
+  // Con el código de una variante se ve solo ese renglón (de cada producto que tenga el código).
+  const conVariante = todas.some(c => c.varianteId);
+  const esCoincidencia = (f: FilaStock) => todas.some(c => c.producto.id === f.producto.id && (!c.varianteId || c.varianteId === f.varianteId));
   const falta = useMemo(() => (conTalla && !exacto ? tallaFaltante(productos, q) : null), [conTalla, exacto, productos, q]);
   const visibles = useMemo(() => {
     const t = normal(quitarPrefijoAim(q));
     const delAnillo = (f: FilaStock) => !!conTalla && (exacto ? f.producto.id === exacto.producto.id && (!exacto.varianteId || f.varianteId === exacto.varianteId) : esDelAnillo(f.producto, conTalla.base));
     return filas
       .filter(f => vista === 'todo' || f.estado === vista)
-      .filter(f => !t || (exacto?.varianteId ? delAnillo(f) : delAnillo(f) || normal(`${f.producto.nombre} ${textoCodigos(f.producto)} ${f.variante} ${f.producto.categoria}`).includes(t)))
+      .filter(f => !t || (conVariante ? esCoincidencia(f) : delAnillo(f) || normal(`${f.producto.nombre} ${textoCodigos(f.producto)} ${f.variante} ${f.producto.categoria}`).includes(t)))
       .sort((a, b) => a.stock - b.stock || a.producto.nombre.localeCompare(b.producto.nombre, 'es'));
-  }, [filas, q, vista, conTalla, exacto]);
+  }, [filas, q, vista, conTalla, exacto, conVariante, todas]);
   const pag = usePaginas(visibles, `${q}|${vista}`);
   const totalPiezas = filas.reduce((s, f) => s + f.stock, 0);
 

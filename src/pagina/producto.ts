@@ -182,31 +182,65 @@ export function codigosDe(p: Pick<Producto, 'codigo' | 'codigosExtra' | 'variant
 /** Texto con todos los códigos, para los buscadores. */
 export const textoCodigos = (p: Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>) => codigosDe(p).join(' ');
 
+export interface CoincidenciaCodigo<P> {
+  producto: P;
+  /** La variante del código (código propio de la variante, o código viejo con talla); null = código del producto. */
+  varianteId: string | null;
+}
+
 /**
- * Artículo (y variante, si el código es de una variante) que tiene ese código.
- * Sin distinguir mayúsculas ni espacios. Si no está y el código trae talla
- * (ver codigoTalla.ts), la variante de esa talla del anillo con la misma base.
+ * Todos los artículos que tienen ese código, uno por producto (si son 2 o
+ * más, el código está repetido y hay que preguntar cuál). Sin distinguir
+ * mayúsculas ni espacios. Por orden:
+ *  1. código propio de una variante → esa variante;
+ *  2. código del producto o código extra → si el extra trae talla
+ *     ("ANIX001258088#8XP", de cuando se juntaron las tallas), la variante de
+ *     esa talla; si no, el producto (varianteId null);
+ *  3. si nada coincide y el código trae talla, la variante de esa talla del
+ *     anillo con la misma base (ver codigoTalla.ts).
  */
-export function buscarPorCodigo<P extends Pick<Producto, 'codigo' | 'codigosExtra' | 'variantes'>>(productos: P[], codigo: string): { producto: P; varianteId: string | null } | null {
+export function coincidenciasPorCodigo<P extends Pick<Producto, 'id' | 'codigo' | 'codigosExtra' | 'variantes'>>(productos: P[], codigo: string): CoincidenciaCodigo<P>[] {
   const c = normalCodigo(codigo);
-  if (!c) return null;
+  if (!c) return [];
+  const out: CoincidenciaCodigo<P>[] = [];
+  const ya = new Set<string>();
+  const agregar = (producto: P, varianteId: string | null) => {
+    if (ya.has(producto.id)) return;
+    ya.add(producto.id);
+    out.push({ producto, varianteId });
+  };
   for (const p of productos) {
     const v = p.variantes.find(x => x.codigo && normalCodigo(x.codigo) === c);
-    if (v) return { producto: p, varianteId: v.id };
+    if (v) agregar(p, v.id);
   }
   for (const p of productos) {
-    if ((p.codigo && normalCodigo(p.codigo) === c) || (p.codigosExtra ?? []).some(x => normalCodigo(x) === c)) return { producto: p, varianteId: null };
+    if (p.codigo && normalCodigo(p.codigo) === c) { agregar(p, null); continue; }
+    const extra = (p.codigosExtra ?? []).find(x => normalCodigo(x) === c);
+    if (!extra) continue;
+    const t = leerCodigoTalla(extra);
+    const v = t ? varianteDeTalla(variantesConTalla(p), t) : undefined;
+    agregar(p, v?.id ?? null);
   }
+  if (out.length) return out;
   // Código de anillo con talla ("ANIX001258088#8XP"): el anillo con esa base y su variante de esa talla.
   const t = leerCodigoTalla(codigo);
   if (t) {
     for (const p of productos) {
       if (!esDelAnillo(p, t.base)) continue;
       const v = varianteDeTalla(variantesConTalla(p), t);
-      if (v) return { producto: p, varianteId: v.id };
+      if (v) agregar(p, v.id);
     }
   }
-  return null;
+  return out;
+}
+
+/**
+ * Artículo (y variante, si el código es de una variante) que tiene ese código:
+ * la primera de coincidenciasPorCodigo. Las pantallas que escanean usan
+ * coincidenciasPorCodigo para preguntar cuál cuando el código está repetido.
+ */
+export function buscarPorCodigo<P extends Pick<Producto, 'id' | 'codigo' | 'codigosExtra' | 'variantes'>>(productos: P[], codigo: string): CoincidenciaCodigo<P> | null {
+  return coincidenciasPorCodigo(productos, codigo)[0] ?? null;
 }
 
 export function stockTotal(p: Pick<Producto, 'variantes'>): number {

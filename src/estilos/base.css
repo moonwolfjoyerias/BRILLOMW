@@ -2537,3 +2537,7 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .ficha-concesiones { margin-top: 12px; }
 .ficha-concesiones .debe { font-weight: 700; color: var(--mw-purple); }
 .ficha-concesiones .pagada { color: var(--ok); }
+
+/* Código de una variante escaneado: se marca esa variante. */
+.donde-variantes li.escaneada { border-color: var(--mw-purple); background: var(--mw-lilac-soft); font-weight: 600; }
+.donde-escaneada { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--mw-lilac-soft); }

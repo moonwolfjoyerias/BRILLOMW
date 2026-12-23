@@ -11,7 +11,9 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
 import { FILA_ABAJO, FILA_ARRIBA, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
-import { resolverCodigoConteo } from '../apartados/escanear';
+import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
+import { ElegirRepetido } from './ElegirRepetido';
+import type { CoincidenciaCodigo } from '../pagina/producto';
 import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import { textoFaltaTalla, type TallaFaltante } from '../pagina/codigoTalla';
 import { sonar } from '../caja/sonidos';
@@ -140,6 +142,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
   const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
   const [elegir, setElegir] = useState<Producto | null>(null);
+  const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const [pendientes, setPendientes] = useState(0);
   const [terminando, setTerminando] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
@@ -171,7 +174,12 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     const t = texto.trim();
     if (!t) return;
     setTexto('');
-    const r = resolverCodigoConteo(productos, t);
+    tomarCodigo(resolverCodigoConteo(productos, t));
+  }
+
+  function tomarCodigo(r: CodigoConteo) {
+    setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
+    if (r.tipo === 'repetido') { sonar('advertencia'); return; }
     setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
     if (r.tipo === 'falta_talla') { sonar('error'); setAviso({ tipo: 'error', texto: `${textoFaltaTalla(r.falta.talla)} No se sumó.` }); return; }
     if (r.tipo === 'no_encontrado') { sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
@@ -253,6 +261,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         )}
       </div>
 
+      {repetidos.length > 0 && <ElegirRepetido opciones={repetidos} onElegir={c => { tomarCodigo(elegidaParaConteo(c)); entrada.current?.focus(); }} onCerrar={() => { setRepetidos([]); entrada.current?.focus(); }} />}
       {elegir && (
         <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); entrada.current?.focus(); }} sinConfirmar>
           <div className="revision-variantes">

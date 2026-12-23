@@ -8,7 +8,8 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import type { Producto } from '../pagina/producto';
-import { etiquetaVariante, codigosDe } from '../pagina/producto';
+import { etiquetaVariante, type CoincidenciaCodigo } from '../pagina/producto';
+import { decidirCodigo, decidirCoincidencia, type DecisionCodigo } from '../pagina/decidirCodigo';
 import { leerMonto } from '../caja/turno';
 import { calcularTotales, precioUnitario, type ClienteVenta, type LineaCarrito } from '../venta/carrito';
 import { certificadosAEntregar, conPrecioCambio, otraIgual, piezaDeCambio, piezaManual, piezaOtraVariante, valorCambio, type CambioFisico, type PiezaCambio } from '../venta/cambios';
@@ -19,18 +20,13 @@ import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { fechaTicket, renglonPieza, alfabetico } from '../venta/ticketFormato';
 import { doc, getDoc } from '../datos/firestore';
 import { BotonCamara } from '../escaner/EscanerQR';
-import { limpiarCodigo, normalCodigo } from '../pagina/codigoProducto';
+import { limpiarCodigo } from '../pagina/codigoProducto';
 import type { ResultadoPromos } from '../promociones/modelo';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-/** Productos con ese código exacto (lo que lleva el QR). Normalmente uno; si se repite, se pregunta cuál. */
-export const porCodigo = (productos: Producto[], codigo: string) => {
-  const c = normalCodigo(codigo);
-  return c ? productos.filter(p => codigosDe(p).some(x => normalCodigo(x) === c)) : [];
-};
 
 /** Productos cuyo nombre (o código) tiene todas las palabras escritas. Máximo `limite`. */
 export const porNombre = (productos: Producto[], texto: string, limite = 12) => {
@@ -62,7 +58,7 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, o
   const [talla, setTalla] = useState('');
   const elegirVariante = (p: Producto, varianteId: string) => { sonar('aceptado'); onPieza(p, varianteId); setElegir(null); setTalla(''); setCodigo(''); };
   const usarOtra = (p: Producto, t: string) => { sonar('aceptado'); onOtra!(p, t.trim()); setElegir(null); setTalla(''); setCodigo(''); };
-  const [repetidos, setRepetidos] = useState<Producto[]>([]);
+  const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const [error, setError] = useState<string | null>(null);
   const tomar = (e: FormEvent) => {
     e.preventDefault();
@@ -70,33 +66,34 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, o
   };
   const [porTexto, setPorTexto] = useState(false);
   const buscar = (texto: string) => {
-    const encontrados = porCodigo(productos, texto);
-    if (!encontrados.length) {
+    const d = decidirCodigo(productos, texto, { soloConExistencias, conOtra: !!onOtra });
+    if (d.tipo === 'no_encontrado') {
       // Sin código exacto: se busca por nombre.
       const nombres = porNombre(productos, texto);
       if (!nombres.length) { sonar('error'); return setError('No hay ningún producto con ese código ni con ese nombre.'); }
       setError(null);
       setPorTexto(true);
-      return setRepetidos(nombres);
+      return setRepetidos(nombres.map(producto => ({ producto, varianteId: null })));
     }
-    if (encontrados.length > 1) {
+    if (d.tipo === 'repetido') {
       setError(null);
       setPorTexto(false);
-      return setRepetidos(encontrados);
+      sonar('advertencia');
+      return setRepetidos(d.opciones);
     }
-    usar(encontrados[0]);
+    aplicar(d);
   };
-  const usar = (p: Producto) => {
+  const usar = (p: Producto, varianteId: string | null = null) => aplicar(decidirCoincidencia({ producto: p, varianteId }, { soloConExistencias, conOtra: !!onOtra }));
+  const aplicar = (d: DecisionCodigo) => {
     setRepetidos([]);
-    const vs = p.variantes.filter(v => !soloConExistencias || v.stock > 0);
-    if (!vs.length) { sonar('advertencia'); return setError('Ese producto ya no tiene existencias.'); }
+    if (d.tipo === 'sin_existencia') { sonar('advertencia'); return setError(d.mensaje); }
     setError(null);
-    // Con varias variantes (o si se puede poner otra talla) se elige; si no, entra directo.
-    if (vs.length === 1 && (!onOtra || (!vs[0].talla && !vs[0].color))) {
+    if (d.tipo === 'directo') {
+      // Código de una variante (o producto de una sola): entra directo, sin preguntar.
       sonar('aceptado');
-      onPieza(p, vs[0].id);
+      onPieza(d.producto, d.varianteId);
       setCodigo('');
-    } else { sonar('advertencia'); setTalla(''); setElegir(p); }
+    } else if (d.tipo === 'elegir_variante') { sonar('advertencia'); setTalla(''); setElegir(d.producto); }
   };
   return (
     <form className="campo-pieza" onSubmit={tomar}>
@@ -111,7 +108,10 @@ export function CampoPieza({ etiqueta, productos, soloConExistencias, onPieza, o
       {repetidos.length > 0 && (
         <div className="variantes-eleccion">
           <span className="muted small">{porTexto ? `Coinciden ${repetidos.length === 12 ? 'más de 12 (escribe más palabras)' : repetidos.length}: ¿cuál es?` : 'Ese código lo tienen varios productos: ¿cuál es?'}</span>
-          {repetidos.map(p => <button type="button" key={p.id} className="btn mini" onClick={() => usar(p)}>{p.nombre}{porTexto && p.codigo ? ` · ${p.codigo}` : ''}</button>)}
+          {repetidos.map(({ producto: p, varianteId }) => {
+            const v = varianteId ? p.variantes.find(x => x.id === varianteId) : undefined;
+            return <button type="button" key={p.id} className="btn mini" onClick={() => usar(p, varianteId)}>{p.nombre}{v ? ` · ${etiquetaVariante(v)}` : ''}{porTexto && p.codigo ? ` · ${p.codigo}` : ''}</button>;
+          })}
         </div>
       )}
       {elegir && (() => {

@@ -30,7 +30,8 @@ import {
   nombreMaterial,
   precioMayoreo,
   stockTotal,
-  type Producto
+  type Producto,
+  coincidenciasPorCodigo
 } from '../pagina/producto';
 import { CATEGORIAS } from '../pagina/opciones';
 import { enCategoriaFiltro, etiquetaCategoria, opcionesFiltroCategoria } from '../pagina/subcategoria';
@@ -78,6 +79,8 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
   const productos = catalogo.estado === 'listo' ? catalogo.productos : [];
   const filtrados = useMemo(() => {
     const q = normal(quitarPrefijoAim(busqueda));
+    // Código exacto (también el de una variante o un código viejo con talla): ese producto.
+    const porCodigoExacto = new Set(coincidenciasPorCodigo(productos, busqueda).map(c => c.producto.id));
     return productos.filter(
       p =>
         // El Catálogo es solo lo premium; lo demás está en Productos.
@@ -86,7 +89,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         enCategoriaFiltro(p, categoria) &&
         (!soloConExistencias || stockTotal(p) > 0) &&
         (!seleccionando || !soloNoPublicadas || !recientes?.has(p.id)) &&
-        (!q || normal(`${p.nombre} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(q))
+        (!q || porCodigoExacto.has(p.id) || normal(`${p.nombre} ${p.codigo} ${p.categoria} ${etiquetaCategoria(p)}`).includes(q))
     )
       // Agotados o no disponibles al final, como en la página (el orden de
       // "lo más nuevo arriba" se conserva dentro de cada grupo).

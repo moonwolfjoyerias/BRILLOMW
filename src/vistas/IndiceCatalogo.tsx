@@ -9,6 +9,9 @@
 //   productos que se quedaron sin fotos al resolver un duplicado.
 // - "Juntar tallas": anillos separados en un producto por talla
 //   ("ANIX…#7XP", "ANIX…#8XP") se juntan en uno con una variante por talla.
+// - "Pasar códigos de talla a su variante": el código viejo de cada anillo
+//   juntado ("ANIX…#8XP") que quedó en sus códigos extra pasa al código de
+//   su variante. Vista previa primero; solo al confirmar escribe.
 // - "Regenerar catálogo público": arma catalogoPublico desde productos (lo
 //   crea si no existe), igual que el botón de la página.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -24,7 +27,8 @@ import { olvidarFotos } from '../pagina/fotosProducto';
 import { buscarFotosDentro, repararFotos, type FotosPorReparar, type ResultadoReparacion } from '../pagina/repararFotos';
 import { AccionesModal, MarcoModal } from './Modal';
 import { fotosDe, gruposTallas, planJuntar, type GrupoTallas } from '../pagina/juntarTallas';
-import { juntarTallas } from '../pagina/tallas';
+import { juntarTallas, pasarCodigosTalla } from '../pagina/tallas';
+import { planCodigosTalla } from '../pagina/codigosTallaVariante';
 import { etiquetaVariante } from '../pagina/producto';
 
 // ------------------------------------------------------------ estado compartido
@@ -43,8 +47,10 @@ interface Estado {
   reparar: boolean;
   /** El modal de juntar tallas está abierto. */
   tallas: boolean;
+  /** El modal de pasar códigos de talla a su variante está abierto. */
+  codigosTalla: boolean;
 }
-let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false, tallas: false };
+let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false, tallas: false, codigosTalla: false };
 const oyentes = new Set<() => void>();
 const cambiar = (c: Partial<Estado>) => { estado = { ...estado, ...c }; oyentes.forEach(f => f()); };
 const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
@@ -53,6 +59,7 @@ export const abrirDuplicados = () => cambiar({ duplicados: true });
 export const abrirRecuperarFotos = () => cambiar({ recuperar: true });
 export const abrirRepararFotos = () => cambiar({ reparar: true });
 export const abrirJuntarTallas = () => cambiar({ tallas: true });
+export const abrirCodigosTalla = () => cambiar({ codigosTalla: true });
 
 /** Corre la revisión completa. `abrirSiHay`: al terminar, abre el modal si hay duplicados. */
 export async function correrRevision(abrirSiHay = true): Promise<void> {
@@ -120,6 +127,7 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
       {e.recuperar && <ModalRecuperarFotos perfil={perfil} onCerrar={() => cambiar({ recuperar: false })} />}
       {e.reparar && <ModalRepararFotos perfil={perfil} onCerrar={() => cambiar({ reparar: false })} />}
       {e.tallas && <ModalJuntarTallas perfil={perfil} onCerrar={() => cambiar({ tallas: false })} />}
+      {e.codigosTalla && <ModalCodigosTalla perfil={perfil} onCerrar={() => cambiar({ codigosTalla: false })} />}
     </>
   );
 }
@@ -133,10 +141,58 @@ export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRevision()}>{e.corriendo ? 'Revisando índice…' : 'Revisar índice del catálogo'}</button>
       <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
       <button className="btn" onClick={abrirJuntarTallas}>Juntar tallas</button>
+      <button className="btn" onClick={abrirCodigosTalla}>Pasar códigos de talla a su variante</button>
       <button className="btn" onClick={abrirRepararFotos}>Reparar fotos que no se ven</button>
       <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
       <button className="btn" disabled={e.corriendo} onClick={() => void correrRegenerarPublico()}>Regenerar catálogo público</button>
     </>
+  );
+}
+
+// ------------------------------------------------------------ códigos de talla a su variante
+
+export function ModalCodigosTalla({ perfil, onCerrar }: { perfil: PerfilUsuario; onCerrar: () => void }) {
+  const catalogo = useCatalogo();
+  const plan = useMemo(() => (catalogo.estado === 'listo' ? planCodigosTalla(catalogo.productos) : []), [catalogo]);
+  const [enviando, setEnviando] = useState(false);
+  const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  async function pasar() {
+    setEnviando(true); setResultado(null);
+    const r = await pasarCodigosTalla(db, plan, perfil, equipoActual());
+    setEnviando(false);
+    setResultado('error' in r ? { ok: false, texto: r.error } : { ok: true, texto: `Listo: se pasaron ${r.pasados} código${r.pasados === 1 ? '' : 's'} a su variante en ${r.productos} anillo${r.productos === 1 ? '' : 's'}. Las existencias no cambiaron.` });
+  }
+
+  return (
+    <MarcoModal titulo="Pasar códigos de talla a su variante" onCerrar={onCerrar} clase="modal-amplio" sinConfirmar>
+      <p className="muted small">
+        Anillos que se juntaron por tallas y cuyo código viejo con talla (por ejemplo ANIX001258088#8XP) quedó en los códigos extra y no en su variante.
+        Al pasarlo, ese código queda como el código de la variante de su talla. No cambian existencias, precios ni ventas. Las etiquetas se siguen leyendo igual.
+      </p>
+      {catalogo.estado !== 'listo' ? <p className="muted">Cargando catálogo…</p>
+        : resultado?.ok ? null
+          : !plan.length ? <p className="aviso-ok">No hay códigos de talla por pasar.</p>
+            : (
+              <>
+                <p className="small"><strong>Vista previa:</strong> {plan.length} código{plan.length === 1 ? '' : 's'} en {new Set(plan.map(c => c.productoId)).size} anillo{new Set(plan.map(c => c.productoId)).size === 1 ? '' : 's'}. Aún no se ha guardado nada.</p>
+                <div className="tabla-scroll">
+                  <table className="tabla">
+                    <thead><tr><th>Anillo</th><th>Código</th><th>Talla</th></tr></thead>
+                    <tbody>
+                      {plan.map(c => <tr key={`${c.productoId}-${c.varianteId}`}><td>{c.nombre}</td><td className="mono">{c.codigo}</td><td>{c.talla}</td></tr>)}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+      {resultado && <p className={resultado.ok ? 'aviso-ok' : 'error'} role={resultado.ok ? 'status' : 'alert'}>{resultado.texto}</p>}
+      {!resultado?.ok && plan.length > 0 && (
+        <AccionesModal>
+          <button className="btn primario" onClick={() => void pasar()} disabled={enviando}>{enviando ? 'Pasando…' : `Pasar ${plan.length} código${plan.length === 1 ? '' : 's'}`}</button>
+        </AccionesModal>
+      )}
+    </MarcoModal>
   );
 }
 
