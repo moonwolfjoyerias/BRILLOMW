@@ -72,6 +72,22 @@ export function AccionesModal({ children, className = '' }: { children: ReactNod
   );
 }
 
+/** Lo mínimo de un elemento que se revisa (así se prueba sin navegador). */
+type Elemento = { closest?: (selector: string) => unknown } | null;
+
+/**
+ * Formularios de escaneo dentro de una ventana: el lector de mano termina con
+ * Enter y eso "envía" su formulario. Ahí no se pregunta "¿Guardar?": solo
+ * busca o agrega la pieza (CampoPieza, la entrada manual del escáner, etc.).
+ */
+export const SELECTOR_ESCANEO = '[data-escaneo], .entrada-lector';
+
+/** ¿Este envío pregunta "¿Guardar?"? No al escanear ni en formularios marcados para no preguntar. */
+export function preguntaAlGuardar(t: Elemento, sinConfirmarGuardar = false): boolean {
+  if (sinConfirmarGuardar) return false;
+  return !t?.closest?.(`[data-sin-confirmar-guardar], ${SELECTOR_ESCANEO}`);
+}
+
 /** Cambios en un campo de la ventana (no cuentan los buscadores ni la entrada del lector). */
 function esCambio(e: SyntheticEvent): boolean {
   const t = e.target as HTMLElement;
@@ -107,9 +123,9 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
     if (!b || b.type === 'submit' || b.textContent?.trim() !== 'Cancelar') return;
     if (!sinConfirmar && sucio.current && !window.confirm(PREGUNTA_CERRAR)) { e.preventDefault(); e.stopPropagation(); }
   };
-  // Guardar pide confirmación (cualquier formulario de la ventana).
+  // Guardar pide confirmación (cualquier formulario de la ventana), salvo al escanear.
   const alEnviar = (e: FormEvent) => {
-    if (sinConfirmarGuardar || (e.target as HTMLElement).closest?.('[data-sin-confirmar-guardar]')) return;
+    if (!preguntaAlGuardar(e.target as Elemento, sinConfirmarGuardar)) return;
     if (!window.confirm(PREGUNTA_GUARDAR)) { e.preventDefault(); e.stopPropagation(); }
   };
   // ¿La ventana captura algo? (tiene formulario): entonces "Cerrar sin guardar".
