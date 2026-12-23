@@ -80,6 +80,8 @@ import { garantiaParaCliente, repartirGarantias } from '../venta/garantias';
 import { calcularPromociones, SIN_PROMOCIONES } from '../promociones/modelo';
 import { usePromociones } from '../promociones/acciones';
 import { metodosCapturables } from '../pagos/tipos';
+import { METODO_CONCESION, puedeUsarConcesion } from '../concesiones/modelo';
+import { Concesiones } from './Concesiones';
 import { SaldoAFavorModal } from './SaldoAFavor';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -269,7 +271,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   }
   const [precioDe, setPrecioDe] = useState<string | null>(null);
 
-  const [modo, setModo] = useState<'cobrar' | 'corte'>('cobrar');
+  const [modo, setModo] = useState<'cobrar' | 'corte' | 'concesiones'>('cobrar');
 
   /** Deja vacía la venta de la pestaña activa. */
   function vaciar() {
@@ -526,6 +528,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
         <nav className="pestanas" aria-label="Caja">
           <button className={modo === 'cobrar' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setModo('cobrar')}>Cobrar</button>
           <button className={modo === 'corte' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setModo('corte')}>Corte del día</button>
+          <button className={modo === 'concesiones' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setModo('concesiones')}>Concesiones</button>
           {onVerDocumentos && <button className="nav-boton" onClick={onVerDocumentos} title="Buscar, reimprimir o cancelar tickets (en Documentos)">Ventas</button>}
         </nav>
         <label className="campo-en-linea">
@@ -542,6 +545,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       {!cajaAbierta && <AvisoCajasSinCerrar hoy={hoy} perfil={perfil} />}
       {modo === 'corte' ? (
         <Corte perfil={perfil} />
+      ) : modo === 'concesiones' ? (
+        <Concesiones perfil={perfil} caja={caja} fechaDia={hoy} cajaAbierta={!!cajaAbierta} />
       ) : turnos.estado === 'listo' && !cajaAbierta ? (
         // Caja y venta en una sola pestaña: si la caja de este equipo no se
         // ha abierto hoy, aquí mismo se abre con su fondo inicial.
@@ -581,6 +586,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           aFavor={aFavor}
           saldo={cliente.tipo !== 'publico' ? saldo : 0}
           puedeGuardarSaldo={cliente.tipo !== 'publico' && !!cliente.personaId}
+          puedeConcesion={puedeUsarConcesion(perfil.rol)}
           onVerificacion={() => setParaImprimir(<TicketVerificacion cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} ancho={anchoGuardado()} />)}
           onCancelar={() => setCobrando(false)}
           onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios, excedente) => {
@@ -1169,6 +1175,7 @@ function Cobro({
   aFavor,
   saldo,
   puedeGuardarSaldo,
+  puedeConcesion = false,
   onVerificacion,
   onCancelar,
   onConfirmar
@@ -1178,6 +1185,8 @@ function Cobro({
   aFavor: number;
   /** Saldo a favor guardado de la e/l (0 si es público general). */
   saldo: number;
+  /** Solo Administración ve el método "Concesión" (crédito a nombre de la e/l). */
+  puedeConcesion?: boolean;
   /** e/l con cuenta: lo que pague de más se puede guardar como saldo a favor. */
   puedeGuardarSaldo: boolean;
   onVerificacion: () => void;
@@ -1224,6 +1233,7 @@ function Cobro({
   async function confirmar(e: FormEvent) {
     e.preventDefault();
     if (!montosValidos) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
+    if (filas.some(f => f.metodo === METODO_CONCESION) && !puedeGuardarSaldo) return setError('La concesión queda a nombre de una emprendedora o líder registrada: elige a la persona antes de cobrar.');
     // Mismo armado de siempre (cambio físico, saldo y demás pagos), con la parte del saldo que se eligió.
     const r = armarCobro({ totalVenta, aFavor, saldo, usarSaldo, montoSaldo, capturados, excedenteASaldo, puedeGuardarSaldo });
     if (!r.ok) return setError(r.error);
@@ -1285,7 +1295,7 @@ function Cobro({
         {total > 0 && filas.map((f, i) => (
           <div key={i} className="fila-pago">
             <select value={f.metodo} onChange={e => cambiarFila(i, { metodo: e.target.value as MetodoPago })} aria-label="Método de pago">
-              {metodosCapturables().map(m => (
+              {metodosCapturables().filter(m => m !== METODO_CONCESION || puedeConcesion).map(m => (
                 <option key={m} value={m}>{nombreMetodo(m)}</option>
               ))}
             </select>
@@ -1311,6 +1321,11 @@ function Cobro({
           >
             + Otro método de pago
           </button>
+        )}
+        {filas.some(f => f.metodo === METODO_CONCESION) && (
+          <p className="nota-apartado small">
+            Concesión: {dinero(filas.filter(f => f.metodo === METODO_CONCESION).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0))} quedan como crédito a nombre de la persona. No cuentan para Plan MW, comisiones ni rangos.
+          </p>
         )}
         <p className={diferencia < 0 ? 'resumen-cobro falta' : 'resumen-cobro'}>
           {!montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto'}

@@ -3,6 +3,7 @@
 import type { MetodoPago } from '../venta/carrito';
 import type { VentaRegistrada } from '../venta/registrarVenta';
 import type { AjusteVentaCorte, MovimientoEfectivo, TurnoCaja } from './turno';
+import { abonosEnCorte, type AbonosEnCorte } from '../concesiones/modelo';
 
 // Cambio físico y saldo a favor no son dinero: salen en el corte solo si se usaron.
 export const METODOS: MetodoPago[] = ['efectivo', 'tarjeta', 'transferencia', 'gala', 'regalo', 'souvenir', 'cambio_fisico', 'saldo_favor'];
@@ -43,6 +44,12 @@ export interface ResumenCorte {
   cambioEntregado: number;
   /** Lo que pagaron de más y se guardó como saldo a favor (entró dinero, no es venta). */
   excedenteASaldo: number;
+  /**
+   * Abonos a concesión cobrados en la caja: dinero que entró que NO es venta
+   * (no está en porMetodo ni en el total vendido). Su efectivo sí suma al
+   * efectivo esperado. Opcional: los cortes guardados antes no lo traen.
+   */
+  abonosConcesion?: AbonosEnCorte;
   ajustesEdicion: number;
   /**
    * Tickets editados que cambiaron el EFECTIVO (folio y diferencia). Ya están
@@ -82,6 +89,7 @@ function vacio(): ResumenCorte {
     referencias: [],
     cambioEntregado: 0,
     excedenteASaldo: 0,
+    abonosConcesion: { monto: 0, abonos: 0, porMetodo: {} },
     ajustesEdicion: 0,
     edicionesEfectivo: [],
     primerFolio: null,
@@ -95,7 +103,7 @@ function vacio(): ResumenCorte {
 
 /** Corte de UNA caja: sus ventas del día más su fondo y movimientos. */
 export function calcularCorte(
-  turno: Pick<TurnoCaja, 'fondoInicial' | 'movimientos'>,
+  turno: Pick<TurnoCaja, 'fondoInicial' | 'movimientos'> & Partial<Pick<TurnoCaja, 'abonosConcesion'>>,
   ventas: (Pick<VentaRegistrada, 'folio' | 'totales' | 'pagos' | 'cambio' | 'cliente' | 'estado'> & { excedenteASaldo?: number })[],
   ajustes: AjusteVentaCorte[] = []
 ): ResumenCorte {
@@ -161,6 +169,9 @@ export function calcularCorte(
   c.fondoInicial = turno.fondoInicial;
   c.ingresos = sumaMovimientos(turno.movimientos, 'ingreso');
   c.retiros = sumaMovimientos(turno.movimientos, 'retiro');
+  const abonos = turno.abonosConcesion ?? [];
+  c.abonosConcesion = abonosEnCorte(abonos);
+  abonos.forEach(a => { if (a.referencia) c.referencias.push({ metodo: a.metodo, referencia: a.referencia, monto: a.monto, folio: a.folioAbono }); });
   return redondear(c);
 }
 
@@ -168,11 +179,16 @@ function sumaMovimientos(movs: MovimientoEfectivo[], tipo: MovimientoEfectivo['t
   return movs.filter(m => m.tipo === tipo && !m.anulado).reduce((s, m) => s + m.monto, 0);
 }
 
+/** Efectivo de los abonos a concesión (va a la caja, como el de las ventas). */
+export const efectivoAbonos = (c: Pick<ResumenCorte, 'abonosConcesion'>) => c.abonosConcesion?.porMetodo.efectivo ?? 0;
+/** Total de abonos a concesión del corte (0 en cortes de antes). */
+export const totalAbonos = (c: Pick<ResumenCorte, 'abonosConcesion'>) => c.abonosConcesion?.monto ?? 0;
+
 function redondear(c: ResumenCorte): ResumenCorte {
   const n = (k: keyof ResumenCorte) => ((c[k] as number) = r2(c[k] as number));
   (['total', 'totalEtiqueta', 'descuentoMayoreo', 'descuentoManual', 'baseSinIva', 'iva', 'souvenirs', 'totalMayoreo', 'totalPublico', 'cambioEntregado', 'excedenteASaldo', 'fondoInicial', 'ingresos', 'retiros'] as const).forEach(n);
   Object.keys(c.porMetodo).forEach(m => (c.porMetodo[m].monto = r2(c.porMetodo[m].monto)));
-  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto + c.ingresos - c.retiros);
+  c.efectivoEsperado = r2(c.fondoInicial + c.porMetodo.efectivo.monto + efectivoAbonos(c) + c.ingresos - c.retiros);
   return c;
 }
 
@@ -189,6 +205,12 @@ export function sumarCortes(cortes: ResumenCorte[]): ResumenCorte {
       t.pagos += c.porMetodo[m]?.pagos ?? 0;
     });
     g.referencias.push(...c.referencias);
+    const a = c.abonosConcesion;
+    if (a) {
+      g.abonosConcesion!.monto = r2(g.abonosConcesion!.monto + a.monto);
+      g.abonosConcesion!.abonos += a.abonos;
+      Object.entries(a.porMetodo).forEach(([m, x]) => { g.abonosConcesion!.porMetodo[m] = r2((g.abonosConcesion!.porMetodo[m] ?? 0) + x); });
+    }
     g.edicionesEfectivo!.push(...(c.edicionesEfectivo ?? []));
     if (c.primerFolio && (!g.primerFolio || c.primerFolio < g.primerFolio)) g.primerFolio = c.primerFolio;
     if (c.ultimoFolio && (!g.ultimoFolio || c.ultimoFolio > g.ultimoFolio)) g.ultimoFolio = c.ultimoFolio;

@@ -2520,3 +2520,20 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .texto-publicacion { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .texto-publicacion .link-apartar-mensaje { white-space: pre-line; }
 @media (max-width: 720px) { .pieza-publicacion { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Caja → Concesiones (src/vistas/Concesiones.tsx) ---------- */
+.concesiones-cabeza { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 12px; }
+.concesiones-cabeza h2 { margin: 0 0 2px; }
+.concesiones-cabeza p { margin: 0; max-width: 62ch; }
+.concesiones-total { display: flex; flex-direction: column; background: var(--mw-purple); color: #fff; border-radius: var(--radius); padding: 10px 18px; min-width: 180px; }
+.concesiones-total strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.concesiones-total .muted { color: rgba(255, 255, 255, 0.8); }
+.concesiones-barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.concesiones-barra input[type='search'] { flex: 1 1 260px; min-height: 44px; }
+.concesiones-tabla td.num, .concesiones-tabla th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.concesiones-tabla .acciones-fila { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.vista-ticket { display: flex; justify-content: center; background: var(--fondo-suave); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; }
+.vista-ticket .ticket { box-shadow: 0 2px 10px var(--sombra); }
+.ficha-concesiones { margin-top: 12px; }
+.ficha-concesiones .debe { font-weight: 700; color: var(--mw-purple); }
+.ficha-concesiones .pagada { color: var(--ok); }

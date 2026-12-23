@@ -13,7 +13,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { fechaLocal, leerMonto, nombreCaja, type IdCaja, type MovimientoEfectivo, type TurnoCaja } from '../caja/turno';
 import { filasDelCorte, filasDelLugar, lugaresDelCorte, useCajas } from '../caja/cajas';
 import { anularMovimiento, cerrarCaja, puedeMoverEfectivo, registrarMovimiento, useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
-import { metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from '../caja/corte';
+import { efectivoAbonos, totalAbonos, metodosDelCorte, calcularCorte, diferenciaCierre, sumarCortes, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from '../caja/corte';
 import { TicketCorte } from '../caja/TicketCorte';
 import { nombreMetodo } from '../venta/carrito';
 import type { VentaRegistrada } from '../venta/registrarVenta';
@@ -213,7 +213,13 @@ function Resumen({ r }: { r: ResumenCorte }) {
       <dt className="total">Total vendido</dt>
       <dd className="total">{$(r.total)}</dd>
       <dt className="total">Dinero que entró</dt>
-      <dd className="total">{$(dineroQueEntro(r.porMetodo))}</dd>
+      <dd className="total">{$(dineroQueEntro(r.porMetodo) + totalAbonos(r))}</dd>
+      {totalAbonos(r) > 0 && (
+        <>
+          <dt>Abonos a concesión ({r.abonosConcesion!.abonos}{efectivoAbonos(r) > 0 ? ` · ${$(efectivoAbonos(r))} en efectivo` : ''})</dt>
+          <dd>{$(totalAbonos(r))}</dd>
+        </>
+      )}
       {(r.porMetodo.saldo_favor?.monto ?? 0) !== 0 && (<><dt>Pagado con saldo a favor (no es dinero)</dt><dd>{$(r.porMetodo.saldo_favor.monto)}</dd></>)}
       {(r.porMetodo.cambio_fisico?.monto ?? 0) !== 0 && (<><dt>Pagado con cambio físico (no es dinero)</dt><dd>{$(r.porMetodo.cambio_fisico.monto)}</dd></>)}
       {r.excedenteASaldo > 0 && (

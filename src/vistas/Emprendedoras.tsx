@@ -7,6 +7,7 @@
 import { asignarSinLider, guardarLiderPorOmision, sinLider, useLiderPorOmision } from '../personas/liderPorOmision';
 import { BorrarCuenta } from './BorrarCuenta';
 import { HistorialComprasPersona } from './HistorialComprasPersona';
+import { FichaConcesiones } from './Concesiones';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { collection, getDocs, query, where } from '../datos/firestore';
 import { COL_SALDOS } from '../venta/cambios';
@@ -456,6 +457,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
             <dt>Líder actual</dt><dd>{lider ? nombreCompletoPersona(lider) : 'Sin líder asignada'}</dd>
             <dt>Tipo de cuenta</dt><dd>{esLider ? 'Líder' : 'Emprendedora'}</dd>
           </dl>
+          <FichaConcesiones personaId={p.id} />
           {esLider && (
             <>
               <h3>Datos bancarios</h3>

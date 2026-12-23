@@ -214,6 +214,10 @@ export const METODOS_QUE_CUENTAN = ['efectivo', 'tarjeta', 'transferencia'] as c
  */
 export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]; totales: Totales; pagos: PagoRegistrado[]; saldoCuenta?: boolean | null }): { normal: number; souvenir: number } | null {
   if (v.cliente.tipo === 'publico' || !v.cliente.personaId) return null;
+  // Venta con concesión (crédito): no cuenta para Plan MW, comisiones, rangos,
+  // constancia ni puntos, ni lo que pagó en dinero en ese ticket. Sus abonos
+  // tampoco (no crean comprasBrillo). Ver src/concesiones/modelo.ts.
+  if (v.pagos.some(p => p.metodo === 'concesion')) return null;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   let normal = 0;
   let souvenir = 0;

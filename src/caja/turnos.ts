@@ -1,3 +1,4 @@
+import type { AbonoTurno } from '../concesiones/modelo';
 import { useEffect, useState } from 'react';
 import {
   Timestamp,
@@ -34,6 +35,7 @@ function aTurno(id: string, d: Record<string, unknown>): TurnoCaja {
     numVentas: Number(d.numVentas) || 0,
     numAjustesVenta: Number(d.numAjustesVenta) || 0,
     movimientos: Array.isArray(d.movimientos) ? (d.movimientos as MovimientoEfectivo[]) : [],
+    ...(Array.isArray(d.abonosConcesion) && d.abonosConcesion.length ? { abonosConcesion: d.abonosConcesion as AbonoTurno[] } : {}),
     cierre: (d.cierre as CierreCaja | undefined) ?? null
   };
 }
