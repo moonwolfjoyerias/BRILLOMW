@@ -4,6 +4,8 @@
 
 import { configCajas, nombreDeCaja } from './cajas';
 
+import type { AbonoTurno } from '../concesiones/modelo';
+
 export const COLECCION_TURNOS = 'brilloTurnosCaja';
 export const COLECCION_AJUSTES_VENTA = 'brilloAjustesVentas';
 
@@ -39,6 +41,8 @@ export interface TurnoCaja {
   numAjustesVenta?: number;
   /** Entradas y salidas de efectivo durante el día. */
   movimientos: MovimientoEfectivo[];
+  /** Abonos a concesión cobrados en esta caja (src/concesiones): entran a su corte. */
+  abonosConcesion?: AbonoTurno[];
   /** Datos del cierre (corte final); null mientras la caja sigue abierta. */
   cierre: CierreCaja | null;
 }

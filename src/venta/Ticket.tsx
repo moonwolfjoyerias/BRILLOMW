@@ -18,6 +18,7 @@ const ETIQUETA_PAGO: Record<MetodoBase, string> = {
   cambio_fisico: 'CAMBIO FISICO',
   saldo_favor: 'SALDO A FAVOR'
 };
+const etiquetaPago = (m: string) => (ETIQUETA_PAGO as Record<string, string>)[m] ?? nombreMetodo(m).toUpperCase();
 
 /** Renglón con texto a la izquierda e importe cargado a la derecha. */
 export function Fila({ izq, der, fuerte }: { izq: string; der: string; fuerte?: boolean }) {
@@ -141,6 +142,13 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
         </>
       )}
       {v.saldoAFavor && <Fila izq="Tu saldo a favor:" der={MXN.format(v.saldoAFavor.saldoFinal)} />}
+      {v.concesion && v.concesion.monto > 0 && (
+        <>
+          <div className="t-linea" />
+          <Fila izq="Concesión — saldo pendiente" der={MXN.format(v.concesion.monto)} fuerte />
+          <div className="t-chico">Crédito a nombre de {v.cliente.nombre}. Abona en caja con tu folio {v.folio}.</div>
+        </>
+      )}
       {v.cancelada && (
         <>
           <div className="t-linea" />
@@ -169,6 +177,37 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
       {TIENDA.avisosGarantia.map(t => (
         <p key={t} className="t-aviso">"{t}"</p>
       ))}
+    </div>
+  );
+}
+
+/** Ticket de un abono a concesión (src/concesiones): lo que abonó y lo que queda. */
+export function TicketAbono({ t, ancho = 80 }: { t: import('../concesiones/acciones').TicketAbono; ancho?: AnchoTicket }) {
+  return (
+    <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
+      <EncabezadoTienda />
+      <div className="t-linea" />
+      <div className="t-centro t-fuerte">ABONO A CONCESIÓN</div>
+      <Fila izq="Folio:" der={t.folioAbono} />
+      <div>{fechaTicket(t.fecha)}</div>
+      <div>Cliente: {t.personaNombre}</div>
+      <div>Concesión de la venta {t.folioVenta}</div>
+      <div className="t-linea" />
+      <Fila izq="Total de la concesión:" der={MXN.format(t.total)} />
+      <Fila izq="Abonado antes:" der={MXN.format(t.pagadoAntes)} />
+      <Fila izq={`ABONO (${etiquetaPago(t.metodo)}):`} der={MXN.format(t.monto)} fuerte />
+      {t.referencia && <div className="t-sangria">Ref. {t.referencia}</div>}
+      <div className="t-linea" />
+      <Fila izq={t.liquidada ? 'SALDO:' : 'SALDO QUE QUEDA:'} der={MXN.format(t.saldoQueda)} fuerte />
+      {t.liquidada && <div className="t-centro t-fuerte">¡CONCESIÓN PAGADA!</div>}
+      <div className="t-espacio" />
+      <div className="t-chico">Recibió: {t.por}</div>
+      <div className="t-chico">Un abono no cuenta como compra (Plan MW, comisiones ni rangos).</div>
+      <div className="t-espacio" />
+      <div className="t-centro">
+        <CodigoQR texto={t.folioAbono} />
+        <div>{t.folioAbono}</div>
+      </div>
     </div>
   );
 }

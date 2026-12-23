@@ -37,6 +37,7 @@ import type { ComisionVenta } from './comisionesVenta';
 import { puedeCambiarPrecio } from './altaCaja';
 import { detectarPreciosDesactualizados, type PrecioDesactualizado } from './preciosVigentes';
 import { precioAntesDeDescuento } from './ticketFormato';
+import { COL_CONCESIONES, esConcesion, montoConcesion, nuevaConcesion, piezasDeVenta, puedeUsarConcesion } from '../concesiones/modelo';
 
 export const COLECCION_VENTAS = 'brilloVentas';
 export const COLECCION_CONTADORES = 'brilloContadores';
@@ -103,6 +104,8 @@ export interface VentaRegistrada {
   /** Reparto de comisiones asignado desde la pantalla de venta terminada. */
   comisionesVenta?: ComisionVenta[];
   cancelada?: { por: string; en: string; motivo: string };
+  /** Lo que se fue a concesión (crédito de la e/l, concesiones/{id}). */
+  concesion?: { id: string; monto: number };
 }
 
 const pesos = (n: number) => `$${n.toLocaleString('es-MX', Number.isInteger(n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -221,6 +224,12 @@ export async function registrarVenta(
   if (excedente < 0) return { ok: false, error: 'El excedente no puede ser negativo.' };
   if ((datos.cambioId || usoSaldo > 0 || excedente > 0) && !personaId) return { ok: false, error: 'El cambio físico y el saldo a favor son solo de emprendedoras y líderes.' };
   if (excedente > 0 && Number(datos.cambio) > 0) return { ok: false, error: 'Si lo que sobra se guarda como saldo a favor, no se da cambio.' };
+  // Concesión: solo Administración y solo a una e/l registrada (queda a su nombre).
+  const aConcesion = montoConcesion(pagos);
+  if (pagos.some(esConcesion)) {
+    if (!puedeUsarConcesion(perfil.rol)) return { ok: false, error: 'Solo Administración puede vender a concesión.' };
+    if (!personaId) return { ok: false, error: 'La concesión necesita una emprendedora o líder registrada: elige a la persona antes de cobrar.' };
+  }
   const lineasGarantia = carrito.filter(l => l.garantia);
   const promos = datos.promociones?.resultado.total ? datos.promociones.resultado : undefined;
   const lineas = lineasVendidas(carrito, cliente, promos);
@@ -359,7 +368,8 @@ export async function registrarVenta(
         ...(promos ? { promociones: promos.aplicadas } : {}),
         ...(cambio ? { cambioFisico: { id: cambio.id, piezas: cambio.piezas, valor: valorDelCambio, usado: usoCambio, aSaldo: aSaldoCambio, regresado: null } } : {}),
         ...(excedente > 0 ? { excedenteASaldo: excedente } : {}),
-        ...(personaId && (usoSaldo > 0 || aSaldo > 0) ? { saldoAFavor: { usado: usoSaldo, guardado: aSaldo, saldoFinal } } : {})
+        ...(personaId && (usoSaldo > 0 || aSaldo > 0) ? { saldoAFavor: { usado: usoSaldo, guardado: aSaldo, saldoFinal } } : {}),
+        ...(aConcesion > 0 ? { concesion: { id: `con-${folio}`, monto: aConcesion } } : {})
       };
       r.cambios.forEach((variantes, id) => {
         const cambio = { variantes, disponible: variantes.some(x => (Number(x.stock) || 0) > 0) };
@@ -414,6 +424,13 @@ export async function registrarVenta(
         tx.set(doc(db, 'notificaciones', n.id), n);
         const reg = nuevoRegistroActividad(perfil, 'caja', 'venta_sin_existencia', conOrigen(`Ticket ${folio}: vendido sin existencia — ${r.negativos.map(x => x.descripcion).join(', ')}`, datos.equipo), datos.equipo, new Date());
         tx.set(doc(db, 'auditoria', `${reg.id}-neg`), reg);
+      }
+      // Concesión: crédito a su nombre por lo que no pagó en dinero (misma transacción).
+      if (aConcesion > 0 && personaId) {
+        tx.set(doc(db, COL_CONCESIONES, `con-${folio}`), nuevaConcesion({
+          personaId, personaNombre: cliente.nombre, folioVenta: folio, fecha: v.fechaLocal,
+          piezas: piezasDeVenta(lineas), total: aConcesion, creadaPor: perfil.nombre
+        }));
       }
       // Venta a una emprendedora o líder: cuenta como su compra (comisiones,
       // rango, constancia, rifa) desde ya; la página la lee de comprasBrillo.

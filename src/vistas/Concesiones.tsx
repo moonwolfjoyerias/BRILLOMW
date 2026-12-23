@@ -1,0 +1,246 @@
+// Caja → Concesiones: lo que deben las e/l que se llevaron piezas a crédito.
+// Lista de las abiertas (persona, fecha, total, abonado, saldo) con buscador
+// por nombre o teléfono; "Registrar abono" (solo con la caja abierta, solo
+// en dinero) con su propio ticket; Administración cancela con motivo y pasa
+// las concesiones de antes. Ver src/concesiones/.
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { db } from '../firebase';
+import type { PerfilUsuario } from '../sesion/perfil';
+import { leerMonto, type IdCaja } from '../caja/turno';
+import { pideReferencia, tiposPago } from '../pagos/tipos';
+import { usePersonas } from '../pagina/persona';
+import { equipoActual } from '../plataforma';
+import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
+import { TicketAbono } from '../venta/Ticket';
+import { deudaDe, filtrarConcesiones, type Concesion, type ConcesionAnterior } from '../concesiones/modelo';
+import {
+  cancelarConcesion, pasarConcesionesAnteriores, registrarAbono, useConcesionesAbiertas, useConcesionesDe, vistaPreviaConcesionesAnteriores,
+  type TicketAbono as DatosTicketAbono
+} from '../concesiones/acciones';
+import { MarcoModal, useEnvio } from './Modal';
+
+const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+const $ = (n: number) => MXN.format(n);
+const fecha = (iso: string) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+/** Formas de pago de un abono: solo las que son dinero (efectivo, tarjeta, transferencia…). */
+const metodosAbono = () => tiposPago().filter(t => t.activo && t.esDinero);
+
+export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: PerfilUsuario; caja: IdCaja; fechaDia: string; cajaAbierta: boolean }) {
+  const lista = useConcesionesAbiertas(db);
+  const personas = usePersonas();
+  const [q, setQ] = useState('');
+  const [abonar, setAbonar] = useState<Concesion | null>(null);
+  const [cancelar, setCancelar] = useState<Concesion | null>(null);
+  const [pasar, setPasar] = useState(false);
+  const [ticket, setTicket] = useState<DatosTicketAbono | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const esAdmin = perfil.rol === 'admin';
+
+  if (lista.estado === 'cargando') return <p className="muted">Cargando concesiones…</p>;
+  if (lista.estado === 'error') return <p className="error" role="alert">No se pudieron consultar las concesiones. Revisa la conexión.</p>;
+  const telefonos = personas.estado === 'listo' ? Object.fromEntries(personas.personas.map(p => [p.id, p.telefono])) : {};
+  const visibles = filtrarConcesiones(lista.concesiones, q, telefonos);
+  const debenEnTotal = deudaDe(lista.concesiones);
+
+  return (
+    <section className="concesiones">
+      {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
+      <div className="concesiones-cabeza">
+        <div>
+          <h2>Concesiones abiertas</h2>
+          <p className="muted small">Piezas que se llevaron a crédito. Los abonos entran al corte de la caja como «Abonos a concesión»; no cuentan para Plan MW, comisiones ni rangos.</p>
+        </div>
+        <div className="concesiones-total"><span>Por cobrar</span><strong>{$(debenEnTotal)}</strong><span className="muted small">{lista.concesiones.length} abiertas</span></div>
+      </div>
+      <div className="concesiones-barra">
+        <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar por nombre o teléfono" aria-label="Buscar concesión por nombre o teléfono" />
+        {esAdmin && <button className="btn" onClick={() => setPasar(true)}>Pasar concesiones anteriores</button>}
+      </div>
+      {!cajaAbierta && <p className="nota-apartado small">Para recibir abonos, abre esta caja primero (pestaña Cobrar).</p>}
+      {!visibles.length ? (
+        <p className="muted">{q ? 'Ninguna concesión abierta coincide con la búsqueda.' : 'No hay concesiones abiertas.'}</p>
+      ) : (
+        <div className="tabla-desplazable">
+          <table className="tabla concesiones-tabla">
+            <thead>
+              <tr><th>Persona</th><th>Fecha</th><th>Venta</th><th className="num">Total</th><th className="num">Abonado</th><th className="num">Saldo</th><th /></tr>
+            </thead>
+            <tbody>
+              {visibles.map(c => (
+                <tr key={c.id}>
+                  <td><strong>{c.personaNombre}</strong>{telefonos[c.personaId] && <span className="muted small bloque">{telefonos[c.personaId]}</span>}</td>
+                  <td>{fecha(c.fecha)}</td>
+                  <td className="small">{c.folioVenta}<span className="muted small bloque">{c.piezas.length} pieza{c.piezas.length === 1 ? '' : 's'}</span></td>
+                  <td className="num">{$(c.total)}</td>
+                  <td className="num">{$(c.pagado)}<span className="muted small bloque">{c.abonos.length} abono{c.abonos.length === 1 ? '' : 's'}</span></td>
+                  <td className="num"><strong>{$(c.saldo)}</strong></td>
+                  <td className="acciones-fila">
+                    <button className="btn primario mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir abonos'} onClick={() => setAbonar(c)}>Registrar abono</button>
+                    {esAdmin && <button className="btn mini" onClick={() => setCancelar(c)}>Cancelar</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {abonar && (
+        <RegistrarAbono c={abonar} perfil={perfil} caja={caja} fechaDia={fechaDia} onCerrar={() => setAbonar(null)}
+          onListo={t => { setAbonar(null); setTicket(t); setAviso(`Abono ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.liquidada ? 'La concesión quedó pagada.' : `Queda ${$(t.saldoQueda)}.`}`); }} />
+      )}
+      {cancelar && <CancelarConcesion c={cancelar} perfil={perfil} onCerrar={() => setCancelar(null)} onListo={m => { setCancelar(null); setAviso(m); }} />}
+      {pasar && <PasarAnteriores perfil={perfil} onCerrar={() => setPasar(false)} onListo={m => { setPasar(false); setAviso(m); }} />}
+      {ticket && <ImprimirAbono t={ticket} onCerrar={() => setTicket(null)} />}
+    </section>
+  );
+}
+
+function RegistrarAbono({ c, perfil, caja, fechaDia, onCerrar, onListo }: { c: Concesion; perfil: PerfilUsuario; caja: IdCaja; fechaDia: string; onCerrar: () => void; onListo: (t: DatosTicketAbono) => void }) {
+  const metodos = metodosAbono();
+  const [monto, setMonto] = useState('');
+  const [metodo, setMetodo] = useState(metodos[0]?.id ?? 'efectivo');
+  const [referencia, setReferencia] = useState('');
+  const { enviando, error, setError, enviar } = useEnvio();
+  const m = leerMonto(monto);
+
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (m === null || !(m > 0)) return setError('Escribe cuánto abona, por ejemplo 500.');
+    if (m > c.saldo + 0.005) return setError(`El abono no puede ser mayor que el saldo (${$(c.saldo)}).`);
+    void enviar(async () => {
+      const r = await registrarAbono(db, {
+        concesionId: c.id, monto: m, metodo, referencia, caja, fechaDia, perfil, equipo: equipoActual(),
+        metodosDinero: metodos.map(t => t.id), pideReferencia
+      });
+      if (!r.ok) return r.error;
+      onListo(r.ticket);
+      return null;
+    });
+  }
+
+  return (
+    <MarcoModal titulo={`Abono de ${c.personaNombre}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
+      <dl className="totales">
+        <dt>Concesión de la venta</dt><dd>{c.folioVenta} · {fecha(c.fecha)}</dd>
+        <dt>Total</dt><dd>{$(c.total)}</dd>
+        <dt>Abonado</dt><dd>{$(c.pagado)}</dd>
+        <dt className="total">Saldo</dt><dd className="total">{$(c.saldo)}</dd>
+      </dl>
+      <label className="campo">
+        <span>Monto del abono (máximo {$(c.saldo)})</span>
+        <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" autoFocus />
+      </label>
+      <div className="acciones izq">
+        <button type="button" className="btn mini" onClick={() => setMonto(String(c.saldo))}>Liquidar ({$(c.saldo)})</button>
+      </div>
+      <label className="campo">
+        <span>Forma de pago</span>
+        <select value={metodo} onChange={e => setMetodo(e.target.value)}>
+          {metodos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+        </select>
+      </label>
+      {pideReferencia(metodo) && (
+        <label className="campo">
+          <span>Número de referencia *</span>
+          <input value={referencia} onChange={e => setReferencia(e.target.value)} placeholder="Núm. de referencia" />
+        </label>
+      )}
+      {m !== null && m > 0 && m <= c.saldo + 0.005 && <p className="resumen-cobro">Después del abono queda {$(Math.max(0, Math.round((c.saldo - m) * 100) / 100))}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="btn primario ancho" disabled={enviando}>{enviando ? 'Guardando…' : 'Registrar abono'}</button>
+    </MarcoModal>
+  );
+}
+
+function CancelarConcesion({ c, perfil, onCerrar, onListo }: { c: Concesion; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void }) {
+  const [motivo, setMotivo] = useState('');
+  const { enviando, error, enviar } = useEnvio();
+  return (
+    <MarcoModal titulo={`Cancelar concesión de ${c.personaNombre}`} onCerrar={onCerrar} enviando={enviando}
+      onEnviar={e => { e.preventDefault(); void enviar(async () => { const err = await cancelarConcesion(db, c, motivo, perfil, equipoActual()); if (!err) onListo(`Concesión ${c.folioVenta} cancelada.`); return err; }); }}>
+      <p>Saldo pendiente: <strong>{$(c.saldo)}</strong> (venta {c.folioVenta}).</p>
+      <p className="nota-apartado small">Las piezas NO regresan solas al inventario: si regresaron, ingrésalas aparte. La cancelación queda en Actividad.</p>
+      <label className="campo">
+        <span>Motivo *</span>
+        <textarea rows={2} maxLength={300} value={motivo} onChange={e => setMotivo(e.target.value)} />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="btn peligro ancho" disabled={enviando || !motivo.trim()}>Cancelar concesión</button>
+    </MarcoModal>
+  );
+}
+
+function PasarAnteriores({ perfil, onCerrar, onListo }: { perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void }) {
+  const [vista, setVista] = useState<ConcesionAnterior[] | null>(null);
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);
+  const { enviando, error, enviar } = useEnvio();
+  useEffect(() => {
+    vistaPreviaConcesionesAnteriores(db).then(setVista).catch(() => setErrorCarga('No se pudieron revisar las ventas. Revisa la conexión.'));
+  }, []);
+  const validas = (vista ?? []).filter(c => !c.problema);
+  return (
+    <MarcoModal titulo="Pasar concesiones anteriores" clase="modal-amplio" onCerrar={onCerrar} enviando={enviando}
+      onEnviar={e => { e.preventDefault(); void enviar(async () => { const r = await pasarConcesionesAnteriores(db, vista ?? [], perfil, equipoActual()); if (!r.ok) return r.error; onListo(`Se pasaron ${r.creadas} concesiones anteriores.`); return null; }); }}>
+      <p className="muted small">Ventas cobradas antes con el método «Concesión» que todavía no tienen su concesión. Esto es solo una vista previa: no se crea nada hasta que confirmes. No cambia ventas, cortes ni stock.</p>
+      {errorCarga ? <p className="error" role="alert">{errorCarga}</p> : !vista ? <p className="muted">Revisando ventas…</p> : !vista.length ? <p className="muted">No hay concesiones anteriores por pasar.</p> : (
+        <div className="tabla-desplazable">
+          <table className="tabla">
+            <thead><tr><th>Persona</th><th>Folio</th><th>Fecha</th><th className="num">Monto</th><th /></tr></thead>
+            <tbody>
+              {vista.map(c => (
+                <tr key={c.folio} className={c.problema ? 'muted' : undefined}>
+                  <td>{c.personaNombre}</td><td className="small">{c.folio}</td><td>{fecha(c.fecha)}</td><td className="num">{$(c.monto)}</td>
+                  <td className="small">{c.problema ?? 'Se crea abierta'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="btn primario ancho" disabled={enviando || !validas.length}>
+        {validas.length ? `Crear ${validas.length} concesion${validas.length === 1 ? '' : 'es'} abierta${validas.length === 1 ? '' : 's'} (${$(validas.reduce((s, c) => s + c.monto, 0))})` : 'Nada que pasar'}
+      </button>
+    </MarcoModal>
+  );
+}
+
+function ImprimirAbono({ t, onCerrar }: { t: DatosTicketAbono; onCerrar: () => void }) {
+  const ticket: ReactNode = <TicketAbono t={t} ancho={anchoGuardado()} />;
+  return (
+    <MarcoModal titulo={`Ticket del abono ${t.folioAbono}`} onCerrar={onCerrar} sinConfirmar>
+      <div className="vista-ticket">{ticket}</div>
+      <div className="acciones">
+        <button className="btn primario" onClick={() => void imprimirTicket(anchoGuardado())}>Imprimir ticket</button>
+      </div>
+      {createPortal(<div className="ticket-impresion" aria-hidden="true">{ticket}</div>, document.body)}
+    </MarcoModal>
+  );
+}
+
+/** Ficha de la persona (Emprendedoras y Líderes): lo que debe en concesiones y su historial. */
+export function FichaConcesiones({ personaId }: { personaId: string }) {
+  const e = useConcesionesDe(db, personaId);
+  if (e.estado !== 'listo') return e.estado === 'error' ? <p className="error small">No se pudieron leer sus concesiones.</p> : null;
+  if (!e.concesiones.length) return null;
+  const debe = deudaDe(e.concesiones);
+  return (
+    <section className="ficha-concesiones">
+      <h3>Concesiones: {debe > 0 ? <span className="debe">debe {$(debe)}</span> : <span className="pagada">al corriente</span>}</h3>
+      <ul className="historial">
+        {e.concesiones.map(c => (
+          <li key={c.id}>
+            <strong>{fecha(c.fecha)} · venta {c.folioVenta}</strong> · total {$(c.total)} · abonado {$(c.pagado)} ·{' '}
+            {c.estado === 'abierta' ? <strong>saldo {$(c.saldo)}</strong> : c.estado === 'pagada' ? 'pagada' : `cancelada (${c.motivoCancelacion ?? ''})`}
+            <span className="muted small bloque">
+              {c.piezas.map(p => p.nombre).join(', ')}
+              {c.abonos.length > 0 && ` · Abonos: ${c.abonos.map(a => `${a.folioAbono} ${$(a.monto)} (${fecha(a.fecha)})`).join(', ')}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

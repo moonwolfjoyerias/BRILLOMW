@@ -4,7 +4,7 @@ import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { TIENDA } from '../venta/tienda';
 import { fechaTicket } from '../venta/ticketFormato';
 import { nombreMetodo } from '../venta/carrito';
-import { metodosDelCorte, textoDiferencia, totalEdicionesEfectivo, type ResumenCorte } from './corte';
+import { efectivoAbonos, metodosDelCorte, textoDiferencia, totalAbonos, totalEdicionesEfectivo, type ResumenCorte } from './corte';
 import type { CierreCaja, MovimientoEfectivo } from './turno';
 import { hayConteo, textoConteo } from './denominaciones';
 
@@ -63,7 +63,8 @@ export function TicketCorte({
       <Fila izq="Subtotal:" der={$(c.baseSinIva)} />
       <Fila izq="Impuestos 16%:" der={$(c.iva)} />
       <Fila izq="TOTAL VENDIDO:" der={$(c.total)} fuerte />
-      <Fila izq="DINERO QUE ENTRÓ:" der={$(dineroQueEntro(c.porMetodo))} fuerte />
+      <Fila izq="DINERO QUE ENTRÓ:" der={$(dineroQueEntro(c.porMetodo) + totalAbonos(c))} fuerte />
+      {totalAbonos(c) > 0 && <Fila izq={`Abonos a concesión (${c.abonosConcesion!.abonos}):`} der={$(totalAbonos(c))} />}
       {(c.porMetodo.saldo_favor?.monto ?? 0) !== 0 && <Fila izq="Pagado con saldo a favor:" der={$(c.porMetodo.saldo_favor.monto)} />}
       {(c.porMetodo.cambio_fisico?.monto ?? 0) !== 0 && <Fila izq="Pagado con cambio físico:" der={$(c.porMetodo.cambio_fisico.monto)} />}
       {c.ajustesEdicion > 0 && <Fila izq="Ajustes de tickets:" der={String(c.ajustesEdicion)} />}
@@ -73,6 +74,9 @@ export function TicketCorte({
       <div className="t-linea" />
       {metodosDelCorte(c).map(m => (
         <Fila key={m} izq={`${nombreMetodo(m).toUpperCase()} (${c.porMetodo[m].pagos || 'AJUSTE'}):`} der={$(c.porMetodo[m].monto)} />
+      ))}
+      {Object.entries(c.abonosConcesion?.porMetodo ?? {}).map(([m, monto]) => (
+        <Fila key={`ab-${m}`} izq={`ABONOS ${nombreMetodo(m).toUpperCase()}:`} der={$(monto)} />
       ))}
       {c.referencias.length > 0 && (
         <>
@@ -89,6 +93,7 @@ export function TicketCorte({
       <div className="t-fuerte">EFECTIVO EN CAJA</div>
       <Fila izq="Fondo inicial:" der={$(c.fondoInicial)} />
       <Fila izq={editados.length ? 'Ventas en efectivo (como se cobraron):' : 'Ventas en efectivo:'} der={$(c.porMetodo.efectivo.monto - totalEditados)} />
+      {efectivoAbonos(c) > 0 && <Fila izq="Abonos a concesión en efectivo:" der={$(efectivoAbonos(c))} />}
       <Fila izq="Entradas:" der={$(c.ingresos)} />
       <Fila izq="Salidas:" der={`-${$(c.retiros)}`} />
       {editados.length > 0 && (
