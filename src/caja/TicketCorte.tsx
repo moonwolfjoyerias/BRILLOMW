@@ -4,7 +4,7 @@ import { Fila, type AnchoTicket } from '../venta/Ticket';
 import { TIENDA } from '../venta/tienda';
 import { fechaTicket } from '../venta/ticketFormato';
 import { nombreMetodo } from '../venta/carrito';
-import { efectivoAbonos, metodosDelCorte, textoDiferencia, totalAbonos, totalEdicionesEfectivo, type ResumenCorte } from './corte';
+import { depositosApartado, efectivoAbonos, metodosDelCorte, textoDiferencia, totalAbonos, totalEdicionesEfectivo, type ResumenCorte } from './corte';
 import type { CierreCaja, MovimientoEfectivo } from './turno';
 import { hayConteo, textoConteo } from './denominaciones';
 
@@ -66,6 +66,7 @@ export function TicketCorte({
       <Fila izq="DINERO QUE ENTRÓ:" der={$(dineroQueEntro(c.porMetodo) + totalAbonos(c))} fuerte />
       {totalAbonos(c) > 0 && <Fila izq={`Abonos a concesión (${c.abonosConcesion!.abonos}):`} der={$(totalAbonos(c))} />}
       {(c.porMetodo.saldo_favor?.monto ?? 0) !== 0 && <Fila izq="Pagado con saldo a favor:" der={$(c.porMetodo.saldo_favor.monto)} />}
+      {depositosApartado(c) !== 0 && <Fila izq="Depósito de apartado (ya entró):" der={$(depositosApartado(c))} />}
       {(c.porMetodo.cambio_fisico?.monto ?? 0) !== 0 && <Fila izq="Pagado con cambio físico:" der={$(c.porMetodo.cambio_fisico.monto)} />}
       {c.ajustesEdicion > 0 && <Fila izq="Ajustes de tickets:" der={String(c.ajustesEdicion)} />}
       <Fila izq="E/L (mayoreo):" der={$(c.totalMayoreo)} />

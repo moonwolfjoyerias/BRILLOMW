@@ -222,6 +222,9 @@ export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]
   let normal = 0;
   let souvenir = 0;
   v.lineas.forEach(l => {
+    // Pieza de apartado liquidada en caja: cuenta UNA vez, como su pieza
+    // (comprasBrillo pz__, igual que al liquidar en Apartados), no aquí.
+    if (l.apartado) return;
     if (l.esServicio && (l.tipoServicio === 'grabado' || l.tipoServicio === 'envio')) return;
     // Lo que se paga de una garantía (la diferencia) no cuenta para
     // recompensas ni comisiones: es un cambio, no una compra nueva.
@@ -235,7 +238,10 @@ export function compraDeVenta(v: { cliente: ClienteVenta; lineas: LineaVendida[]
   // y lo pagado con saldo a favor, salvo que Administración diga que no (general o en este ticket).
   const cuentan: string[] = [...metodosQueCuentan().filter(m => m !== 'saldo_favor'), ...(saldoCuentaEn(v) ? ['saldo_favor'] : [])];
   const pagado = v.pagos.filter(p => cuentan.includes(p.metodo)).reduce((s, p) => s + p.monto, 0); // el efectivo ya viene neto (sin el cambio)
-  const factor = v.totales.total > 0 ? Math.max(0, Math.min(1, pagado / v.totales.total)) : 0;
+  // El depósito de apartado aplicado ya se pagó antes (cuenta en su pieza): no es parte de lo que se paga hoy.
+  const deposito = v.pagos.filter(p => p.metodo === 'deposito_apartado').reduce((s, p) => s + p.monto, 0);
+  const base = v.totales.total - deposito;
+  const factor = base > 0 ? Math.max(0, Math.min(1, pagado / base)) : 0;
   normal = r2(normal * factor);
   souvenir = r2(souvenir * factor);
   return normal + souvenir > 0 ? { normal, souvenir } : null;

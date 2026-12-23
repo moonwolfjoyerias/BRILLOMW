@@ -183,6 +183,7 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     if (!s.exists()) throw new ErrorAccion('Esa venta no existe.');
     const v = s.data() as VentaRegistrada;
     if (v.estado !== 'completada') throw new ErrorAccion('Esa venta ya estaba cancelada.');
+    if (v.apartados?.length) throw new ErrorAccion('Este ticket liquidó piezas de un apartado (ya pasaron a liquidadas, a su pedido y a Plan MW), así que no se puede cancelar ni cambiar desde aquí. Si hubo un error, avisa a Administración para corregir el apartado.');
     if (v.fechaDia !== hoy) throw new ErrorAccion('Solo se cancelan ventas del día. Para una venta anterior, haz un cambio físico.');
     // Caja en línea (pedido pagado por transferencia): no tiene turno ni corte;
     // al cancelarla, el pedido queda cancelado también.

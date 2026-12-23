@@ -75,6 +75,29 @@ export interface LineaCarrito {
   precioCambiado?: PrecioCambiado;
   /** Cambio por garantía: la pieza nueva sale del inventario y solo se paga la diferencia. */
   garantia?: LineaGarantia;
+  /**
+   * Pieza de un apartado que se liquida en caja (precio = lo que le falta por
+   * pagar). No descuenta existencia (ya se descontó al apartar). Ver
+   * apartados/cobroEnCaja.ts.
+   */
+  apartado?: LineaApartado;
+}
+
+/** Datos de la pieza apartada que se cobra en caja. */
+export interface LineaApartado {
+  ventanaId: string;
+  piezaId: string;
+  /** Dueña de la ventana (personaId). */
+  usuarioId: string;
+  usuarioNombre: string;
+  /** Producto y variante de la pieza (solo informativos: no se mueve existencia). */
+  productoId: string | null;
+  varianteId: string | null;
+  /** Depósito de la ventana al agregarla (se vuelve a revisar al cobrar). */
+  deposito: number;
+  /** ¿Usar el depósito? Solo cuenta si se pagan TODAS las piezas activas de la ventana. */
+  usarDeposito: boolean;
+  vence: string | null;
 }
 
 /** Datos de garantía de una línea (ver venta/garantias.ts). */
@@ -213,7 +236,7 @@ export function descuentoManualPorPieza(l: LineaCarrito, cliente: ClienteVenta):
 /** Pone (o quita, con null) el descuento manual a unas piezas; las garantías no llevan descuento. */
 export function aplicarDescuento(carrito: LineaCarrito[], claves: string[] | 'todas', d: DescuentoManual | null): LineaCarrito[] {
   return carrito.map(l => {
-    if (l.garantia || (claves !== 'todas' && !claves.includes(l.clave))) return l;
+    if (l.garantia || l.apartado || (claves !== 'todas' && !claves.includes(l.clave))) return l;
     if (!d) { const { descuentoManual: _, ...resto } = l; return resto; }
     return { ...l, descuentoManual: d };
   });
@@ -354,7 +377,7 @@ export function calcularTotales(carrito: LineaCarrito[], cliente: ClienteVenta, 
  * referencia ni dan cambio. Para comisiones y recompensas solo cuentan
  * efectivo, tarjeta (terminal) y transferencia.
  */
-export type MetodoBase = 'efectivo' | 'tarjeta' | 'transferencia' | 'gala' | 'regalo' | 'souvenir' | 'cambio_fisico' | 'saldo_favor';
+export type MetodoBase = 'efectivo' | 'tarjeta' | 'transferencia' | 'gala' | 'regalo' | 'souvenir' | 'cambio_fisico' | 'saldo_favor' | 'deposito_apartado';
 /** Los de siempre o uno agregado en Tipos de pago (ver pagos/tipos.ts). */
 export type MetodoPago = MetodoBase | (string & {});
 
@@ -366,7 +389,10 @@ export const NOMBRE_METODO: Record<MetodoBase, string> = {
   regalo: 'Regalo',
   souvenir: 'Souvenir',
   cambio_fisico: 'Cambio físico',
-  saldo_favor: 'Saldo a favor'
+  saldo_favor: 'Saldo a favor',
+  // El depósito del apartado que se aplica al liquidarlo en caja: sale en el
+  // ticket, pero no es dinero que entra hoy (ya entró cuando lo depositó).
+  deposito_apartado: 'Depósito de apartado'
 };
 
 /**

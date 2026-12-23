@@ -8,7 +8,11 @@ import { nuevoAviso } from '../pagina/avisos';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx, quitarFantasmasDelResumen } from '../pagina/resumenCatalogo';
 import { FirebaseError } from 'firebase/app';
-import { doc, runTransaction, serverTimestamp, type Firestore } from '../datos/firestore';
+import { deleteField, doc, runTransaction, serverTimestamp, type Firestore } from '../datos/firestore';
+import { COL_VENTANAS, DOC_CREDITOS } from '../apartados/acciones';
+import { liquidarEnCaja, normalizarVentana, type Ventana } from '../apartados/modelo';
+import { METODO_DEPOSITO, depositosDelCarrito, problemaPagosConApartado, problemaPieza, repartoPorMetodo, totalDepositoAplicado } from '../apartados/cobroEnCaja';
+import { COL_PEDIDOS_PAGADOS, pagadoDesdeApartado } from '../pedidos/pagados';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COLECCION_TURNOS, idTurno, type IdCaja } from '../caja/turno';
@@ -22,6 +26,7 @@ import {
   type PrecioCambiado,
   type LineaCarrito,
   type LineaGarantia,
+  type LineaApartado,
   type PagoRegistrado,
   type TipoServicio,
   type Totales
@@ -32,7 +37,7 @@ import { COL_TICKETS_PERSONA, idIndicePersona, resumenTicket, type ResumenTicket
 
 import { anotarMovimiento } from '../stock/acciones';
 import { calcularPromociones, COL_PROMOCIONES, COL_USOS_PROMOCION, mismoResultado, type PromoAplicada, type Promocion, type ResultadoPromos } from '../promociones/modelo';
-import { COL_COMPRAS, compraDeVenta, idCompraVenta, type CompraVenta } from '../compras/modelo';
+import { COL_COMPRAS, compraDeVenta, docPieza, idCompraPieza, idCompraVenta, piezasRecienLiquidadas, type CompraVenta } from '../compras/modelo';
 import type { ComisionVenta } from './comisionesVenta';
 import { puedeCambiarPrecio } from './altaCaja';
 import { detectarPreciosDesactualizados, type PrecioDesactualizado } from './preciosVigentes';
@@ -67,6 +72,8 @@ export interface LineaVendida {
   noComisionable?: boolean;
   descuentoManual?: DescuentoManual;
   precioCambiado?: PrecioCambiado;
+  /** Pieza de apartado liquidada en esta venta (no cuenta aquí para Plan MW: cuenta su pieza). */
+  apartado?: LineaApartado;
 }
 
 export interface VentaRegistrada {
@@ -106,6 +113,10 @@ export interface VentaRegistrada {
   cancelada?: { por: string; en: string; motivo: string };
   /** Lo que se fue a concesión (crédito de la e/l, concesiones/{id}). */
   concesion?: { id: string; monto: number };
+  /** Apartados liquidados en este ticket (piezas, depósito aplicado o a crédito). */
+  apartados?: { ventanaId: string; usuarioNombre: string; piezas: string[]; depositoAplicado: number; depositoACredito: number }[];
+  /** Las piezas de apartado se entregaron al cobrar ("Se lleva las piezas ahora"). */
+  apartadosEntregados?: boolean;
 }
 
 const pesos = (n: number) => `$${n.toLocaleString('es-MX', Number.isInteger(n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -144,7 +155,8 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
       ...(l.garantia ? { garantia: l.garantia, descuentoAplicado: 0 } : {}),
       ...(l.noComisionable ? { noComisionable: true } : {}),
       ...(l.descuentoManual && !l.garantia ? { descuentoManual: l.descuentoManual } : {}),
-      ...(l.precioCambiado && !l.garantia ? { precioCambiado: l.precioCambiado } : {})
+      ...(l.precioCambiado && !l.garantia ? { precioCambiado: l.precioCambiado } : {}),
+      ...(l.apartado ? { apartado: l.apartado } : {})
     };
   });
 }
@@ -210,6 +222,8 @@ export async function registrarVenta(
     comentarios?: string;
     /** Promociones que se ven en la caja (se vuelven a revisar con el servidor). */
     promociones?: { resultado: ResultadoPromos; cupones: string[] };
+    /** Piezas de apartado del carrito: ¿se las lleva ahora? (si no, quedan en bolsita como hoy). */
+    seLlevaApartados?: boolean;
   }
 ): Promise<{ ok: true; venta: VentaRegistrada } | { ok: false; error: string; preciosDesactualizados?: PrecioDesactualizado[] }> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -230,6 +244,14 @@ export async function registrarVenta(
     if (!puedeUsarConcesion(perfil.rol)) return { ok: false, error: 'Solo Administración puede vender a concesión.' };
     if (!personaId) return { ok: false, error: 'La concesión necesita una emprendedora o líder registrada: elige a la persona antes de cobrar.' };
   }
+  const lineasApartado = carrito.filter(l => l.apartado);
+  const idsVentanas = [...new Set(lineasApartado.map(l => l.apartado!.ventanaId))];
+  const pagoDeposito = Math.round(pagos.filter(p => p.metodo === METODO_DEPOSITO).reduce((s, p) => s + p.monto, 0) * 100) / 100;
+  if (lineasApartado.length) {
+    const problema = problemaPagosConApartado(pagos);
+    if (problema) return { ok: false, error: problema };
+    if (lineasApartado.some(l => !personaId || l.apartado!.usuarioId !== personaId)) return { ok: false, error: 'Las piezas de apartado son de otra persona: elige a la dueña del apartado como clienta.' };
+  } else if (pagoDeposito > 0) return { ok: false, error: 'El depósito de apartado solo se usa al liquidar piezas de ese apartado.' };
   const lineasGarantia = carrito.filter(l => l.garantia);
   const promos = datos.promociones?.resultado.total ? datos.promociones.resultado : undefined;
   const lineas = lineasVendidas(carrito, cliente, promos);
@@ -297,6 +319,15 @@ export async function registrarVenta(
         }
       }
 
+      // Apartados que se liquidan en este ticket (y los créditos, por si el depósito pasa a crédito).
+      const ventanasAntes = new Map<string, Ventana | null>();
+      for (const id of idsVentanas) {
+        const s = await tx.get(doc(db, COL_VENTANAS, id));
+        ventanasAntes.set(id, s.exists() ? normalizarVentana(s.id, s.data()) : null);
+      }
+      const refCreditos = idsVentanas.length ? doc(db, ...DOC_CREDITOS) : null;
+      if (refCreditos) await tx.get(refCreditos);
+
       // 2) Validaciones con datos del servidor.
       if (promos) {
         const deNuevo = calcularPromociones(carrito, cliente, promosServidor, { hoy: fechaDia, cupones: datos.promociones!.cupones, yaUsadas });
@@ -320,6 +351,15 @@ export async function registrarVenta(
       }
       if (pagos.some(p => !(Number(p.monto) > 0))) throw new ErrorVenta('Hay un pago en cero o negativo. Cierra el cobro y vuelve a abrirlo.');
       if (usadas.length) throw new ErrorVenta(`Esa referencia ya se registró antes: ${usadas.join(', ')}. Revisa el comprobante.`);
+      // Piezas de apartado: siguen activas y con el mismo saldo; el depósito es el que toca.
+      for (const l of lineasApartado) {
+        const err = problemaPieza(ventanasAntes.get(l.apartado!.ventanaId) ?? null, { piezaId: l.apartado!.piezaId, precio: l.precioEtiqueta, nombre: l.descripcion });
+        if (err) throw new ErrorVenta(`${err} No se cobró nada.`);
+      }
+      const depositos = depositosDelCarrito(carrito, [...ventanasAntes.values()].filter((x): x is Ventana => !!x));
+      if (Math.round(totalDepositoAplicado(depositos) * 100) !== Math.round(pagoDeposito * 100)) {
+        throw new ErrorVenta('El depósito del apartado cambió mientras cobrabas. Cierra el cobro y vuelve a abrirlo.');
+      }
       const r = descontarExistencias(actuales, lineas, perfil.rol === 'encargado');
       if (!r.ok) throw new ErrorVenta(r.error);
       for (const l of lineasGarantia) {
@@ -369,7 +409,14 @@ export async function registrarVenta(
         ...(cambio ? { cambioFisico: { id: cambio.id, piezas: cambio.piezas, valor: valorDelCambio, usado: usoCambio, aSaldo: aSaldoCambio, regresado: null } } : {}),
         ...(excedente > 0 ? { excedenteASaldo: excedente } : {}),
         ...(personaId && (usoSaldo > 0 || aSaldo > 0) ? { saldoAFavor: { usado: usoSaldo, guardado: aSaldo, saldoFinal } } : {}),
-        ...(aConcesion > 0 ? { concesion: { id: `con-${folio}`, monto: aConcesion } } : {})
+        ...(aConcesion > 0 ? { concesion: { id: `con-${folio}`, monto: aConcesion } } : {}),
+        ...(idsVentanas.length ? {
+          apartados: idsVentanas.map(id => {
+            const d = depositos.find(x => x.ventanaId === id);
+            return { ventanaId: id, usuarioNombre: ventanasAntes.get(id)?.usuarioNombre ?? '', piezas: lineasApartado.filter(l => l.apartado!.ventanaId === id).map(l => l.apartado!.piezaId), depositoAplicado: d?.aplicado ?? 0, depositoACredito: d?.aCredito ?? 0 };
+          }),
+          apartadosEntregados: datos.seLlevaApartados !== false
+        } : {})
       };
       r.cambios.forEach((variantes, id) => {
         const cambio = { variantes, disponible: variantes.some(x => (Number(x.stock) || 0) > 0) };
@@ -431,6 +478,38 @@ export async function registrarVenta(
           personaId, personaNombre: cliente.nombre, folioVenta: folio, fecha: v.fechaLocal,
           piezas: piezasDeVenta(lineas), total: aConcesion, creadaPor: perfil.nombre
         }));
+      }
+      // Apartados liquidados en caja: mismos efectos que liquidar() en Apartados.
+      for (const id of idsVentanas) {
+        const antes = ventanasAntes.get(id)!;
+        const ids = lineasApartado.filter(l => l.apartado!.ventanaId === id).map(l => l.apartado!.piezaId);
+        const decision = depositos.find(x => x.ventanaId === id)?.decision ?? null;
+        const ahoraAp = new Date(v.fechaLocal);
+        const ra = liquidarEnCaja(antes, ids, decision, folio, monto => repartoPorMetodo(pagos, monto), perfil.nombre, ahoraAp);
+        if (!ra.ok) throw new ErrorVenta(`Apartado de ${antes.usuarioNombre}: ${ra.error}`);
+        const nueva = ra.ventana;
+        const quien = { nombre: perfil.nombre, rol: perfil.rol };
+        tx.set(doc(db, COL_VENTANAS, id), nueva);
+        // Plan MW: cada pieza cuenta UNA vez, como su pieza (lo pagado con saldo a favor no cuenta, igual que hoy).
+        piezasRecienLiquidadas(antes, nueva).forEach(p => tx.set(doc(db, COL_COMPRAS, idCompraPieza(nueva.id, p.pieza.id)), docPieza(p, 'confirmada', 'brillo', quien, ahoraAp)));
+        if (ra.efectos.credito && refCreditos) {
+          const { usuarioId, monto } = ra.efectos.credito;
+          tx.set(refCreditos, { [usuarioId]: monto > 0 ? monto : deleteField() }, { merge: true });
+        }
+        if (ra.efectos.pagadas?.length) {
+          const pedido = pagadoDesdeApartado(nueva, ra.efectos.pagadas, quien, ahoraAp);
+          if (datos.seLlevaApartados !== false) {
+            pedido.estado = 'entregado';
+            pedido.historial = [...pedido.historial, { estado: 'entregado', por: perfil.nombre, rol: perfil.rol, en: ahoraAp.toISOString(), nota: `Se lo llevó al pagar en caja (ticket ${folio})` }];
+          }
+          tx.set(doc(db, COL_PEDIDOS_PAGADOS, pedido.id), pedido);
+        }
+        const reg = nuevoRegistroActividad(perfil, 'apartados', ra.efectos.actividad.accion, conOrigen(ra.efectos.actividad.descripcion, datos.equipo), datos.equipo, ahoraAp);
+        tx.set(doc(db, 'auditoria', `${reg.id}-${id}`), reg);
+        (ra.efectos.avisos ?? []).forEach((a, i) => {
+          const n = nuevoAviso(a, ahoraAp, 20 + i);
+          tx.set(doc(db, 'notificaciones', n.id), n);
+        });
       }
       // Venta a una emprendedora o líder: cuenta como su compra (comisiones,
       // rango, constancia, rifa) desde ya; la página la lee de comprasBrillo.

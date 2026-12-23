@@ -71,7 +71,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export const normalizarCupon = (c: string) => c.trim().toUpperCase().replace(/\s+/g, '');
 
 function aplicaALinea(p: Promocion, l: LineaCarrito): boolean {
-  if (l.esServicio || l.garantia) return false;
+  if (l.esServicio || l.garantia || l.apartado) return false;
   const a = p.alcance;
   if (a.todo) return true;
   return (!!l.productoId && a.productos.includes(l.productoId)) || a.categorias.includes(l.categoria) || a.materiales.includes(l.material ?? '');

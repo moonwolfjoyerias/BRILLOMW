@@ -13,8 +13,12 @@ export const METODOS_BASE: MetodoPago[] = ['efectivo', 'tarjeta', 'transferencia
 export const metodosDelCorte = (c: Pick<ResumenCorte, 'porMetodo'>): MetodoPago[] => [
   ...METODOS.filter(m => METODOS_BASE.includes(m) || (c.porMetodo[m]?.pagos ?? 0) > 0 || (c.porMetodo[m]?.monto ?? 0) !== 0).filter(m => c.porMetodo[m]),
   // Tipos de pago agregados en Configuración que se usaron.
-  ...Object.keys(c.porMetodo).filter(m => !METODOS.includes(m) && ((c.porMetodo[m]?.pagos ?? 0) > 0 || (c.porMetodo[m]?.monto ?? 0) !== 0)).sort()
+  // (El depósito de apartado no es forma de pago del corte: ya entró cuando se depositó; va aparte.)
+  ...Object.keys(c.porMetodo).filter(m => !METODOS.includes(m) && m !== 'deposito_apartado' && ((c.porMetodo[m]?.pagos ?? 0) > 0 || (c.porMetodo[m]?.monto ?? 0) !== 0)).sort()
 ];
+
+/** Depósitos de apartado aplicados en tickets de la caja (no es dinero de hoy). */
+export const depositosApartado = (c: Pick<ResumenCorte, 'porMetodo'>) => c.porMetodo.deposito_apartado?.monto ?? 0;
 
 export interface ReferenciaCorte {
   metodo: MetodoPago;
