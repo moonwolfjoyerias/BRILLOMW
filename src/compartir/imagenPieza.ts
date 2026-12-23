@@ -1,50 +1,72 @@
 // Imagen de una pieza para mandar por WhatsApp (Catálogo → Compartir por
 // WhatsApp y Publicación del día). La reenvían las emprendedoras a sus
-// clientas: tiene que verse como pieza de catálogo de joyería. SIEMPRE
-// cuadrada, 1080 x 1080 (la vista previa de WhatsApp no la recorta):
-// - Foto a sangre (1080 x 790): llena todo el ancho, centrada. Si la foto es
-//   muy horizontal o vertical, solo se recorta un poco de fondo y lo demás
-//   se llena con el color de su orilla (la pieza nunca se corta). Isotipo MW
-//   chico arriba a la derecha, con sombra suave.
-// - Franja morada (290) con línea dorada de 2 px: nombre PÚBLICO (Poppins
-//   SemiBold 40, hasta 2 renglones), color de oro / talla como etiqueta lila
-//   y el PRECIO a la derecha (Cinzel Bold 72, "$1,019"). Sin código.
-// - Nada queda a menos de 60 px de las orillas.
+// clientas. Diseño de Camila, copiado tal cual. SIEMPRE cuadrada, 1080 x 1080:
+// - Franja morada arriba (235 px), de orilla a orilla:
+//   · izquierda (hasta el 42% del ancho): NOMBRE público en mayúsculas
+//     (Poppins Medium 40, hasta 2 renglones) y el PRECIO debajo (Poppins Bold
+//     68, "$1,229.00"), centrados en la franja;
+//   · derecha (desde el 46%): material, color de oro (con la talla) y la
+//     descripción corta, Poppins Regular 34, un dato por renglón;
+//   · código chico arriba a la derecha (Poppins SemiBold 20).
+// - Foto debajo (1080 x 845), a sangre, sin marcos. Si la pieza no cabe, se
+//   recorta solo fondo y lo que falta se llena con el color de su orilla.
+// - Isotipo MW blanco abajo a la izquierda (110 px) con sombra suave.
+// - Ninguna letra a menos de 40 px de la orilla (recorte de WhatsApp).
 // Se arma en el navegador; no se sube ni se guarda nada.
 // La página tiene su propia imagen en js/compartir-pieza.js (formato anterior).
 import type { Firestore } from '../datos/firestore';
 import { leerGaleriaServidor } from '../pagina/galeriaAparte';
+import { MATERIALES } from '../pagina/opciones';
 import type { Producto, VarianteProducto } from '../pagina/producto';
 
 /** Medidas de la imagen (px). */
 export const LADO = 1080;
-export const ALTO_FOTO = 790;
-/** Nada (texto, etiqueta, precio, isotipo) a menos de esto de las orillas. */
-export const ORILLA = 60;
-/** Márgenes de la franja: 72 a los lados, 48 arriba (abajo manda ORILLA). */
-export const MARGEN_LADO = 72;
-export const MARGEN_ARRIBA = 48;
+export const ALTO_FRANJA = 235;
+export const ALTO_FOTO = LADO - ALTO_FRANJA;
+/** Ninguna letra a menos de esto de las orillas. */
+export const ORILLA = 40;
+/** Columnas de la franja. */
+export const MARGEN_IZQ = 56;
+export const FIN_COL_IZQ = Math.round(LADO * 0.42);
+export const INICIO_COL_DER = Math.round(LADO * 0.46);
+export const FIN_COL_DER = LADO - 56;
+/** Isotipo: alto y distancia a las orillas. */
+export const ALTO_ISOTIPO = 110;
+export const MARGEN_ISOTIPO = 40;
 /** Lo más que se recorta de la foto por cada lado (el resto es fondo de su orilla). */
 export const RECORTE_MAX = 0.15;
 const MORADO = '#5E1A8A';
-const DORADO = '#CB924F';
-const LILA = '#C5ABF6';
 const MARFIL = '#F8F4EF';
+const BLANCO = '#FFFFFF';
+
+// Letras. El alto de mayúsculas y números de Poppins es ≈ 0.7 del tamaño.
+const F_NOMBRE = '500 40px Poppins, sans-serif';
+const F_PRECIO = '700 68px Poppins, sans-serif';
+const F_DATO = '400 34px Poppins, sans-serif';
+const F_CODIGO = '600 20px Poppins, sans-serif';
+const MAYUS = 0.7;
+/** Distancia entre renglones (de base a base). */
+const PASO_NOMBRE = 46;
+const PASO_DATO = 34 + 10;
+const ESPACIO_NOMBRE_PRECIO = 24;
+/** Alto de lo más alto de un renglón de datos (letras como "l" y "d"). */
+const ALTO_DATO = Math.round(34 * 0.74);
 
 export interface DatosImagen {
-  /** Nombre público, legible, en tipo título. */
+  /** Nombre público, en mayúsculas. */
   nombre: string;
-  /** Color de oro (y talla si tiene): va en la etiqueta lila. */
-  etiqueta: string;
-  /** "$1,019" (con centavos solo si los hay). */
+  /** "$1,229.00" (siempre con centavos). */
   precio: string;
+  /** Renglones de la columna derecha: material, color de oro (· talla), descripción. Sin vacíos. */
+  datos: string[];
+  /** Código de la pieza (o de la variante). */
+  codigo: string;
 }
 
-/** "$1,019" o "$1,019.50"; sin "MXN". */
-export function precioCorto(n: number): string {
+/** "$1,229.00"; sin "MXN". */
+export function precioImagen(n: number): string {
   const v = Math.round((Number(n) || 0) * 100) / 100;
-  const entero = Number.isInteger(v);
-  return `$${v.toLocaleString('en-US', { minimumFractionDigits: entero ? 0 : 2, maximumFractionDigits: 2 })}`;
+  return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 const MINUSCULAS = new Set(['de', 'del', 'con', 'y', 'e', 'en', 'a', 'para', 'la', 'el', 'los', 'las', 'sin']);
@@ -109,12 +131,32 @@ export function nombreParaImagen(p: Pick<Producto, 'nombre' | 'categoria' | 'nom
   return tipoTitulo(n);
 }
 
+/** "oro-laminado" → "Oro laminado"; "acero-inoxidable" → "Acero inoxidable". */
+export function materialParaImagen(material: string): string {
+  const m = material.trim();
+  if (!m) return '';
+  const etiqueta = MATERIALES.find(x => x.key === m)?.label ?? m;
+  return etiqueta.charAt(0).toUpperCase() + etiqueta.slice(1).toLowerCase();
+}
+
+/** "Blanco" → "Oro Blanco" (si ya dice "Oro …" se deja). */
+export function colorParaImagen(colorOro: string): string {
+  const c = colorOro.trim();
+  if (!c) return '';
+  return /^oro\b/i.test(c) ? c : `Oro ${c.charAt(0).toUpperCase()}${c.slice(1)}`;
+}
+
 /** Lo que va escrito en la imagen. El precio es el de etiqueta, tal cual. */
-export function datosImagen(p: Pick<Producto, 'nombre' | 'categoria' | 'nombrePublicoPendiente' | 'colorOro' | 'precioEtiqueta'>, v: Pick<VarianteProducto, 'color' | 'talla'> | null): DatosImagen {
+export function datosImagen(
+  p: Pick<Producto, 'nombre' | 'categoria' | 'nombrePublicoPendiente' | 'colorOro' | 'precioEtiqueta' | 'material' | 'descripcion' | 'codigo'>,
+  v: Pick<VarianteProducto, 'color' | 'talla' | 'codigo'> | null
+): DatosImagen {
+  const color = [colorParaImagen(p.colorOro), v?.color?.trim() ?? '', v?.talla?.trim() ? `Talla ${v.talla.trim()}` : ''].filter(Boolean).join(' · ');
   return {
-    nombre: nombreParaImagen(p),
-    etiqueta: [p.colorOro.trim(), v?.color?.trim() ?? '', v?.talla?.trim() ? `Talla ${v.talla.trim()}` : ''].filter(Boolean).join(' · '),
-    precio: precioCorto(p.precioEtiqueta)
+    nombre: nombreParaImagen(p).toLocaleUpperCase('es-MX'),
+    precio: precioImagen(p.precioEtiqueta),
+    datos: [materialParaImagen(String(p.material ?? '')), color, (p.descripcion ?? '').replace(/\s+/g, ' ').trim()].filter(Boolean),
+    codigo: (v?.codigo?.trim() || p.codigo || '').trim()
   };
 }
 
@@ -145,10 +187,8 @@ export function renglones(medir: (s: string) => number, texto: string, ancho: nu
 }
 
 /** Lo que necesita `dibujarImagen` del canvas (así se prueba sin navegador). */
-export type Lienzo = Pick<CanvasRenderingContext2D, 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'save' | 'restore' | 'beginPath' | 'stroke' | 'roundRect'> & {
+export type Lienzo = Pick<CanvasRenderingContext2D, 'fillRect' | 'fillText' | 'measureText' | 'drawImage' | 'save' | 'restore'> & {
   fillStyle: string | CanvasGradient | CanvasPattern;
-  strokeStyle: string | CanvasGradient | CanvasPattern;
-  lineWidth: number;
   font: string;
   textAlign: CanvasTextAlign;
   textBaseline: CanvasTextBaseline;
@@ -158,8 +198,17 @@ export type Lienzo = Pick<CanvasRenderingContext2D, 'fillRect' | 'fillText' | 'm
 };
 
 export interface Caja { x: number; y: number; w: number; h: number }
-/** Dónde quedó cada cosa (para las pruebas). */
-export interface Disposicion { foto: Caja | null; nombre: Caja; renglonesNombre: string[]; etiqueta: Caja | null; precio: Caja; isotipo: Caja | null }
+/** Dónde quedó cada cosa (para las pruebas). Las cajas de texto van del alto de las letras a la base. */
+export interface Disposicion {
+  foto: Caja | null;
+  nombre: Caja;
+  renglonesNombre: string[];
+  precio: Caja;
+  datos: Caja | null;
+  renglonesDatos: string[];
+  codigo: Caja | null;
+  isotipo: Caja | null;
+}
 
 type ImagenDibujable = CanvasImageSource & { width: number; height: number };
 
@@ -190,89 +239,90 @@ export function dibujarImagen(
   x: Lienzo, d: DatosImagen, foto: ImagenDibujable | null,
   iso: { img: CanvasImageSource; sx: number; sy: number; sw: number; sh: number } | null, fondo = MARFIL
 ): Disposicion {
-  // Foto a sangre.
-  const area = { x: 0, y: 0, w: LADO, h: ALTO_FOTO };
+  const medir = (s: string) => x.measureText(s).width;
+
+  // Foto a sangre, debajo de la franja.
+  const area = { x: 0, y: ALTO_FRANJA, w: LADO, h: ALTO_FOTO };
   let cajaFoto: Caja | null = null;
   x.fillStyle = foto ? fondo : MARFIL;
-  x.fillRect(0, 0, LADO, ALTO_FOTO);
+  x.fillRect(area.x, area.y, area.w, area.h);
   if (foto && foto.width && foto.height) {
     cajaFoto = aSangre(foto.width, foto.height, area);
-    // Lo que sale de la foto hacia abajo lo tapa la franja.
+    // Lo que sale hacia arriba lo tapa la franja (se pinta después).
     x.drawImage(foto, cajaFoto.x, cajaFoto.y, cajaFoto.w, cajaFoto.h);
   } else {
     x.fillStyle = MORADO;
     x.font = '500 34px Poppins, sans-serif';
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    x.fillText('Sin foto', LADO / 2, ALTO_FOTO / 2);
+    x.fillText('Sin foto', LADO / 2, ALTO_FRANJA + ALTO_FOTO / 2);
   }
 
-  // Isotipo chico arriba a la derecha, con sombra suave.
+  // Franja morada, de orilla a orilla.
+  x.fillStyle = MORADO;
+  x.fillRect(0, 0, LADO, ALTO_FRANJA);
+  x.fillStyle = BLANCO;
+  x.textBaseline = 'alphabetic';
+
+  // Columna izquierda: nombre (hasta 2 renglones) y precio, centrados en la franja.
+  x.textAlign = 'left';
+  x.font = F_NOMBRE;
+  const lineas = renglones(medir, d.nombre, FIN_COL_IZQ - MARGEN_IZQ, 2);
+  const capNombre = 40 * MAYUS;
+  const capPrecio = 68 * MAYUS;
+  const altoIzq = capNombre + (lineas.length - 1) * PASO_NOMBRE + ESPACIO_NOMBRE_PRECIO + capPrecio;
+  const arribaIzq = Math.max(ORILLA, (ALTO_FRANJA - altoIzq) / 2);
+  const baseNombre = arribaIzq + capNombre;
+  lineas.forEach((l, i) => x.fillText(l, MARGEN_IZQ, baseNombre + i * PASO_NOMBRE));
+  const cajaNombre = { x: MARGEN_IZQ, y: arribaIzq, w: Math.max(...lineas.map(medir)), h: capNombre + (lineas.length - 1) * PASO_NOMBRE };
+  x.font = F_PRECIO;
+  const basePrecio = baseNombre + (lineas.length - 1) * PASO_NOMBRE + ESPACIO_NOMBRE_PRECIO + capPrecio;
+  x.fillText(d.precio, MARGEN_IZQ, basePrecio);
+  const cajaPrecio = { x: MARGEN_IZQ, y: basePrecio - capPrecio, w: medir(d.precio), h: capPrecio };
+
+  // Código chico arriba a la derecha (a 40 px de las orillas: regla del recorte).
+  let cajaCodigo: Caja | null = null;
+  if (d.codigo) {
+    x.font = F_CODIGO;
+    x.textAlign = 'right';
+    const capCodigo = 20 * MAYUS;
+    const texto = recortarRenglon(medir, d.codigo, FIN_COL_DER - INICIO_COL_DER);
+    x.fillText(texto, LADO - ORILLA, ORILLA + capCodigo);
+    const w = medir(texto);
+    cajaCodigo = { x: LADO - ORILLA - w, y: ORILLA, w, h: capCodigo };
+  }
+
+  // Columna derecha: un dato por renglón, centrados en lo que queda de la franja
+  // (debajo del código). Sin descripción no queda hueco: se centran los que hay.
+  let cajaDatos: Caja | null = null;
+  const renglonesDatos: string[] = [];
+  if (d.datos.length) {
+    x.font = F_DATO;
+    x.textAlign = 'left';
+    d.datos.forEach(t => renglonesDatos.push(recortarRenglon(medir, t, FIN_COL_DER - INICIO_COL_DER)));
+    const techo = cajaCodigo ? cajaCodigo.y + cajaCodigo.h + 14 : ORILLA;
+    const piso = ALTO_FRANJA - ORILLA;
+    const alto = ALTO_DATO + (renglonesDatos.length - 1) * PASO_DATO;
+    const arriba = Math.max(techo, techo + (piso - techo - alto) / 2);
+    renglonesDatos.forEach((t, i) => x.fillText(t, INICIO_COL_DER, arriba + ALTO_DATO + i * PASO_DATO));
+    cajaDatos = { x: INICIO_COL_DER, y: arriba, w: Math.max(...renglonesDatos.map(medir)), h: alto };
+  }
+
+  // Isotipo blanco abajo a la izquierda, sobre la foto, con sombra muy suave.
   let isotipo: Caja | null = null;
   if (iso) {
-    const h = 64;
+    const h = ALTO_ISOTIPO;
     const w = h * (iso.sw / iso.sh);
-    isotipo = { x: LADO - MARGEN_LADO - w, y: MARGEN_LADO, w, h };
+    isotipo = { x: MARGEN_ISOTIPO, y: LADO - MARGEN_ISOTIPO - h, w, h };
     x.save();
-    x.shadowColor = 'rgba(40, 10, 60, 0.45)';
-    x.shadowBlur = 14;
-    x.shadowOffsetY = 2;
+    x.shadowColor = 'rgba(30, 10, 45, 0.28)';
+    x.shadowBlur = 12;
+    x.shadowOffsetY = 1;
     x.drawImage(iso.img, iso.sx, iso.sy, iso.sw, iso.sh, isotipo.x, isotipo.y, isotipo.w, isotipo.h);
     x.restore();
   }
 
-  // Franja morada con la línea dorada de 2 px.
-  x.fillStyle = MORADO;
-  x.fillRect(0, ALTO_FOTO, LADO, LADO - ALTO_FOTO);
-  x.fillStyle = DORADO;
-  x.fillRect(0, ALTO_FOTO, LADO, 2);
-
-  const izq = MARGEN_LADO;
-  const der = LADO - MARGEN_LADO;
-  const abajo = LADO - ORILLA;
-
-  // Precio a la derecha, abajo (alineado con la etiqueta).
-  x.font = '700 72px Cinzel, Georgia, serif';
-  const anchoPrecio = x.measureText(d.precio).width;
-  const altoPrecio = 52; // altura de las mayúsculas y números de Cinzel a 72 px
-  x.fillStyle = '#FFFFFF';
-  x.textAlign = 'right';
-  x.textBaseline = 'alphabetic';
-  x.fillText(d.precio, der, abajo);
-  const cajaPrecio = { x: der - anchoPrecio, y: abajo - altoPrecio, w: anchoPrecio, h: altoPrecio };
-
-  // Etiqueta lila (color de oro / talla), abajo a la izquierda.
-  const altoEtiqueta = 48;
-  let cajaEtiqueta: Caja | null = null;
-  if (d.etiqueta) {
-    x.font = '500 26px Poppins, sans-serif';
-    const maxTexto = der - izq - anchoPrecio - 40 - 44;
-    const t = recortarRenglon(s => x.measureText(s).width, d.etiqueta, maxTexto);
-    const w = x.measureText(t).width + 44;
-    cajaEtiqueta = { x: izq, y: abajo - altoEtiqueta, w, h: altoEtiqueta };
-    x.strokeStyle = LILA;
-    x.lineWidth = 2;
-    x.beginPath();
-    x.roundRect(cajaEtiqueta.x + 1, cajaEtiqueta.y + 1, w - 2, altoEtiqueta - 2, altoEtiqueta / 2);
-    x.stroke();
-    x.fillStyle = LILA;
-    x.textAlign = 'left';
-    x.textBaseline = 'middle';
-    x.fillText(t, izq + 22, cajaEtiqueta.y + altoEtiqueta / 2 + 1);
-  }
-
-  // Nombre: hasta 2 renglones, arriba de la franja. Termina al menos 20 px antes de la etiqueta.
-  x.font = '600 40px Poppins, sans-serif';
-  x.fillStyle = '#FFFFFF';
-  x.textAlign = 'left';
-  x.textBaseline = 'top';
-  const lineas = renglones(s => x.measureText(s).width, d.nombre, der - izq, 2);
-  const yNombre = ALTO_FOTO + MARGEN_ARRIBA;
-  lineas.forEach((l, i) => x.fillText(l, izq, yNombre + i * 52));
-  const anchoNombre = Math.max(...lineas.map(l => x.measureText(l).width));
-  const cajaNombre = { x: izq, y: yNombre, w: anchoNombre, h: lineas.length * 52 - 8 };
-
-  return { foto: cajaFoto, nombre: cajaNombre, renglonesNombre: lineas, etiqueta: cajaEtiqueta, precio: cajaPrecio, isotipo };
+  return { foto: cajaFoto, nombre: cajaNombre, renglonesNombre: lineas, precio: cajaPrecio, datos: cajaDatos, renglonesDatos, codigo: cajaCodigo, isotipo };
 }
 
 export function nombreArchivo(p: Pick<Producto, 'codigo' | 'nombre'>, v: Pick<VarianteProducto, 'color' | 'talla'> | null): string {
@@ -317,7 +367,7 @@ function isotipoRecortado(): Promise<Isotipo | null> {
 
 async function fuentesListas() {
   try {
-    await Promise.all(['700 72px Cinzel', '600 40px Poppins', '500 26px Poppins', '500 34px Poppins'].map(f => document.fonts.load(f)));
+    await Promise.all(['500 40px Poppins', '700 68px Poppins', '400 34px Poppins', '600 20px Poppins', '500 34px Poppins'].map(f => document.fonts.load(f)));
   } catch { /* sin fuentes de Google se usan las del sistema */ }
 }
 
