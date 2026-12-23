@@ -19,8 +19,9 @@ import type { VersionConfig } from '../comisiones/modelo';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { ConfigCajas } from './ConfigCajas';
 import { FotosSitio } from './FotosSitio';
+import { Respaldo } from './Respaldo';
 
-type Pestana = PestanaConfig | 'datos' | 'avisos' | 'sistema' | 'fotos' | 'cajas' | 'historial';
+type Pestana = PestanaConfig | 'datos' | 'avisos' | 'sistema' | 'fotos' | 'cajas' | 'respaldo' | 'historial';
 const PESTANAS: [Pestana, string][] = [
   ['pedidos', 'Pedidos'],
   ['comisiones', 'Comisiones'],
@@ -30,6 +31,7 @@ const PESTANAS: [Pestana, string][] = [
   ['sistema', 'Sistema'],
   ['fotos', 'Fotos del sitio'],
   ['cajas', 'Cajas'],
+  ['respaldo', 'Respaldo'],
   ['historial', 'Historial']
 ];
 
@@ -75,6 +77,7 @@ export function Configuracion({ perfil }: { perfil: PerfilUsuario }) {
       {pestana === 'sistema' && (simple === null ? <p className="muted">Cargando…</p> : simple === 'error' ? <p className="error">No se pudo leer la configuración. Revisa tu conexión.</p> : <SistemaForm simple={simple} perfil={perfil} onGuardado={setAviso} />)}
       {pestana === 'fotos' && <FotosSitio perfil={perfil} />}
       {pestana === 'cajas' && <ConfigCajas perfil={perfil} />}
+      {pestana === 'respaldo' && <Respaldo perfil={perfil} />}
       {pestana === 'historial' && <Historial versiones={versiones} />}
 
       {editando && (
