@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { guardarTiposPago, useTiposPago } from '../pagos/acciones';
+import { AVISO_DINERO, cambiosDeDinero, guardarTiposPago, useTiposPago } from '../pagos/acciones';
+import { MarcoModal } from './Modal';
 import { idDeTipo, type TipoPago } from '../pagos/tipos';
 
 export function TiposPago({ perfil }: { perfil: PerfilUsuario }) {
@@ -14,6 +15,9 @@ export function TiposPago({ perfil }: { perfil: PerfilUsuario }) {
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
+  // Cambiar "Es dinero que entra" mueve "Dinero que entró" también en días pasados: se pide confirmar.
+  const [confirmarDinero, setConfirmarDinero] = useState(false);
+  const deDinero = cambiosDeDinero(vigentes, tipos);
   useEffect(() => setTipos(vigentes), [vigentes]);
   const puede = perfil.rol === 'admin';
   const cambio = JSON.stringify(tipos) !== JSON.stringify(vigentes);
@@ -31,7 +35,9 @@ export function TiposPago({ perfil }: { perfil: PerfilUsuario }) {
     setError(null);
   }
 
-  async function guardar() {
+  async function guardar(confirmado = false) {
+    if (deDinero.length && !confirmado) { setConfirmarDinero(true); return; }
+    setConfirmarDinero(false);
     setGuardando(true);
     const err = await guardarTiposPago(db, tipos, vigentes, perfil, equipoActual());
     setGuardando(false);
@@ -75,6 +81,19 @@ export function TiposPago({ perfil }: { perfil: PerfilUsuario }) {
           <input value={nuevo} onChange={e => setNuevo(e.target.value)} placeholder="Nuevo tipo de pago (ej. Mercado Pago, Vales)" onKeyDown={e => e.key === 'Enter' && agregar()} aria-label="Nuevo tipo de pago" />
           <button className="btn" onClick={agregar}>+ Agregar</button>
         </div>
+      )}
+      {confirmarDinero && (
+        <MarcoModal titulo="¿Cambiar lo que es dinero que entra?" onCerrar={() => setConfirmarDinero(false)} sinConfirmar>
+          <p><strong>{AVISO_DINERO}</strong></p>
+          <ul>
+            {deDinero.map(t => <li key={t.id}>{t.nombre} {t.esDinero ? 'va a contar' : 'ya no va a contar'} como dinero que entra.</li>)}
+          </ul>
+          <p className="small">Los reportes, cortes y el promedio por día se calculan al abrirlos con la regla vigente: en los días pasados donde se cobró con {deDinero.map(t => t.nombre).join(', ')}, su “Dinero que entró” va a cambiar. El efectivo esperado y lo contado al cerrar caja no cambian.</p>
+          <div className="acciones">
+            <button type="button" className="btn" onClick={() => setConfirmarDinero(false)}>Cancelar</button>
+            <button type="button" className="btn primario" disabled={guardando} onClick={() => void guardar(true)}>Sí, guardar</button>
+          </div>
+        </MarcoModal>
       )}
       <p className="muted small">Cambio físico y saldo a favor no aparecen aquí: salen del cambio abierto y del saldo guardado de cada e/l y nunca cuentan para recompensas. Un tipo que se quita o desactiva sigue saliendo en los tickets y cortes donde ya se usó.</p>
     </section>
