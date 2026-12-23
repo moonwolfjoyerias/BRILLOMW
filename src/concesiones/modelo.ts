@@ -34,7 +34,11 @@ export type EstadoConcesion = 'abierta' | 'pagada' | 'cancelada' | 'devuelta';
 /** Una pieza que regresó (su lugar en concesiones/{id}.piezas, la variante y lo que baja). */
 export interface PiezaDevuelta { indice: number; productoId: string; varianteId: string; nombre: string; variante: string; precio: number; valor: number }
 /** "Regresó piezas": la e/l devuelve piezas sin pagarlas. No es dinero ni compra. */
-export interface DevolucionConcesion { piezas: PiezaDevuelta[]; monto: number; por: string; fecha: string; motivo?: string }
+export interface DevolucionConcesion {
+  piezas: PiezaDevuelta[]; monto: number; por: string; fecha: string; motivo?: string;
+  /** true: las piezas ya se habían regresado al inventario a mano; no se sumaron existencias. */
+  yaEnInventario?: boolean;
+}
 export interface Concesion {
   id: string;
   personaId: string;
@@ -259,4 +263,42 @@ export function devolucionesEnPeriodo(cs: Pick<Concesion, 'devoluciones'>[], des
     monto += d.monto; piezas += d.piezas.length; devoluciones++;
   }
   return { monto: r2(monto), piezas, devoluciones };
+}
+
+// ------------------------------------------------------------ escanear piezas que regresan
+
+export type ResultadoEscaneo =
+  | { tipo: 'marcada'; indice: number; varianteId: string | null }
+  | { tipo: 'todas_marcadas' }
+  | { tipo: 'no_esta' };
+
+export const TEXTO_TODAS_MARCADAS = 'Ya marcaste todas las piezas de este código';
+export const TEXTO_NO_ESTA = 'Esta pieza no está en esta concesión';
+
+/**
+ * Qué pieza de la concesión marca un código escaneado. `coincidencias`: lo que
+ * encontró coincidenciasPorCodigo (producto y, si el código es de variante, su
+ * variante). Cuenta solo piezas no devueltas; si la venta dice la variante de
+ * una pieza, tiene que ser la misma del código. Si hay varias iguales, marca la
+ * siguiente libre. `varianteId` = la del código (para las piezas de variante
+ * desconocida, así ya no hay que elegirla).
+ */
+export function marcarPorEscaneo(
+  piezas: Pick<PiezaConcesion, 'id'>[],
+  conocidas: ({ varianteId: string } | null)[],
+  coincidencias: { productoId: string; varianteId: string | null }[],
+  devueltas: Set<number>,
+  marcadas: Set<number>
+): ResultadoEscaneo {
+  let hayDelCodigo = false;
+  for (const c of coincidencias) {
+    const candidatas = piezas.map((_, i) => i).filter(i =>
+      piezas[i].id === c.productoId && !devueltas.has(i)
+      && (!c.varianteId || !conocidas[i] || conocidas[i]!.varianteId === c.varianteId));
+    if (!candidatas.length) continue;
+    hayDelCodigo = true;
+    const libre = candidatas.find(i => !marcadas.has(i));
+    if (libre !== undefined) return { tipo: 'marcada', indice: libre, varianteId: c.varianteId };
+  }
+  return hayDelCodigo ? { tipo: 'todas_marcadas' } : { tipo: 'no_esta' };
 }

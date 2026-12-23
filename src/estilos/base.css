@@ -2643,3 +2643,14 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .fila-ventana .chip.mixto { background: var(--mw-lilac-soft); color: var(--mw-purple-dark); }
 .historial-compras-persona .piezas-ventana > li { border: 0; border-top: 1px dashed var(--mw-border); border-radius: 0; background: none; box-shadow: none; padding: 4px 0; }
 .historial-compras-persona .piezas-ventana > li:first-child { border-top: 0; }
+
+/* Regresó piezas: escáner, pieza recién marcada y "ya en inventario" */
+.escaner-regreso { margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--mw-border); border-radius: 10px; }
+.escaner-regreso .campo { margin: 0; }
+.escaner-regreso .buscar-con-camara { display: flex; gap: 8px; align-items: center; }
+.escaner-regreso .buscar-con-camara input { flex: 1; min-width: 0; }
+.contador-escaneo { margin: 6px 0 0; color: var(--mw-purple-dark); }
+.regreso-piezas > li.resaltada { background: var(--ok-soft); transition: background 200ms ease; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .regreso-piezas > li.resaltada { transition: none; } }
+.regreso-piezas .chip.mixto { background: var(--mw-lilac-soft); color: var(--mw-purple-dark); }
+.ya-en-inventario { margin: 10px 0 4px; }
