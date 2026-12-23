@@ -57,6 +57,7 @@ import {
   cancelarResumenesProgramados,
   escucharCuentasParaResumenes,
   huellaCuentas,
+  cuentaResumenDe,
   fijarRegistroResumenes,
   registroParaCorrer,
   COL_RESUMEN,
@@ -685,5 +686,29 @@ describe('cuando cambian las cuentas de personas/ (Codex P1)', () => {
     expect(falsa.docs.get('resumenEquipo/c-emma')).toMatchObject({ nombre: 'Emma Nueva' });
     // Emma, y Lía y Rosa (en su equipo sale el nombre de la cuenta de Emma); nadie más.
     expect(r.escritos).toBe(3);
+  });
+});
+
+describe('cuentas dadas de baja en el resumen', () => {
+  it('se marcan en el árbol y salen de la lista del equipo, sin cambiar ningún número', () => {
+    const conBaja = cuentas();
+    conBaja.set('c-d2', { ...conBaja.get('c-d2')!, baja: true });
+    const antes = de(armarResumenes(arbol(), cuentas(), HOY), 'c-lia');
+    const despues = de(armarResumenes(arbol(), conBaja, HOY), 'c-lia');
+    expect(despues.meses).toEqual(antes.meses);
+    expect(despues.arbol.map(p => p.id)).toEqual(antes.arbol.map(p => p.id));
+    expect(despues.arbol.find(p => p.id === 'd2')!.baja).toBe(true);
+    expect(despues.arbol.find(p => p.id === 'd2')!.pointsHistory).toEqual(antes.arbol.find(p => p.id === 'd2')!.pointsHistory);
+    expect(despues.arbol.filter(p => p.baja).map(p => p.id)).toEqual(['d2']);
+    expect(despues.equipo!.map(x => x.nombre)).not.toContain('Directa Cuenta 2');
+    expect(despues.equipo!.length).toBe(antes.equipo!.length - 1);
+  });
+
+  it('cuentaResumenDe la marca y la huella cambia al darla de baja', () => {
+    expect(cuentaResumenDe('c-x', { nombre: 'Ana', apellidos: 'Demo', estado: 'baja' }).baja).toBe(true);
+    expect(cuentaResumenDe('c-x', { nombre: 'Ana', estado: 'activa' }).baja).toBeUndefined();
+    const docs = (estado: string) => [{ id: 'c-x', data: () => ({ nombre: 'Ana', estado }) }];
+    expect(huellaCuentas(docs('baja'))).not.toBe(huellaCuentas(docs('activa')));
+    expect(huellaCuentas(docs('inactiva'))).toBe(huellaCuentas(docs('activa')));
   });
 });

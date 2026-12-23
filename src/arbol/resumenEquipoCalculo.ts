@@ -30,7 +30,8 @@ export const ESPERA_MS = 60_000;
 export const SIN_CUENTA = 'Sin cuenta';
 
 /** Lo único que se usa de la cuenta (personas/). */
-export interface CuentaResumen { id: string; nombre: string; telefono?: string }
+/** baja: la cuenta está dada de baja (sigue contando en puntos y comisiones; el portal solo la esconde de las listas). */
+export interface CuentaResumen { id: string; nombre: string; telefono?: string; baja?: true }
 
 export interface ComisionLineaResumen { linea: string; personas: number; puntos: number; tasa: number; bruta: number; iva: number; neta: number }
 export interface ComisionPeriodoResumen { porLinea: ComisionLineaResumen[]; bruta: number; iva: number; neta: number; sinCompraMinima: boolean; compraMinima: number }
@@ -70,6 +71,8 @@ export interface PersonaArbolResumen {
   pointsHistory: Record<string, PuntosMes>;
   /** Solo si tiene. */
   manualRank?: Record<string, RangoKey>;
+  /** Solo si su cuenta está dada de baja: el portal no la muestra en el árbol ni en las listas, pero sus puntos siguen contando igual. */
+  baja?: true;
 }
 export interface ResumenEquipo {
   personaId: string;
@@ -189,7 +192,8 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
           leaderId: x.id === m.id ? null : x.leaderId ?? null,
           fullName: cx?.nombre || SIN_CUENTA,
           ...(cx ? { portalPersonaId: cx.id } : {}),
-          pointsHistory: puntosHasta(x, mesActual)
+          pointsHistory: puntosHasta(x, mesActual),
+          ...(cx?.baja && x.id !== m.id ? { baja: true as const } : {})
         };
         if (x.manualRank && Object.keys(x.manualRank).length) p.manualRank = { ...x.manualRank };
         return p;
@@ -198,8 +202,9 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
 
     if (tieneEquipo) {
       const reglas = new Map(meses.map(mk => [mk, reglasPlan(mk)]));
+      // La lista del equipo, sin las cuentas dadas de baja (los números de arriba no cambian).
       resumen.equipo = miembros
-        .filter(x => x.id !== m.id && prof.has(x.id))
+        .filter(x => x.id !== m.id && prof.has(x.id) && !cuentaDe(x)?.baja)
         .map(x => {
           const linea = prof.get(x.id)!;
           const cx = cuentaDe(x);
