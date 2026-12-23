@@ -2,6 +2,7 @@
 // cuánto le falta este mes y para su siguiente premio. Se arranca importando
 // la hoja "PLAN DE CONSTANCIA" del Excel de Administración, y luego Admin
 // carga "lo que va del mes" al corte del día 14 y al cierre de cada mes.
+import { esDadaDeBaja } from '../personas/modelo';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
@@ -48,10 +49,12 @@ export function PlanConstanciaVista({ perfil, embebido = false }: { perfil: Perf
   const [recalculando, setRecalculando] = useState(false);
   const hoy = mesKey(new Date());
 
+  // Las dadas de baja no se muestran (su plan guardado no se toca).
+  const bajas = useMemo(() => new Set(personas.estado === 'listo' ? personas.personas.filter(esDadaDeBaja).map(p => p.id) : []), [personas]);
   const filas = useMemo(() => {
     if (!planes) return [];
-    return [...planes.values()].map(p => ({ p, r: calcularPlan(p, hitos(), hoy) })).sort((a, b) => a.p.personaNombre.localeCompare(b.p.personaNombre));
-  }, [planes, hoy]);
+    return [...planes.values()].filter(p => !bajas.has(p.personaId)).map(p => ({ p, r: calcularPlan(p, hitos(), hoy) })).sort((a, b) => a.p.personaNombre.localeCompare(b.p.personaNombre));
+  }, [planes, hoy, bajas]);
 
   if (perfil.rol !== 'admin') return <p className="muted">Solo Administración maneja el Plan de constancia.</p>;
   if (!planes || personas.estado === 'cargando') return <p className="muted">Cargando el plan de constancia…</p>;

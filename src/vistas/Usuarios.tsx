@@ -2,6 +2,7 @@
 // módulos ve en el menú y qué acciones puede hacer, a partir de lo que ya
 // tiene su rol. Se guarda en users/{uid}.permisosBrillo y queda en Actividad.
 // Lo que las reglas de Firebase no permiten a un rol no aparece (fallaría).
+import { sinBajas } from '../personas/modelo';
 import { useEffect, useState } from 'react';
 import { collection, doc, getDocs, query, runTransaction, where } from '../datos/firestore';
 import { db } from '../firebase';
@@ -227,7 +228,7 @@ function ElegirEL({ onCerrar, onElegir }: { onCerrar: () => void; onElegir: (c: 
   const [error, setError] = useState<string | null>(null);
   const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const lista = per.estado === 'listo' && q.trim()
-    ? per.personas.filter(p => norm(`${nombreCompletoPersona(p)} ${p.usuario} ${p.telefono}`).includes(norm(q.trim()))).slice(0, 30)
+    ? sinBajas(per.personas).filter(p => norm(`${nombreCompletoPersona(p)} ${p.usuario} ${p.telefono}`).includes(norm(q.trim()))).slice(0, 30)
     : [];
   async function elegir(p: PersonaAdmin) {
     setError(null);

@@ -143,9 +143,34 @@ export function perfilUsuarioPersona(p: Doc) {
     cuentaId: null,
     correo: txt(p.correo),
     telefono: txt(p.telefono),
-    activa: p.estado === 'activa'
+    // Reactivada desde "dada de baja": no entra a la página hasta que Admin le devuelva el acceso.
+    activa: p.estado === 'activa' && p.accesoSuspendido !== true
   };
 }
+
+// ------------------------------------------------------------ dadas de baja
+
+/**
+ * Las cuentas dadas de baja no se borran (sus ventas, tickets, comisiones y
+ * Plan MW pasados apuntan a ellas), pero ya no aparecen en listas ni
+ * buscadores. Tickets, reportes y cortes siguen mostrando su nombre.
+ */
+export const esDadaDeBaja = (p: { estado?: string | null }) => p.estado === 'baja';
+export const sinBajas = <P extends { estado?: string | null }>(lista: P[]): P[] => lista.filter(p => !esDadaDeBaja(p));
+
+/** Lista de Emprendedoras y Líderes: sin las dadas de baja, salvo que Admin marque "Ver dadas de baja". */
+export const personasVisibles = <P extends { estado?: string | null }>(lista: P[], verBajas: boolean, rol: string): P[] =>
+  verBajas && rol === 'admin' ? lista : sinBajas(lista);
+
+/** Reactivar una cuenta dada de baja: vuelve a "activa", sin líder y SIN acceso a la página (eso se devuelve aparte). */
+export const reactivarBaja = (crudo: Doc): Doc => ({ ...crudo, estado: 'activa', liderId: null, accesoSuspendido: true });
+
+/** Devolver el acceso a la página a una cuenta reactivada. */
+export const devolverAcceso = (crudo: Doc): Doc => {
+  const c = { ...crudo };
+  delete c.accesoSuspendido;
+  return c;
+};
 
 // ------------------------------------------------------------ búsqueda
 

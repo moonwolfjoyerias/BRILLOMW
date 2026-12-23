@@ -160,7 +160,8 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
 function VistaArbol({ miembros, mk, abrir, irABorrar }: { miembros: Miembro[]; mk: string; abrir: (v: Ventana) => void; irABorrar: () => void }) {
   const c = useCuentasPagina();
   const cuentas = c.estado === 'listo' ? c.cuentas : null;
-  const vista = useMemo(() => (cuentas ? arbolVisible(miembros, cuentas) : null), [miembros, cuentas]);
+  // Las cuentas dadas de baja no se muestran: su equipo cuelga de su líder con cuenta más cercana (solo en la vista).
+  const vista = useMemo(() => (cuentas ? arbolVisible(miembros, new Map([...cuentas].filter(([, c]) => c.activa))) : null), [miembros, cuentas]);
   if (c.estado === 'error') return <p className="error">No se pudieron leer las cuentas de la página.</p>;
   if (!vista) return <p className="muted">Cargando las cuentas de la página…</p>;
   return <VistaArbolCuentas miembros={miembros} vista={vista} mk={mk} abrir={abrir} irABorrar={irABorrar} />;

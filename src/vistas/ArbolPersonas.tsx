@@ -99,7 +99,8 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miem
   const { enviando, error, setError, enviar } = useEnvio();
 
   const cuentas = useMemo(() => (personas.estado === 'listo' ? personas.cuentas : new Map<string, CuentaPagina>()), [personas]);
-  const filas = useMemo(() => filasPersonasArbol(miembros, cuentas), [miembros, cuentas]);
+  // Sin las personas ligadas a una cuenta dada de baja (solo en la lista; el árbol y sus puntos no cambian).
+  const filas = useMemo(() => filasPersonasArbol(miembros, cuentas).filter(f => !f.cuenta || f.cuenta.activa), [miembros, cuentas]);
 
   if (personas.estado === 'cargando') return <p className="muted">Cargando las cuentas de la página…</p>;
   if (personas.estado === 'error') return <p className="error">No se pudieron leer las cuentas de la página.</p>;
