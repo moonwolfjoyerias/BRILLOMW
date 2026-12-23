@@ -28,7 +28,13 @@ export interface AbonoConcesion {
   por: string;
   fecha: string;
 }
-export type EstadoConcesion = 'abierta' | 'pagada' | 'cancelada';
+/** 'devuelta': regresó todas sus piezas sin haber abonado nada. */
+export type EstadoConcesion = 'abierta' | 'pagada' | 'cancelada' | 'devuelta';
+
+/** Una pieza que regresó (su lugar en concesiones/{id}.piezas, la variante y lo que baja). */
+export interface PiezaDevuelta { indice: number; productoId: string; varianteId: string; nombre: string; variante: string; precio: number; valor: number }
+/** "Regresó piezas": la e/l devuelve piezas sin pagarlas. No es dinero ni compra. */
+export interface DevolucionConcesion { piezas: PiezaDevuelta[]; monto: number; por: string; fecha: string; motivo?: string }
 export interface Concesion {
   id: string;
   personaId: string;
@@ -43,6 +49,8 @@ export interface Concesion {
   estado: EstadoConcesion;
   creadaPor: string;
   notas: string;
+  /** Piezas que regresó (no existe en las concesiones nuevas: la regla de alta no la permite). */
+  devoluciones?: DevolucionConcesion[];
   motivoCancelacion?: string;
   canceladaPor?: string;
   canceladaEn?: string;
@@ -171,4 +179,84 @@ export function concesionesAnteriores(ventas: VentaConConcesion[], foliosYaPasad
       };
     })
     .sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+// ------------------------------------------------------------ regresó piezas
+
+/** "Regresó piezas": Administración y Encargado. */
+export const puedeDevolverConcesion = (rol: string) => rol === 'admin' || rol === 'encargado';
+
+export const MENSAJE_SALDO_NEGATIVO = 'Ya abonó más de lo que quedaría. Revísalo con Administración.';
+
+/** Lugares (índices de piezas) que ya regresaron antes. */
+export const indicesDevueltos = (c: Pick<Concesion, 'devoluciones'>) => new Set((c.devoluciones ?? []).flatMap(d => d.piezas.map(p => p.indice)));
+
+type LineaParaVariante = Pick<LineaVendida, 'productoId' | 'varianteId' | 'variante' | 'cantidad' | 'esServicio'>;
+
+/**
+ * La variante de cada pieza de la concesión, sacada de las líneas de la venta
+ * original. Las piezas se guardaron en el mismo orden que las líneas (una por
+ * pieza, ver piezasDeVenta), así que primero se emparejan por lugar; si no
+ * cuadra, por producto cuando todas sus líneas son de la misma variante.
+ * null = no se puede saber: hay que elegirla.
+ */
+export function variantesDePiezas(piezas: Pick<PiezaConcesion, 'id'>[], lineas: LineaParaVariante[]): ({ varianteId: string; variante: string } | null)[] {
+  const expandidas: LineaParaVariante[] = [];
+  for (const l of lineas) {
+    if (l.esServicio) continue;
+    const n = Math.max(1, Math.round(Number(l.cantidad) || 1));
+    for (let i = 0; i < n; i++) expandidas.push(l);
+  }
+  const porLugar = expandidas.length === piezas.length && expandidas.every((l, i) => String(l.productoId ?? '') === piezas[i].id);
+  return piezas.map((p, i) => {
+    const l = porLugar ? expandidas[i] : null;
+    if (l?.varianteId) return { varianteId: l.varianteId, variante: l.variante ?? '' };
+    const delProducto = lineas.filter(x => !x.esServicio && String(x.productoId ?? '') === p.id && x.varianteId);
+    const unicas = [...new Set(delProducto.map(x => x.varianteId))];
+    return unicas.length === 1 ? { varianteId: unicas[0]!, variante: delProducto[0].variante ?? '' } : null;
+  });
+}
+
+/**
+ * Qué parte del precio de cada pieza se fue a concesión: 1 si la venta fue
+ * toda en concesión; si fue mixta, monto en concesión ÷ suma de precios.
+ */
+export function factorConcesion(piezas: Pick<PiezaConcesion, 'precio'>[], montoEnConcesion: number): number {
+  const suma = piezas.reduce((t, p) => t + (Number(p.precio) || 0), 0);
+  if (suma <= 0 || montoEnConcesion <= 0) return 1;
+  return Math.min(1, montoEnConcesion / suma);
+}
+
+/** Lo que baja cada pieza devuelta (su precio × factor, al centavo). */
+export const valorDevuelto = (precio: number, factor: number) => r2((Number(precio) || 0) * factor);
+
+/** Problema con una devolución (null si se puede). */
+export function problemaDevolucion(c: Pick<Concesion, 'estado' | 'saldo'>, monto: number, piezas: number): string | null {
+  if (c.estado !== 'abierta') return c.estado === 'pagada' ? 'Esta concesión ya está pagada.' : c.estado === 'devuelta' ? 'Esta concesión ya se devolvió completa.' : 'Esta concesión está cancelada.';
+  if (!piezas) return 'Elige al menos una pieza que regresó.';
+  if (monto > c.saldo + CASI_CERO) return MENSAJE_SALDO_NEGATIVO;
+  return null;
+}
+
+/**
+ * La concesión después de la devolución. Hace EXACTAMENTE la cuenta que debe
+ * revisar la regla: total = total − monto; saldo = total − pagado (0 si queda
+ * menos de medio centavo, y entonces 'pagada', o 'devuelta' si no abonó nada).
+ */
+export function conDevolucion<C extends Pick<Concesion, 'total' | 'pagado' | 'saldo' | 'estado' | 'devoluciones'>>(c: C, dev: DevolucionConcesion): C {
+  const total = c.total - dev.monto;
+  const resta = total - c.pagado;
+  const liquida = resta < CASI_CERO;
+  return { ...c, devoluciones: [...(c.devoluciones ?? []), dev], total, saldo: liquida ? 0 : resta, estado: liquida ? (c.pagado > 0 ? 'pagada' : 'devuelta') : 'abierta' };
+}
+
+/** Para Reportes: lo devuelto en concesiones dentro del periodo (resta del total vendido). */
+export function devolucionesEnPeriodo(cs: Pick<Concesion, 'devoluciones'>[], desde: string, hasta: string, diaDe: (iso: string) => string): { monto: number; piezas: number; devoluciones: number } {
+  let monto = 0, piezas = 0, devoluciones = 0;
+  for (const c of cs) for (const d of c.devoluciones ?? []) {
+    const dia = diaDe(d.fecha);
+    if (dia < desde || dia > hasta) continue;
+    monto += d.monto; piezas += d.piezas.length; devoluciones++;
+  }
+  return { monto: r2(monto), piezas, devoluciones };
 }
