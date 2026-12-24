@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS } from './seguido';
+import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS, validarExistenciaCorregida } from './seguido';
 
 describe('escaneo seguido simulado', () => {
+  it('permite corregir existencia cuando la variante tiene 0', () => {
+    expect(validarExistenciaCorregida(1)).toBeNull();
+    expect(validarExistenciaCorregida(0)).toBeNull();
+    expect(validarExistenciaCorregida(-1)).toBe('Escribe una existencia entera, 0 o más.');
+    expect(validarExistenciaCorregida(1.5)).toBe('Escribe una existencia entera, 0 o más.');
+  });
   it('confirma una lectura, mantiene el mismo código bloqueado y acepta otro de inmediato', () => {
     const control = new ControlEscaneoSeguido();
     const agregar: string[] = [];

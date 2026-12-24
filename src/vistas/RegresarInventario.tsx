@@ -14,6 +14,7 @@ import { regresarAlInventario } from '../venta/accionesVenta';
 import { AccionesModal, MarcoModal } from './Modal';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { cargarMiniatura } from '../pagina/fotosProducto';
+import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
 import { coincidenciasPorCodigo, etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
 import { limpiarCodigo } from '../pagina/codigoProducto';
@@ -111,12 +112,34 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
     const item = (seleccion && pendientes.find(x => JSON.stringify([x.pieza.productoId ?? '', x.pieza.varianteId ?? '']) === seleccion.id)) ?? pendientes[0];
     const producto = item && productos.find(p => p.id === item.pieza.productoId);
     const foto = producto ? await cargarMiniatura(producto) : '';
+    const variante = producto?.variantes.find(v => v.id === item?.pieza.varianteId);
+    const corregirExistencia = variante && variante.stock === 0 && puedeMoverStock(perfil) ? {
+      stock: variante.stock,
+      guardar: (cantidad: number) => moverStock(db, {
+        productoId: producto!.id, varianteId: variante.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+        motivo: 'Conteo físico', nota: 'Corrección desde regreso al inventario seguido'
+      }, perfil, equipoActual())
+    } : undefined;
+    const opcionesSeguida = opciones.map(({ id, nombre }) => {
+      const partida = pendientes.find(x => JSON.stringify([x.pieza.productoId ?? '', x.pieza.varianteId ?? '']) === id);
+      const productoOpcion = productos.find(p => p.id === partida?.pieza.productoId);
+      const varianteOpcion = productoOpcion?.variantes.find(v => v.id === partida?.pieza.varianteId);
+      const accion = varianteOpcion?.stock === 0 && puedeMoverStock(perfil) ? {
+        stock: varianteOpcion.stock,
+        guardar: (cantidad: number) => moverStock(db, {
+          productoId: productoOpcion!.id, varianteId: varianteOpcion.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+          motivo: 'Conteo físico', nota: 'Corrección desde regreso al inventario seguido'
+        }, perfil, equipoActual())
+      } : undefined;
+      return { id, nombre, stock: varianteOpcion?.stock ?? 0, ...(accion ? { corregirExistencia: accion } : {}) };
+    });
     return {
       ok: true as const,
       nombre: item?.pieza.nombre ?? 'Elige la variante',
       detalle: opciones.length > 1 ? 'Elige la pieza o variante correcta.' : item?.pieza.variante || undefined,
       foto: fotoMostrable(foto),
-      ...(opciones.length > 1 ? { variantes: opciones.map(({ id, nombre }) => ({ id, nombre })) } : {})
+      ...(corregirExistencia ? { corregirExistencia } : {}),
+      ...(opciones.length > 1 ? { variantes: opcionesSeguida } : {})
     };
   }
 
