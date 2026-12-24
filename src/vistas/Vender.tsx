@@ -1,7 +1,7 @@
 import { Miniatura } from './Miniatura';
 import { doc, getDoc, setDoc } from '../datos/firestore';
 import { ejecutarAccion, useApartadosParaCaja } from '../apartados/acciones';
-import { apartadosDeCliente, conDeposito, depositosDelCarrito, mandadosACaja, METODO_DEPOSITO, totalDepositoAplicado, lineaDeApartado, type MandadoACaja } from '../apartados/cobroEnCaja';
+import { apartadosDeCliente, conDeposito, depositosDelCarrito, mandadosACaja, METODO_DEPOSITO, totalDepositoAplicado, lineaDeApartado, etiquetaDeProducto, conEtiquetaOriginal, type MandadoACaja } from '../apartados/cobroEnCaja';
 import { ApartadosDeClienta, DepositosEnCaja, MandadosACaja } from './ApartadosEnCaja';
 import { bloqueadas, piezasEnApartado, textoPiezaEnApartado, type PiezaEnApartado } from '../apartados/enCaja';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
@@ -248,7 +248,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
     const persona = personasCaja.estado === 'listo' ? personasCaja.personas.find(p => p.id === m.ventana.usuarioId) : undefined;
     if (!persona) { setAviso(`No encuentro a ${m.ventana.usuarioNombre} en Emprendedoras y Líderes: elígela a mano.`); return; }
     if (cliente.personaId !== persona.id && !(await cambiarCliente(clienteDesdePersona(persona, nombreCompleto(persona))))) return;
-    setCarrito(cs => [...cs.filter(l => l.apartado?.ventanaId !== m.ventana.id), ...m.piezas.map(p => lineaDeApartado(m.ventana, p))]);
+    setCarrito(cs => [...cs.filter(l => l.apartado?.ventanaId !== m.ventana.id), ...m.piezas.map(p => lineaDeApartado(m.ventana, p, true, etiquetaDeProducto(productos, p.productoId)))]);
     setAviso(null);
   }
   async function quitarMandado(m: MandadoACaja) {
@@ -428,7 +428,6 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
             <MandadosACaja mandados={mandados} onCargar={m => void cargarMandado(m)} onQuitar={m => void quitarMandado(m)} />
             <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} deshabilitado={reasignandoCambio} />
             {cliente.tipo !== 'publico' && <ApartadosDeClienta nombre={cliente.nombre} grupos={apartadosClienta} carrito={carrito} onAgregar={ls => { setCarrito(cs => [...cs, ...ls]); sonar('aceptado'); }} />}
-            <DepositosEnCaja depositos={depositos} onUsar={(id, usar) => setCarrito(cs => conDeposito(cs, id, usar))} />
             {hayApartados && (
               <label className="check se-lleva">
                 <input type="checkbox" checked={seLleva} onChange={e => setSeLleva(e.target.checked)} /> Se lleva las piezas apartadas ahora
@@ -643,7 +642,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           saldo={cliente.tipo !== 'publico' ? saldo : 0}
           puedeGuardarSaldo={cliente.tipo !== 'publico' && !!cliente.personaId}
           puedeConcesion={puedeUsarConcesion(perfil.rol)}
-          onVerificacion={() => setParaImprimir(<TicketVerificacion cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} ancho={anchoGuardado()} />)}
+          deposito={depositos.some(d => d.disponible > 0) ? <DepositosEnCaja depositos={depositos} onUsar={(id, usar) => setCarrito(cs => conDeposito(cs, id, usar))} /> : null}
+          onVerificacion={() => setParaImprimir(<TicketVerificacion cliente={cliente} carrito={conEtiquetaOriginal(carrito, productos)} cambio={cambio?.piezas ?? []} ancho={anchoGuardado()} />)}
           onCancelar={() => setCobrando(false)}
           onConfirmar={async (pagos, recibido, cambioEfectivo, comentarios, excedente) => {
             // El depósito del apartado (si se usa) va como su propio pago: sale en el ticket, no es dinero de hoy.
@@ -1245,12 +1245,13 @@ function SelectorCliente({ cliente, onCambiar, deshabilitado = false }: { client
 
 // ------------------------------------------------------------ cobro
 
-function Cobro({
+export function Cobro({
   total: totalVenta,
   aFavor,
   saldo,
   puedeGuardarSaldo,
   puedeConcesion = false,
+  deposito = null,
   onVerificacion,
   onCancelar,
   onConfirmar
@@ -1264,6 +1265,8 @@ function Cobro({
   puedeConcesion?: boolean;
   /** e/l con cuenta: lo que pague de más se puede guardar como saldo a favor. */
   puedeGuardarSaldo: boolean;
+  /** Depósito del apartado: "¿usarlo? Sí / No" (o el aviso). Va arriba de los métodos de pago. */
+  deposito?: ReactNode;
   onVerificacion: () => void;
   onCancelar: () => void;
   onConfirmar: (pagos: PagoRegistrado[], recibido: number, cambio: number, comentarios: string, excedente: number) => Promise<string | null>;
@@ -1291,6 +1294,18 @@ function Cobro({
   ]);
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+  // Si cambia lo que se cobra (p. ej. se usa o no el depósito del apartado),
+  // lo que falta va en la primera fila al instante (las demás se quedan).
+  const totalAntes = useRef(total);
+  useEffect(() => {
+    if (totalAntes.current === total) return;
+    totalAntes.current = total;
+    setFilas(fs => {
+      const otros = fs.slice(1).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0);
+      const primera = Math.max(0, Math.round((total - otros) * 100) / 100);
+      return fs.map((f, i) => (i === 0 ? { ...f, monto: String(primera) } : f));
+    });
+  }, [total]);
 
   useEffect(() => {
     const alTeclear = (e: KeyboardEvent) => e.key === 'Escape' && !enviando && onCancelar();
@@ -1326,6 +1341,7 @@ function Cobro({
           <h2>Cobrar {dinero(total)}</h2>
           <div className="modal-cabeza-botones"><div className="modal-ranura" /><button type="button" className="btn" onClick={onCancelar} disabled={enviando}>Cerrar sin guardar</button></div>
         </div>
+        {deposito && <div className="deposito-cobro">{deposito}</div>}
         {(aFavor > 0 || saldo > 0) && (
           <dl className="totales">
             <dt>Total de la venta</dt>

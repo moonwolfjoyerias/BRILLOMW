@@ -43,8 +43,26 @@ export function apartadosDeCliente(ventanas: Ventana[], personaId: string | null
 export const claveApartado = (ventanaId: string, piezaId: string) => `apartado-${ventanaId}-${piezaId}`;
 
 /** Renglón del carrito para una pieza apartada: precio = lo que le falta por pagar. */
-export function lineaDeApartado(v: Ventana, p: Pieza, usarDeposito = true): LineaCarrito {
+/** Precio de etiqueta del producto en catálogo (null si no está). Solo para mostrar. */
+export function etiquetaDeProducto(productos: { id: string; precioEtiqueta: number }[], productoId: string | null | undefined): number | null {
+  if (!productoId) return null;
+  const p = productos.find(x => x.id === productoId);
+  return p && p.precioEtiqueta > 0 ? r2(p.precioEtiqueta) : null;
+}
+
+/** Pone etiquetaOriginal a las piezas de apartado que no la tienen (p. ej. el catálogo cargó después). */
+export function conEtiquetaOriginal(carrito: LineaCarrito[], productos: { id: string; precioEtiqueta: number }[]): LineaCarrito[] {
+  return carrito.map(l => (l.apartado && l.etiquetaOriginal == null ? { ...l, etiquetaOriginal: etiquetaDeProducto(productos, l.apartado.productoId) } : l));
+}
+
+/**
+ * Pieza de apartado como línea del carrito. precioEtiqueta = su saldo (lo que
+ * se cobra; NO cambia). `etiquetaOriginal`: la etiqueta del producto, solo
+ * para el ticket de verificación.
+ */
+export function lineaDeApartado(v: Ventana, p: Pieza, usarDeposito = true, etiquetaOriginal?: number | null): LineaCarrito {
   return {
+    ...(etiquetaOriginal !== undefined ? { etiquetaOriginal } : {}),
     clave: claveApartado(v.id, p.id),
     // Sin producto: la existencia ya se descontó al apartar (no se vuelve a mover).
     productoId: null,
