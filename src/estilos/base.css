@@ -2711,3 +2711,10 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .opcion-foto.activa { border-color: var(--mw-purple); box-shadow: 0 0 0 1px var(--mw-purple); background: var(--mw-lilac-soft); }
 .opcion-foto:active { transform: scale(0.97); }
 .sin-foto-variante { font-size: 0.65rem; color: var(--mw-text-muted); text-align: center; }
+
+/* Vitrinas: escanear (cámara a la izquierda del campo, visible arriba del teclado en tablet). */
+.campo-escaneo { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.campo-escaneo input { flex: 1; min-width: 0; min-height: 44px; }
+.campo-escaneo .boton-camara { flex: none; min-height: 44px; min-width: 44px; }
+.donde-esta .campo-escaneo input { width: auto; }
+.articulo-elegido { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--mw-border); border-radius: 8px; background: var(--fondo-suave); margin: 6px 0; }
