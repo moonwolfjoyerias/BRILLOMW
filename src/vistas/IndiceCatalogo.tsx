@@ -53,8 +53,10 @@ interface Estado {
 let estado: Estado = { corriendo: false, avance: null, mensaje: null, error: false, duplicados: false, recuperar: false, reparar: false, tallas: false, codigosTalla: false };
 const oyentes = new Set<() => void>();
 const cambiar = (c: Partial<Estado>) => { estado = { ...estado, ...c }; oyentes.forEach(f => f()); };
-const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado);
+const useEstado = () => useSyncExternalStore(f => { oyentes.add(f); return () => oyentes.delete(f); }, () => estado, () => estado);
 
+/** Solo lectura (pruebas): qué ventanas están abiertas y si corre algo. */
+export const estadoIndice = (): Readonly<Estado> => estado;
 export const abrirDuplicados = () => cambiar({ duplicados: true });
 export const abrirRecuperarFotos = () => cambiar({ recuperar: true });
 export const abrirRepararFotos = () => cambiar({ reparar: true });
@@ -132,22 +134,54 @@ export function AvisoIndice({ perfil }: { perfil: PerfilUsuario }) {
   );
 }
 
-/** Botones de Inventario (solo Admin). */
-export function BotonesIndice({ perfil }: { perfil: PerfilUsuario }) {
+/**
+ * Herramientas para resolver problemas del inventario. Cada una con su permiso
+ * (hoy todas son de Administración) y una línea de para qué sirve. Abren lo
+ * mismo que antes: los avisos de avance y las ventanas viven en AvisoIndice,
+ * así que siguen aunque se cierre "Resolver problemas de inventario".
+ */
+export interface HerramientaIndice { id: string; texto: string; ayuda: string; puede: (perfil: PerfilUsuario) => boolean; usaRevision: boolean; abrir: () => void }
+const soloAdmin = (perfil: PerfilUsuario) => perfil.rol === 'admin';
+export const HERRAMIENTAS_INDICE: HerramientaIndice[] = [
+  { id: 'indice', texto: 'Revisar índice del catálogo', ayuda: 'Vuelve a armar el índice para que todas las piezas aparezcan en las búsquedas.', puede: soloAdmin, usaRevision: true, abrir: () => void correrRevision() },
+  { id: 'duplicados', texto: 'Productos duplicados', ayuda: 'Productos con el mismo código: eliges cuál se queda.', puede: soloAdmin, usaRevision: false, abrir: abrirDuplicados },
+  { id: 'tallas', texto: 'Juntar tallas', ayuda: 'Anillos dados de alta uno por talla se juntan en un producto con sus tallas.', puede: soloAdmin, usaRevision: false, abrir: abrirJuntarTallas },
+  { id: 'codigosTalla', texto: 'Pasar códigos de talla a su variante', ayuda: 'El código viejo con talla (…#8XP) queda como código de su variante.', puede: soloAdmin, usaRevision: false, abrir: abrirCodigosTalla },
+  { id: 'reparar', texto: 'Reparar fotos que no se ven', ayuda: 'Pasa aparte las fotos guardadas dentro del producto para que se vean en todos lados.', puede: soloAdmin, usaRevision: false, abrir: abrirRepararFotos },
+  { id: 'recuperar', texto: 'Recuperar fotos de duplicados', ayuda: 'Copia las fotos de los respaldos a productos que se quedaron sin foto.', puede: soloAdmin, usaRevision: false, abrir: abrirRecuperarFotos },
+  { id: 'publico', texto: 'Regenerar catálogo público', ayuda: 'Vuelve a armar el catálogo que ve la página (lo crea si no existe).', puede: soloAdmin, usaRevision: true, abrir: () => void correrRegenerarPublico() }
+];
+export const herramientasDe = (perfil: PerfilUsuario) => HERRAMIENTAS_INDICE.filter(h => h.puede(perfil));
+
+/** "Resolver problemas de inventario": un botón que abre las herramientas (solo si tiene permiso para alguna). */
+export function BotonResolverProblemas({ perfil }: { perfil: PerfilUsuario }) {
   const e = useEstado();
-  if (perfil.rol !== 'admin') return null;
+  const [abierto, setAbierto] = useState(false);
+  const lista = herramientasDe(perfil);
+  if (!lista.length) return null;
   return (
     <>
-      <button className="btn" disabled={e.corriendo} onClick={() => void correrRevision()}>{e.corriendo ? 'Revisando índice…' : 'Revisar índice del catálogo'}</button>
-      <button className="btn" onClick={abrirDuplicados}>Productos duplicados</button>
-      <button className="btn" onClick={abrirJuntarTallas}>Juntar tallas</button>
-      <button className="btn" onClick={abrirCodigosTalla}>Pasar códigos de talla a su variante</button>
-      <button className="btn" onClick={abrirRepararFotos}>Reparar fotos que no se ven</button>
-      <button className="btn" onClick={abrirRecuperarFotos}>Recuperar fotos de duplicados</button>
-      <button className="btn" disabled={e.corriendo} onClick={() => void correrRegenerarPublico()}>Regenerar catálogo público</button>
+      <button className="btn" onClick={() => setAbierto(true)}>{e.corriendo ? '⟳ Resolver problemas de inventario' : 'Resolver problemas de inventario'}</button>
+      {abierto && (
+        <MarcoModal titulo="Resolver problemas de inventario" onCerrar={() => setAbierto(false)} sinConfirmar clase="modal-amplio">
+          <p className="muted small">Herramientas para cuando algo no cuadra en el catálogo. El avance se sigue viendo arriba aunque cierres esta ventana.</p>
+          {e.corriendo && <p className="aviso-indice" role="status">⟳ {e.avance}</p>}
+          <ul className="herramientas-inventario">
+            {lista.map(h => (
+              <li key={h.id}>
+                <button className="btn" disabled={h.usaRevision && e.corriendo} onClick={() => { h.abrir(); setAbierto(false); }}>
+                  {h.id === 'indice' && e.corriendo ? 'Revisando índice…' : h.texto}
+                </button>
+                <span className="muted small">{h.ayuda}</span>
+              </li>
+            ))}
+          </ul>
+        </MarcoModal>
+      )}
     </>
   );
 }
+
 
 // ------------------------------------------------------------ códigos de talla a su variante
 
