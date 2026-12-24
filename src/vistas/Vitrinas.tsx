@@ -19,6 +19,9 @@ import {
   NOMBRE_LADO, conLados, nuevoId, piezasEnMueble, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
 import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { TEXTO_NO_ENCONTRE, escanearParaAgregar, sumarUna } from '../ubicaciones/escanear';
+import { BotonCamara } from '../escaner/EscanerQR';
+import { sonar } from '../caja/sonidos';
 
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const pz = (n: number) => `${n} pieza${n === 1 ? '' : 's'}`;
@@ -145,10 +148,24 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
       espacios: new Set(ls.map(x => x.espacio))
     });
   }
-  const limpiar = () => { setQ(''); setElegido(null); setLugares(null); onResaltar(null); };
+  const limpiar = () => { setQ(''); setElegido(null); setLugares(null); onResaltar(null); setAviso(null); };
+  const [aviso, setAviso] = useState<string | null>(null);
+  /** Código de la cámara o del lector de mano (Enter): elige la pieza y muestra dónde está. */
+  function escanear(texto: string) {
+    const r = escanearParaAgregar(productos, texto, null);
+    if (r.tipo === 'no_encontrado') { setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return; }
+    setAviso(null); sonar('aceptado');
+    void elegir(r.producto);
+  }
   return (
     <div className="donde-esta">
-      <input type="search" value={q} onChange={e => { setQ(e.target.value); if (elegido) { setElegido(null); setLugares(null); onResaltar(null); } }} placeholder="¿Dónde está una pieza? Nombre, NOEM o código" aria-label="Buscar dónde está una pieza" />
+      <div className="campo-escaneo">
+        <BotonCamara titulo="¿Dónde está? Escanea la etiqueta" etiqueta="Escanear la etiqueta para saber dónde está" onCodigo={escanear} />
+        <input type="search" enterKeyHint="search" value={q} onChange={e => { setQ(e.target.value); setAviso(null); if (elegido) { setElegido(null); setLugares(null); onResaltar(null); } }}
+          onKeyDown={e => { if (e.key === 'Enter' && q.trim()) { e.preventDefault(); escanear(q); } }}
+          placeholder="¿Dónde está una pieza? Nombre, NOEM o código" aria-label="Buscar dónde está una pieza" />
+      </div>
+      {aviso && <p className="nota-apartado small" role="status">{aviso}. Busca por nombre.</p>}
       {resultados.length > 0 && (
         <ul className="resultados-donde">
           {resultados.map(p => <li key={p.id}><button className="btn izq ancho" onClick={() => void elegir(p)}><Miniatura producto={p} className="mini-vit" /> <span><strong>{p.nombre}</strong> <span className="muted small">{p.codigo}</span></span></button></li>)}
@@ -406,18 +423,33 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   const [entrada, setEntrada] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  // Con una pieza elegida, el campo queda vacío para el siguiente escaneo; escribir busca otra.
   const resultados = useMemo(() => {
     const t = normal(q);
-    if (t.length < 2 || p) return [];
+    if (t.length < 2) return [];
     return productos.filter(x => !x.servicio && normal(`${x.nombre} ${x.nombreNoem} ${textoCodigos(x)}`).includes(t)).slice(0, 10);
-  }, [q, productos, p]);
+  }, [q, productos]);
   useEffect(() => {
     if (!p || !varianteId) { setUbicadas(null); return; }
     void getDoc(doc(db, COL_UBICACION, idUbicacion(p.id, varianteId))).then(s => setUbicadas(s.exists() ? totalUbicado(s.data() as UbicacionPieza) : 0));
   }, [p, varianteId]);
   const v = p?.variantes.find(x => x.id === varianteId);
   const libres = v && ubicadas !== null ? Math.max(0, v.stock - ubicadas) : null;
-  const elegir = (x: Producto) => { setP(x); setQ(x.nombre); setVarianteId(x.variantes.length === 1 ? x.variantes[0].id : ''); };
+  const elegir = (x: Producto) => { setP(x); setQ(''); setAviso(null); setCantidad('1'); setVarianteId(x.variantes.length === 1 ? x.variantes[0].id : ''); };
+  /** Código de la cámara o del lector de mano (Enter en el campo). */
+  function escanear(texto: string) {
+    const r = escanearParaAgregar(productos, texto, p ? { productoId: p.id, varianteId } : null);
+    if (r.tipo === 'no_encontrado') { setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return; }
+    sonar('aceptado');
+    setQ('');
+    if (r.tipo === 'sumar') {
+      const n = sumarUna(cantidad);
+      setCantidad(n); setVarianteId(r.varianteId); setAviso(`Otra igual: ${n} piezas.`);
+      return;
+    }
+    setP(r.producto); setVarianteId(r.varianteId); setCantidad('1'); setAviso(null);
+  }
   return (
     <MarcoModal titulo={`Agregar a ${espacio.nombre}`} onCerrar={onCerrar} enviando={enviando}
       onEnviar={async e => {
@@ -436,9 +468,16 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
         if (err) return setError(err);
         onListo(`${n} × ${p.nombre} ${entrada ? 'entraron al inventario y ' : ''}quedaron en ${espacio.nombre}.`);
       }}>
-      <label className="campo"><span>Artículo</span>
-        <input type="search" value={q} onChange={e => { setQ(e.target.value); setP(null); setVarianteId(''); }} placeholder="Nombre, NOEM o código" autoFocus />
-      </label>
+      {/* La cámara va antes del campo: en tablet queda visible arriba del teclado. */}
+      <div className="campo"><span>Artículo</span>
+        <div className="campo-escaneo">
+          <BotonCamara titulo={`Escanear para ${espacio.nombre}`} etiqueta="Escanear la etiqueta con la cámara" onCodigo={escanear} />
+          <input type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
+            placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
+        </div>
+      </div>
+      {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
       {resultados.length > 0 && (
         <ul className="resultados-donde">
           {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
@@ -446,6 +485,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       )}
       {p && (
         <>
+          <div className="articulo-elegido"><Miniatura producto={p} className="mini-vit" /> <span><strong>{p.nombre}</strong> <span className="muted small">{p.codigo}</span></span></div>
           {p.variantes.length > 1 && (
             <label className="campo"><span>Variante</span>
               <select value={varianteId} onChange={e => setVarianteId(e.target.value)}>
