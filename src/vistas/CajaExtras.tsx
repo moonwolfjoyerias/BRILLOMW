@@ -594,6 +594,16 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
   );
 }
 
+/**
+ * Precio que sale en el ticket de verificación: SIEMPRE la etiqueta (el equipo
+ * busca la pieza por ella). Las piezas de apartado cobran su saldo, así que
+ * usan la etiqueta del producto (etiquetaOriginal); si no se encontró, vacío.
+ */
+export function etiquetaVerificacion(l: Pick<LineaCarrito, 'precioEtiqueta' | 'etiquetaOriginal' | 'apartado'>): number | null {
+  if (l.apartado) return l.etiquetaOriginal ?? null;
+  return l.etiquetaOriginal ?? l.precioEtiqueta;
+}
+
 /** Ticket de verificación: una casilla por cada pieza (no por modelo) y línea para quien verificó. */
 export function TicketVerificacion({ cliente, carrito, cambio = [], ancho }: { cliente: ClienteVenta; carrito: LineaCarrito[]; cambio?: PiezaCambio[]; ancho: AnchoTicket }) {
   const piezas = alfabetico(carrito.filter(l => !l.esServicio)).flatMap(l => Array.from({ length: l.cantidad }, () => l));
@@ -608,7 +618,7 @@ export function TicketVerificacion({ cliente, carrito, cambio = [], ancho }: { c
       {piezas.map((l, i) => (
         <div key={i} className="t-fila t-verifica">
           <span><span className="t-casilla">☐</span> {renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</span>
-          <span>{MXN.format(l.precioEtiqueta)}</span>
+          <span>{(() => { const e = etiquetaVerificacion(l); return e === null ? '' : MXN.format(e); })()}</span>
         </div>
       ))}
       <div className="t-linea" />

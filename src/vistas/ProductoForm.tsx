@@ -372,7 +372,6 @@ export function ProductoForm({
             <span>Talla</span>
             <span>Existencias *</span>
             <span>Código propio</span>
-            <span>Foto</span>
             <span />
           </div>
           {b.variantes.map(v => (
@@ -383,14 +382,9 @@ export function ProductoForm({
               <input aria-label="Código de la variante" value={v.codigo ?? ''} onChange={e => cambiarVariante(v.id, 'codigo', e.target.value)} placeholder="Opcional" autoCapitalize="characters"
                 onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
               <span className="foto-variante">
-                {v.fotoId === FOTO_PROPIA && vistasPropias[v.id] && <img src={vistasPropias[v.id]} alt="" className="foto-variante-mini" />}
-                <select aria-label="Foto de la variante" value={v.fotoId ?? ''} onChange={e => cambiarVariante(v.id, 'fotoId', e.target.value || null)}>
-                  <option value="">Principal</option>
-                  {b.galeria.map((f, i) => (
-                    <option key={f.id} value={f.id}>Foto {i + 1}</option>
-                  ))}
-                  {(v.fotoId === FOTO_PROPIA || vistasPropias[v.id]) && <option value={FOTO_PROPIA}>Foto propia</option>}
-                </select>
+                <span className="muted small etiqueta-foto-variante">Foto</span>
+                <ElegirFotoVariante fotoId={v.fotoId ?? null} galeria={b.galeria} propia={vistasPropias[v.id] ?? null} tienePropia={v.fotoId === FOTO_PROPIA || !!vistasPropias[v.id]}
+                  onElegir={id => cambiarVariante(v.id, 'fotoId', id)} />
                 <label className="btn mini subir-foto-variante" title="Subir una foto solo para esta variante">
                   Subir
                   <input type="file" accept="image/*" hidden onChange={e => void fotoDeVariante(v.id, e)} />
@@ -432,5 +426,46 @@ export function ProductoForm({
         <p className="muted small">Se registrará en Actividad a nombre de {esCuentaCompartida(perfil) ? 'quien se identifique al guardar' : perfil.nombre}, desde BRILLO.</p>
       </form>
     </div>
+  );
+}
+
+/** La foto que usa la variante: Principal (la primera de la galería), una de la galería o la propia. null = sin foto. */
+export function fotoElegidaVariante(fotoId: string | null, galeria: { id: string; src: string }[], propia: string | null): string | null {
+  if (fotoId === FOTO_PROPIA) return propia;
+  if (fotoId) return galeria.find(f => f.id === fotoId)?.src || null;
+  return galeria[0]?.src || null;
+}
+
+/**
+ * Botones con miniatura (40px) para elegir la foto de una variante: Principal,
+ * Foto 1, Foto 2… y Foto propia. Usa las fotos que el formulario ya cargó
+ * (galería del producto), así que no descarga nada más. Se desplaza a lo ancho.
+ */
+export function ElegirFotoVariante({ fotoId, galeria, propia, tienePropia, onElegir }: {
+  fotoId: string | null; galeria: { id: string; src: string }[]; propia: string | null; tienePropia: boolean; onElegir: (id: string | null) => void;
+}) {
+  const opciones: { id: string | null; texto: string; src: string | null }[] = [
+    { id: null, texto: 'Principal', src: galeria[0]?.src || null },
+    ...galeria.map((f, i) => ({ id: f.id, texto: `Foto ${i + 1}`, src: f.src || null })),
+    ...(tienePropia ? [{ id: FOTO_PROPIA, texto: 'Foto propia', src: propia }] : [])
+  ];
+  const elegida = fotoElegidaVariante(fotoId, galeria, propia);
+  return (
+    <span className="elegir-foto-variante">
+      <span className="foto-variante-elegida" title="Foto de esta variante">
+        {elegida ? <img src={elegida} alt="Foto de la variante" /> : <span className="sin-foto-variante">Sin foto</span>}
+      </span>
+      <span className="opciones-foto-variante" role="group" aria-label="Foto de la variante">
+        {opciones.map(o => {
+          const activa = (o.id ?? null) === (fotoId ?? null);
+          return (
+            <button key={o.id ?? 'principal'} type="button" className={activa ? 'opcion-foto activa' : 'opcion-foto'} aria-pressed={activa} title={o.texto} onClick={() => onElegir(o.id)}>
+              {o.src ? <img src={o.src} alt="" loading="lazy" /> : <span className="sin-foto-variante" aria-hidden="true">—</span>}
+              <span>{o.texto}</span>
+            </button>
+          );
+        })}
+      </span>
+    </span>
   );
 }

@@ -81,6 +81,13 @@ export interface LineaCarrito {
    * apartados/cobroEnCaja.ts.
    */
   apartado?: LineaApartado;
+  /**
+   * Solo para mostrar (ticket de verificación): el precio de etiqueta del
+   * producto en catálogo. Las piezas de apartado cobran su saldo en
+   * precioEtiqueta, pero el equipo busca la pieza por su etiqueta.
+   * null = no se encontró el producto. No se guarda ni cambia totales.
+   */
+  etiquetaOriginal?: number | null;
 }
 
 /** Datos de la pieza apartada que se cobra en caja. */
