@@ -10,8 +10,9 @@ import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { equipoActual } from '../plataforma';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { coincidenciasPorCodigo } from '../pagina/producto';
+import { coincidenciasPorCodigo, etiquetaVariante, fotoMostrable } from '../pagina/producto';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { cargarMiniatura } from '../pagina/fotosProducto';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { sonar } from '../caja/sonidos';
 import {
@@ -77,7 +78,7 @@ export function RegresoPiezasConcesion({ c, perfil, onCerrar, onListo }: { c: Co
   const alternar = (i: number) => setElegidas(s => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
 
   /** Lector de mano (Enter) o cámara: marca la siguiente pieza libre de ese código. */
-  function alEscanear(texto: string) {
+  function alEscanear(texto: string, varianteElegida?: string, sonarAlMarcar = true) {
     const limpio = limpiarCodigo(texto);
     setCodigo('');
     campoRef.current?.focus();
@@ -91,13 +92,37 @@ export function RegresoPiezasConcesion({ c, perfil, onCerrar, onListo }: { c: Co
     }
     setElegidas(s => new Set(s).add(r.indice));
     setEscaneadas(s => new Set(s).add(r.indice));
-    if (!datos.variantes[r.indice] && r.varianteId) setVariantes(v => ({ ...v, [r.indice]: r.varianteId! }));
-    sonar('aceptado');
-    vibrar();
+    const varianteId = varianteElegida ?? r.varianteId;
+    if (!datos.variantes[r.indice] && varianteId) setVariantes(v => ({ ...v, [r.indice]: varianteId }));
+    if (sonarAlMarcar) { sonar('aceptado'); vibrar(); }
     setAvisoEscaneo({ texto: `Marcada: ${c.piezas[r.indice].nombre}`, ok: true });
     setResaltada(r.indice);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setResaltada(null), 1200);
+  }
+
+  async function resolverSeguido(texto: string) {
+    if (!datos) return { ok: false as const, error: 'Todavía no se leyó la venta original.' };
+    if (catalogo.estado !== 'listo') return { ok: false as const, error: 'Cargando inventario. Intenta de nuevo en un momento.' };
+    const coincidencias = coincidenciasPorCodigo(productos, limpiarCodigo(texto)).map(x => ({ productoId: x.producto.id, varianteId: x.varianteId }));
+    const r = marcarPorEscaneo(c.piezas, datos.variantes, coincidencias, ya, elegidas);
+    if (r.tipo !== 'marcada') return { ok: false as const, error: r.tipo === 'todas_marcadas' ? TEXTO_TODAS_MARCADAS : TEXTO_NO_ESTA };
+    const pieza = c.piezas[r.indice];
+    const opciones = datos.opciones[pieza.id] ?? [];
+    const necesitaVariante = !yaEnInventario && !datos.variantes[r.indice] && !r.varianteId;
+    if (necesitaVariante && !opciones.length) return { ok: false as const, error: 'No hay variantes disponibles para esta pieza.' };
+    const producto = productos.find(p => p.id === pieza.id);
+    const variante = datos.variantes[r.indice]?.variante
+      || (r.varianteId ? opciones.find(o => o.id === r.varianteId)?.etiqueta : '')
+      || (r.varianteId ? etiquetaVariante(producto?.variantes.find(v => v.id === r.varianteId) ?? { color: '', talla: '' }) : '');
+    const foto = producto ? await cargarMiniatura(producto) : '';
+    return {
+      ok: true as const,
+      nombre: pieza.nombre,
+      detalle: variante || undefined,
+      foto: fotoMostrable(foto),
+      ...(necesitaVariante ? { variantes: opciones.map(o => ({ id: o.id, nombre: o.etiqueta })) } : {})
+    };
   }
 
   function guardar() {
@@ -158,7 +183,8 @@ export function RegresoPiezasConcesion({ c, perfil, onCerrar, onListo }: { c: Co
                     autoComplete="off"
                     data-sin-confirmar
                   />
-                  <BotonCamara titulo="Escanear pieza que regresó" etiqueta="📷 Escanear" onCodigo={alEscanear} />
+                  <BotonCamara titulo="Escanear pieza que regresó" etiqueta="📷 Escanear" onCodigo={alEscanear}
+                    seguido={{ resolver: resolverSeguido, onConfirmar: (t, v) => alEscanear(t, v, false) }} />
                 </span>
               </label>
               <p className="contador-escaneo"><strong>Escaneadas {[...escaneadas].filter(i => elegidas.has(i)).length} de {pendientes.length}</strong></p>

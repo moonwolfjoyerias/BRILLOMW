@@ -4,8 +4,18 @@
 // la cámara. El lector de mano tipo teclado sigue funcionando igual.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { sonar } from '../caja/sonidos';
+import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS } from './seguido';
 
 type Leer = (video: HTMLVideoElement) => Promise<string | null>;
+type VarianteSeguida = { id: string; nombre: string };
+export type ResultadoSeguido =
+  | { ok: true; nombre: string; detalle?: string; foto?: string; variantes?: VarianteSeguida[] }
+  | { ok: false; error: string };
+export interface ModoSeguido {
+  resolver: (texto: string) => ResultadoSeguido | Promise<ResultadoSeguido>;
+  onConfirmar: (texto: string, varianteId?: string) => void;
+}
 
 interface DetectorNativo { detect(v: HTMLVideoElement): Promise<{ rawValue: string }[]> }
 interface ClaseDetector {
@@ -48,19 +58,27 @@ function mensajeDeError(e: unknown): string {
   return 'No se pudo abrir la cámara.';
 }
 
-export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, conEntrada = false }: {
+export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, conEntrada = false, seguido }: {
   titulo?: string;
   onCodigo: (texto: string) => void;
   onCerrar: () => void;
   /** Debajo de la cámara, una entrada para escanear con el lector (pistola) o escribir el código. */
   conEntrada?: boolean;
+  seguido?: ModoSeguido;
 }) {
   const [texto, setTexto] = useState('');
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [listo, setListo] = useState(false);
+  const [confirmacion, setConfirmacion] = useState<{ codigo: string; resultado: ResultadoSeguido } | null>(null);
+  const [escaneadas, setEscaneadas] = useState(0);
   const alCodigo = useRef(onCodigo);
   alCodigo.current = onCodigo;
+  const modoSeguido = useRef(seguido);
+  modoSeguido.current = seguido;
+  const control = useRef<ControlEscaneoSeguido | null>(null);
+  if (seguido && !control.current) control.current = new ControlEscaneoSeguido();
+  const temporizadorError = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Esc cierra solo el escáner (no el formulario de abajo).
   useEffect(() => {
@@ -102,12 +120,41 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
       const paso = async (t: number) => {
         if (!vivo) return;
         cuadro = requestAnimationFrame(paso);
-        if (ocupado || t - ultimo < 120 || !video.current) return;
+        if (ocupado || t - ultimo < 120 || !video.current || confirmacionRef.current) return;
         ultimo = t;
         ocupado = true;
         try {
-          const texto = (await leer(video.current))?.trim();
-          if (texto && vivo) {
+          let texto: string | null;
+          try {
+            texto = (await leer(video.current))?.trim() || null;
+          } catch {
+            return;
+          }
+          if (!vivo) return;
+          const modo = modoSeguido.current;
+          if (modo) {
+            const controlActual = control.current!;
+            const codigo = controlActual.detectar(texto || null, t);
+            if (codigo) {
+              let resultado: ResultadoSeguido;
+              try {
+                resultado = await modo.resolver(codigo);
+              } catch (e) {
+                const detalle = e instanceof Error ? ` ${e.message}` : '';
+                resultado = { ok: false, error: `No se pudo revisar la pieza.${detalle}` };
+              }
+              if (!vivo) return;
+              setConfirmacion({ codigo, resultado });
+              if (!resultado.ok) {
+                controlActual.esperarError(codigo, t);
+                temporizadorError.current = setTimeout(() => {
+                  const reanudado = controlActual.reanudarError(performance.now());
+                  if (reanudado) setConfirmacion(actual => actual?.codigo === reanudado ? null : actual);
+                  temporizadorError.current = null;
+                }, TIEMPO_ERROR_SEGUIDO_MS);
+              }
+            }
+          } else if (texto) {
             vivo = false;
             navigator.vibrate?.(80);
             alCodigo.current(texto);
@@ -123,16 +170,44 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
     return () => {
       vivo = false;
       cancelAnimationFrame(cuadro);
+      if (temporizadorError.current) clearTimeout(temporizadorError.current);
+      control.current?.terminar();
       flujo?.getTracks().forEach(t => t.stop());
     };
   }, []);
+
+  const confirmacionRef = useRef(confirmacion);
+  confirmacionRef.current = confirmacion;
+
+  function continuar(codigo: string, varianteId?: string) {
+    const modo = modoSeguido.current;
+    const controlActual = control.current;
+    if (!modo || !controlActual) return;
+    if (temporizadorError.current) { clearTimeout(temporizadorError.current); temporizadorError.current = null; }
+    if (!controlActual.confirmar(codigo)) return;
+    modo.onConfirmar(codigo, varianteId);
+    sonar('aceptado');
+    try { navigator.vibrate?.(60); } catch { /* el dispositivo no admite vibración */ }
+    setEscaneadas(controlActual.escaneadas);
+    setConfirmacion(null);
+  }
+
+  function rechazar(codigo: string) {
+    control.current?.rechazar(codigo);
+    setConfirmacion(null);
+  }
 
   return createPortal(
     <div className="modal-fondo escaner-fondo">
       <div className="modal escaner" role="dialog" aria-modal="true" aria-label={titulo}>
         <div className="modal-cabeza">
           <h2>{titulo}</h2>
-          <button type="button" className="btn" onClick={onCerrar}>Cerrar</button>
+          {seguido ? (
+            <div className="escaner-seguido-resumen">
+              <strong aria-live="polite">Escaneadas: {escaneadas}</strong>
+              <button type="button" className="btn primario" onClick={() => { control.current?.terminar(); onCerrar(); }}>Terminar</button>
+            </div>
+          ) : <button type="button" className="btn" onClick={onCerrar}>Cerrar</button>}
         </div>
         {error ? (
           <p className="error">{error}</p>
@@ -141,8 +216,37 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
             <div className="escaner-cuadro">
               <video ref={video} playsInline muted />
               <span className="escaner-mira" aria-hidden="true" />
+              {confirmacion && (
+                <div className="escaner-seguido-tarjeta" role="group" aria-label={confirmacion.resultado.ok ? 'Confirmar pieza' : 'Resultado del escaneo'}>
+                  {confirmacion.resultado.ok ? (
+                    <>
+                      {confirmacion.resultado.foto
+                        ? <img className="escaner-seguido-foto" src={confirmacion.resultado.foto} alt="" />
+                        : <span className="escaner-seguido-foto sin-foto" aria-hidden="true" />}
+                      <div className="escaner-seguido-datos">
+                        <strong>{confirmacion.resultado.nombre}</strong>
+                        {confirmacion.resultado.detalle && <span>{confirmacion.resultado.detalle}</span>}
+                      </div>
+                      {confirmacion.resultado.variantes?.length ? (
+                        <div className="escaner-seguido-opciones">
+                          {confirmacion.resultado.variantes.map(v => (
+                            <button type="button" className="btn primario" key={v.id} onClick={() => continuar(confirmacion.codigo, v.id)}>{v.nombre}</button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="escaner-seguido-acciones">
+                          <button type="button" className="btn primario" onClick={() => continuar(confirmacion.codigo)}>Sí</button>
+                          <button type="button" className="btn" onClick={() => rechazar(confirmacion.codigo)}>No</button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="escaner-seguido-error" role="status">{confirmacion.resultado.error}</p>
+                  )}
+                </div>
+              )}
             </div>
-            <p className="muted small centro">{listo ? 'Acerca el QR de la etiqueta al recuadro.' : 'Abriendo la cámara…'}</p>
+            <p className="muted small centro">{listo ? seguido ? 'Acerca cada etiqueta al recuadro y confirma la pieza.' : 'Acerca el QR de la etiqueta al recuadro.' : 'Abriendo la cámara…'}</p>
           </>
         )}
         {conEntrada && (
@@ -158,26 +262,29 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
 }
 
 /** Botón con cámara que abre el escáner y entrega lo leído. */
-export function BotonCamara({ onCodigo, titulo, etiqueta = 'Escanear con la cámara', className = 'btn', conEntrada = false }: {
+export function BotonCamara({ onCodigo, titulo, etiqueta = 'Escanear con la cámara', className = 'btn', conEntrada = false, seguido }: {
   onCodigo: (texto: string) => void;
   titulo?: string;
   etiqueta?: string;
   className?: string;
   conEntrada?: boolean;
+  seguido?: ModoSeguido;
 }) {
   const [abierto, setAbierto] = useState(false);
   return (
     <>
-      <button type="button" className={`${className} boton-camara`} onClick={() => setAbierto(true)} aria-label={etiqueta} title={etiqueta}>
+      <button type="button" className={`${className} boton-camara${seguido ? ' boton-camara-seguido' : ''}`} onClick={() => setAbierto(true)} aria-label={seguido ? 'Escanear seguido' : etiqueta} title={seguido ? 'Escanear seguido' : etiqueta}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" />
           <rect x="8" y="8" width="8" height="8" rx="1" />
         </svg>
+        {seguido && <span>Escanear seguido</span>}
       </button>
       {abierto && (
         <EscanerQR
           titulo={titulo}
           conEntrada={conEntrada}
+          seguido={seguido}
           onCerrar={() => setAbierto(false)}
           onCodigo={t => {
             setAbierto(false);

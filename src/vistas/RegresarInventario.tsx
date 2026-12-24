@@ -15,7 +15,9 @@ import { AccionesModal, MarcoModal } from './Modal';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { cargarMiniatura } from '../pagina/fotosProducto';
 import { cambiarMostrarEnCatalogo } from '../pagina/mostrarEnCatalogo';
-import type { Producto } from '../pagina/producto';
+import { coincidenciasPorCodigo, etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
+import { limpiarCodigo } from '../pagina/codigoProducto';
+import { BotonCamara } from '../escaner/EscanerQR';
 import { ProductoForm } from './ProductoForm';
 
 /**
@@ -84,6 +86,45 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
   const [revisar, setRevisar] = useState<PorRevisar[]>([]);
   const [editando, setEditando] = useState<Producto | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
+
+  function candidatasEscaneo(texto: string, varianteId?: string) {
+    const coincidencias = coincidenciasPorCodigo(productos, limpiarCodigo(texto));
+    return lista.filter(x =>
+      !elegidas.has(clave(x)) &&
+      coincidencias.some(c => c.producto.id === x.pieza.productoId && (!c.varianteId || c.varianteId === x.pieza.varianteId) && (!varianteId || varianteId === JSON.stringify([c.producto.id, x.pieza.varianteId ?? ''])))
+    );
+  }
+
+  async function resolverSeguido(texto: string) {
+    if (catalogo.estado !== 'listo') return { ok: false as const, error: 'Cargando inventario. Intenta de nuevo en un momento.' };
+    const todas = coincidenciasPorCodigo(productos, limpiarCodigo(texto));
+    const pendientes = candidatasEscaneo(texto);
+    if (!todas.length) return { ok: false as const, error: 'No encontré ese código.' };
+    if (!pendientes.length) return { ok: false as const, error: 'No hay más piezas pendientes de ese código.' };
+    const opciones = [...new Map(pendientes.map(x => {
+      const prod = productos.find(p => p.id === x.pieza.productoId);
+      const variante = prod?.variantes.find(v => v.id === x.pieza.varianteId);
+      const id = JSON.stringify([x.pieza.productoId ?? '', x.pieza.varianteId ?? '']);
+      return [id, { id, nombre: `${x.pieza.nombre}${variante ? ` · ${etiquetaVariante(variante)}` : x.pieza.variante ? ` · ${x.pieza.variante}` : ''}`, producto: prod }] as const;
+    }))].map(([, x]) => x);
+    const seleccion = opciones.length === 1 ? opciones[0] : null;
+    const item = (seleccion && pendientes.find(x => JSON.stringify([x.pieza.productoId ?? '', x.pieza.varianteId ?? '']) === seleccion.id)) ?? pendientes[0];
+    const producto = item && productos.find(p => p.id === item.pieza.productoId);
+    const foto = producto ? await cargarMiniatura(producto) : '';
+    return {
+      ok: true as const,
+      nombre: item?.pieza.nombre ?? 'Elige la variante',
+      detalle: opciones.length > 1 ? 'Elige la pieza o variante correcta.' : item?.pieza.variante || undefined,
+      foto: fotoMostrable(foto),
+      ...(opciones.length > 1 ? { variantes: opciones.map(({ id, nombre }) => ({ id, nombre })) } : {})
+    };
+  }
+
+  function confirmarSeguido(texto: string, opcionId?: string) {
+    const candidatas = candidatasEscaneo(texto, opcionId);
+    const elegida = candidatas[0];
+    if (elegida) setElegidas(s => new Set(s).add(clave(elegida)));
+  }
 
   async function prepararRevision(ids: string[]) {
     const vistos = new Set<string>();
@@ -198,6 +239,8 @@ export function RegresarInventarioModal({ perfil, folio, onCerrar, onListo }: {
         <p className="muted vacio">{folio ? 'Las piezas de este cambio ya están a la venta.' : 'No hay piezas pendientes de regresar al inventario.'}</p>
       ) : (
         <>
+          <BotonCamara titulo="Regresar piezas al inventario" onCodigo={() => {}}
+            seguido={{ resolver: resolverSeguido, onConfirmar: confirmarSeguido }} />
           <label className="interruptor regresar-todas">
             <input type="checkbox" checked={todasElegidas} onChange={() => setElegidas(todasElegidas ? new Set() : new Set(lista.map(clave)))} />
             <span>Seleccionar todas ({lista.length})</span>
