@@ -8,7 +8,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import type { Actor } from '../sesion/actor';
 import { actorSinPreguntar, conIdentidad } from '../datos/identidad';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { etiquetaVariante, type Producto } from '../pagina/producto';
+import { etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
 import { FILA_ABAJO, FILA_ARRIBA, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
@@ -18,6 +18,8 @@ import { AvisoFaltaTalla } from './AvisoFaltaTalla';
 import { textoFaltaTalla, type TallaFaltante } from '../pagina/codigoTalla';
 import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
+import { BotonCamara } from '../escaner/EscanerQR';
+import { cargarMiniatura } from '../pagina/fotosProducto';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
@@ -162,10 +164,10 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     return r.finally(() => setPendientes(n => n - 1));
   }
 
-  async function sumarUno(p: Producto, varianteId: string) {
+  async function sumarUno(p: Producto, varianteId: string, sonarAlGuardar = true) {
     const err = await guardar(p, varianteId, { sumar: 1 });
-    if (err) { sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
-    sonar('aceptado');
+    if (err) { if (sonarAlGuardar) sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
+    if (sonarAlGuardar) sonar('aceptado');
     const v = p.variantes.find(x => x.id === varianteId);
     setAviso({ tipo: 'ok', texto: `+1 ${p.nombre}${v && p.variantes.length > 1 ? ` (${etiquetaVariante(v)})` : ''}` });
   }
@@ -177,15 +179,74 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     tomarCodigo(resolverCodigoConteo(productos, t));
   }
 
-  function tomarCodigo(r: CodigoConteo) {
+  function tomarCodigo(r: CodigoConteo, sonarAlLeer = true) {
     setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
-    if (r.tipo === 'repetido') { sonar('advertencia'); return; }
+    if (r.tipo === 'repetido') { if (sonarAlLeer) sonar('advertencia'); return; }
     setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
-    if (r.tipo === 'falta_talla') { sonar('error'); setAviso({ tipo: 'error', texto: `${textoFaltaTalla(r.falta.talla)} No se sumó.` }); return; }
-    if (r.tipo === 'no_encontrado') { sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
-    if (r.tipo === 'servicio') { sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
-    if (!r.varianteId) { sonar('advertencia'); setElegir(r.producto); return; }
-    void sumarUno(r.producto, r.varianteId);
+    if (r.tipo === 'falta_talla') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `${textoFaltaTalla(r.falta.talla)} No se sumó.` }); return; }
+    if (r.tipo === 'no_encontrado') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
+    if (r.tipo === 'servicio') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
+    if (!r.varianteId) { if (sonarAlLeer) sonar('advertencia'); setElegir(r.producto); return; }
+    void sumarUno(r.producto, r.varianteId, sonarAlLeer);
+  }
+
+  async function resolverSeguido(texto: string) {
+    if (cargando) return { ok: false as const, error: 'Cargando inventario. Intenta de nuevo en un momento.' };
+    const r = resolverCodigoConteo(productos, texto);
+    if (r.tipo === 'no_encontrado') return { ok: false as const, error: `No existe ningún artículo con el código "${r.codigo}".` };
+    if (r.tipo === 'servicio') return { ok: false as const, error: `${r.producto.nombre} es un servicio: no se cuenta.` };
+    if (r.tipo === 'falta_talla') return { ok: false as const, error: `${textoFaltaTalla(r.falta.talla)} No se sumó.` };
+    if (r.tipo === 'repetido') {
+      const candidatos = r.opciones.filter(c => !c.producto.servicio);
+      const opciones = candidatos.flatMap(c => (c.varianteId
+        ? [c.producto.variantes.find(v => v.id === c.varianteId)].filter((v): v is Producto['variantes'][number] => !!v)
+        : c.producto.variantes
+      ).map(v => ({ id: JSON.stringify([c.producto.id, v.id]), nombre: `${c.producto.nombre} · ${etiquetaVariante(v)}` })));
+      if (!opciones.length) return { ok: false as const, error: 'Ese código corresponde a un servicio: no se cuenta.' };
+      const foto = await cargarMiniatura(candidatos[0].producto);
+      return {
+        ok: true as const,
+        nombre: 'Elige el artículo',
+        detalle: 'Elige la pieza o variante correcta.',
+        foto: fotoMostrable(foto),
+        variantes: opciones
+      };
+    }
+    const v = r.varianteId ? r.producto.variantes.find(x => x.id === r.varianteId) : null;
+    const foto = await cargarMiniatura(r.producto);
+    return {
+      ok: true as const,
+      nombre: r.producto.nombre,
+      detalle: v ? etiquetaVariante(v) : undefined,
+      foto: fotoMostrable(foto),
+      ...(!r.varianteId && r.producto.variantes.length > 1
+        ? { variantes: r.producto.variantes.map(x => ({ id: JSON.stringify([r.producto.id, x.id]), nombre: etiquetaVariante(x) })) }
+        : {})
+    };
+  }
+
+  function confirmarSeguido(texto: string, opcionId?: string) {
+    const r = resolverCodigoConteo(productos, texto);
+    if (r.tipo === 'repetido' && opcionId) {
+      let seleccion: [string, string] | null = null;
+      try {
+        const valor: unknown = JSON.parse(opcionId);
+        if (Array.isArray(valor) && valor.length === 2 && typeof valor[0] === 'string' && typeof valor[1] === 'string') seleccion = [valor[0], valor[1]];
+      } catch { /* el id solo se genera aquí y siempre es JSON */ }
+      const encontrada = seleccion && r.opciones.find(c => c.producto.id === seleccion![0] && (!c.varianteId || c.varianteId === seleccion[1]));
+      if (encontrada && seleccion) {
+        const varianteId = seleccion[1] || encontrada.varianteId;
+        if (varianteId) { void sumarUno(encontrada.producto, varianteId, false); return; }
+        tomarCodigo(elegidaParaConteo(encontrada), false);
+        return;
+      }
+    }
+    if (r.tipo === 'encontrado' && !r.varianteId && opcionId) {
+      const varianteId = r.producto.variantes.find(v => JSON.stringify([r.producto.id, v.id]) === opcionId)?.id;
+      if (varianteId) { void sumarUno(r.producto, varianteId, false); return; }
+    }
+    if (r.tipo === 'encontrado' && r.varianteId) { void sumarUno(r.producto, r.varianteId, false); return; }
+    tomarCodigo(r, false);
   }
 
   const aqui = conteos
@@ -211,6 +272,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         </select>
       </label>
       <form className="revision-escaner" data-sin-confirmar-guardar onSubmit={e => { e.preventDefault(); leer(); }}>
+        <BotonCamara titulo={`Contar en ${mueble.nombre}`} onCodigo={t => tomarCodigo(resolverCodigoConteo(productos, t))}
+          seguido={{ resolver: resolverSeguido, onConfirmar: confirmarSeguido }} />
         <input
           ref={entrada} value={texto} onChange={e => setTexto(e.target.value)} disabled={cargando || estado === 'terminada'}
           placeholder={cargando ? 'Cargando inventario…' : estado === 'terminada' ? 'Este mueble ya está terminado: reábrelo para seguir' : 'Escanea o escribe el código y Enter'}

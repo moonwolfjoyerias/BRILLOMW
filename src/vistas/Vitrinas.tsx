@@ -8,7 +8,7 @@ import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
-import { etiquetaVariante, textoCodigos, type Producto } from '../pagina/producto';
+import { etiquetaVariante, fotoMostrable, textoCodigos, type Producto } from '../pagina/producto';
 import { Miniatura } from './Miniatura';
 import { LUGARES, PlanoIso } from './PlanoIso';
 import { AccionesModal, MarcoModal } from './Modal';
@@ -26,6 +26,7 @@ import {
 } from '../ubicaciones/listaEscaneo';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { sonar } from '../caja/sonidos';
+import { cargarMiniatura } from '../pagina/fotosProducto';
 
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 const pz = (n: number) => `${n} pieza${n === 1 ? '' : 's'}`;
@@ -468,12 +469,27 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   }
   const elegir = (x: Producto) => { agregar(x, x.variantes.length === 1 ? x.variantes[0].id : ''); setQ(''); campo.current?.focus(); };
   /** Código de la cámara o del lector de mano (Enter en el campo). */
-  function escanear(texto: string) {
+  async function resolverSeguido(texto: string) {
+    const r = escanearParaAgregar(productos, texto, null);
+    if (r.tipo === 'no_encontrado') return { ok: false as const, error: TEXTO_NO_ENCONTRE };
+    const variante = r.producto.variantes.find(v => v.id === r.varianteId);
+    const foto = await cargarMiniatura(r.producto);
+    return {
+      ok: true as const,
+      nombre: r.producto.nombre,
+      detalle: variante ? etiquetaVariante(variante) : undefined,
+      foto: fotoMostrable(foto),
+      ...(!r.varianteId && r.producto.variantes.length > 1
+        ? { variantes: r.producto.variantes.map(v => ({ id: v.id, nombre: etiquetaVariante(v) })) }
+        : {})
+    };
+  }
+  function escanear(texto: string, varianteElegida?: string, sonarAlLeer = true) {
     const r = escanearParaAgregar(productos, texto, null);
     if (r.tipo === 'no_encontrado') { setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return; }
-    sonar('aceptado');
+    if (sonarAlLeer) sonar('aceptado');
     setQ('');
-    agregar(r.producto, r.varianteId);
+    agregar(r.producto, varianteElegida ?? r.varianteId);
   }
 
   const tot = totalesLista(lista);
@@ -526,7 +542,8 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       <div className="lista-vitrina-arriba">
         {/* La cámara va antes del campo: en tablet queda visible arriba del teclado. */}
         <div className="campo-escaneo">
-          <BotonCamara titulo={`Escanear para ${espacio.nombre}`} etiqueta="Escanear la etiqueta con la cámara" onCodigo={escanear} />
+          <BotonCamara titulo={`Escanear para ${espacio.nombre}`} etiqueta="Escanear la etiqueta con la cámara" onCodigo={escanear}
+            seguido={{ resolver: resolverSeguido, onConfirmar: (t, v) => escanear(t, v, false) }} />
           <input ref={campo} type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
