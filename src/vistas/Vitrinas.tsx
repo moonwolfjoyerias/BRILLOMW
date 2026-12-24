@@ -3,7 +3,7 @@
 // Nivel 2: interior del mueble (repisas con charolas/compartimentos, zona de
 // arriba y cajas de abajo). Nivel 3: panel del espacio con sus artículos,
 // conectados al inventario real (ver ubicaciones/modelo.ts).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -19,7 +19,11 @@ import {
   NOMBRE_LADO, conLados, nuevoId, piezasEnMueble, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
 import { editarPlano, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
-import { TEXTO_NO_ENCONTRE, escanearParaAgregar, sumarUna } from '../ubicaciones/escanear';
+import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
+import {
+  agregarALista, avisoSinUbicar, cambiarCantidad, elegirVarianteRenglon, guardarLista, guardarListaLocal, leerListaLocal, problemaLista,
+  quitarRenglon, textoTotales, totalesLista, type RenglonLista
+} from '../ubicaciones/listaEscaneo';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { sonar } from '../caja/sonidos';
 
@@ -412,100 +416,182 @@ function ElegirEspacio({ plano, valor, onCambio, excluir, conSinUbicar }: { plan
   );
 }
 
+/**
+ * "Agregar a {espacio}" como LISTA: cada escaneo (cámara o lector + Enter) o
+ * búsqueda por nombre agrega un renglón (o suma 1 al mismo producto y
+ * variante). Se guarda todo al final, renglón por renglón con moverPiezas (y
+ * moverStock si son piezas nuevas), igual que antes. La lista se queda en el
+ * aparato (por espacio) hasta guardarla o descartarla.
+ */
 function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo }: {
   espacio: Espacio; mueble: Mueble; productos: Producto[]; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void;
 }) {
+  const porId = useMemo(() => new Map(productos.map(x => [x.id, x])), [productos]);
   const [q, setQ] = useState('');
-  const [p, setP] = useState<Producto | null>(null);
-  const [varianteId, setVarianteId] = useState('');
-  const [ubicadas, setUbicadas] = useState<number | null>(null);
-  const [cantidad, setCantidad] = useState('1');
+  const [lista, setLista] = useState<RenglonLista[]>([]);
+  // Lista que quedó en este aparato: se ofrece seguir con ella (no se pisa mientras no se decida).
+  const [anterior, setAnterior] = useState<RenglonLista[] | null>(() => { const l = leerListaLocal(espacio.id); return l.length ? l : null; });
   const [entrada, setEntrada] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const guardandoRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  // Con una pieza elegida, el campo queda vacío para el siguiente escaneo; escribir busca otra.
+  const [resaltado, setResaltado] = useState<string | null>(null);
+  const [resumen, setResumen] = useState<{ guardados: string[]; fallidos: { nombre: string; error: string }[] } | null>(null);
+  const [ubicadas, setUbicadas] = useState<Record<string, number>>({});
+  const campo = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => { if (!anterior) guardarListaLocal(espacio.id, lista); }, [lista, anterior, espacio.id]);
+  useEffect(() => { if (!resaltado) return; const t = setTimeout(() => setResaltado(null), 1200); return () => clearTimeout(t); }, [resaltado]);
+  // Cuántas ya están ubicadas de cada variante de la lista (para "Hay N sin ubicar").
+  const llaves = [...new Set(lista.filter(r => r.varianteId).map(r => idUbicacion(r.productoId, r.varianteId)))].sort().join('|');
+  useEffect(() => {
+    let vivo = true;
+    for (const k of llaves ? llaves.split('|') : []) {
+      if (k in ubicadas) continue;
+      void getDoc(doc(db, COL_UBICACION, k)).then(sn => { if (vivo) setUbicadas(u => ({ ...u, [k]: sn.exists() ? totalUbicado(sn.data() as UbicacionPieza) : 0 })); }).catch(() => undefined);
+    }
+    return () => { vivo = false; };
+  }, [llaves]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const resultados = useMemo(() => {
     const t = normal(q);
     if (t.length < 2) return [];
     return productos.filter(x => !x.servicio && normal(`${x.nombre} ${x.nombreNoem} ${textoCodigos(x)}`).includes(t)).slice(0, 10);
   }, [q, productos]);
-  useEffect(() => {
-    if (!p || !varianteId) { setUbicadas(null); return; }
-    void getDoc(doc(db, COL_UBICACION, idUbicacion(p.id, varianteId))).then(s => setUbicadas(s.exists() ? totalUbicado(s.data() as UbicacionPieza) : 0));
-  }, [p, varianteId]);
-  const v = p?.variantes.find(x => x.id === varianteId);
-  const libres = v && ubicadas !== null ? Math.max(0, v.stock - ubicadas) : null;
-  const elegir = (x: Producto) => { setP(x); setQ(''); setAviso(null); setCantidad('1'); setVarianteId(x.variantes.length === 1 ? x.variantes[0].id : ''); };
+
+  const base = () => (anterior ? (setAnterior(null), anterior) : lista);
+  function agregar(producto: Producto, varianteId: string) {
+    const r = agregarALista(base(), { productoId: producto.id, varianteId, nombre: producto.nombre });
+    setLista(r.lista); setResaltado(r.clave); setResumen(null); setError(null);
+    setAviso(r.sumado ? `Otra igual: ${producto.nombre} (${r.lista[0].cantidad}).` : null);
+  }
+  const elegir = (x: Producto) => { agregar(x, x.variantes.length === 1 ? x.variantes[0].id : ''); setQ(''); campo.current?.focus(); };
   /** Código de la cámara o del lector de mano (Enter en el campo). */
   function escanear(texto: string) {
-    const r = escanearParaAgregar(productos, texto, p ? { productoId: p.id, varianteId } : null);
+    const r = escanearParaAgregar(productos, texto, null);
     if (r.tipo === 'no_encontrado') { setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return; }
     sonar('aceptado');
     setQ('');
-    if (r.tipo === 'sumar') {
-      const n = sumarUna(cantidad);
-      setCantidad(n); setVarianteId(r.varianteId); setAviso(`Otra igual: ${n} piezas.`);
+    agregar(r.producto, r.varianteId);
+  }
+
+  const tot = totalesLista(lista);
+  const sinUbicarDe = (r: RenglonLista) => {
+    const v = porId.get(r.productoId)?.variantes.find(x => x.id === r.varianteId);
+    const k = idUbicacion(r.productoId, r.varianteId);
+    return v && k in ubicadas ? Math.max(0, v.stock - ubicadas[k]) : null;
+  };
+  const cerrar = () => {
+    if (lista.length && !window.confirm(`Tienes ${pz(tot.piezas)} en la lista sin guardar. ¿Cerrar? La lista se queda en este aparato para seguir después.`)) return;
+    onCerrar();
+  };
+  const descartar = () => {
+    if (!window.confirm('¿Descartar la lista? Se borran los renglones sin guardar.')) return;
+    setLista([]); setResumen(null); setAviso(null); guardarListaLocal(espacio.id, []);
+  };
+
+  async function guardarTodo() {
+    if (guardandoRef.current) return; // nunca dos veces
+    const problema = problemaLista(lista);
+    if (problema) { setError(problema); return; }
+    guardandoRef.current = true; setEnviando(true); setError(null);
+    const conEntrada = entrada;
+    const r = await guardarLista(lista, async x => {
+      const prod = porId.get(x.productoId);
+      if (!prod) return { error: 'Ese artículo ya no está en el inventario.' };
+      if (conEntrada && !x.entradaHecha) {
+        // Piezas que llegaron: entran al inventario (con su permiso) y se ubican aquí.
+        const err = await moverStock(db, { productoId: prod.id, varianteId: x.varianteId, tipo: 'entrada', cambio: { sumar: x.cantidad }, nota: `Ubicadas en ${mueble.nombre} › ${espacio.nombre}` }, perfil, equipoActual());
+        if (err) return { error: err };
+      }
+      const err = await moverPiezas(db, { productoId: prod.id, varianteId: x.varianteId, de: null, a: espacio.id, cantidad: x.cantidad, nombre: prod.nombre }, perfil, equipoActual());
+      return { error: err, entradaHecha: conEntrada };
+    });
+    const etiqueta = (x: RenglonLista) => { const v = porId.get(x.productoId)?.variantes.find(y => y.id === x.varianteId); return `${x.cantidad} × ${x.nombre}${v && etiquetaVariante(v) !== 'Única' ? ` (${etiquetaVariante(v)})` : ''}`; };
+    setLista(r.restantes);
+    guardarListaLocal(espacio.id, r.restantes);
+    setUbicadas({});
+    guardandoRef.current = false; setEnviando(false);
+    if (!r.fallidos.length) {
+      onListo(`${pz(r.guardados.reduce((s, x) => s + x.cantidad, 0))} ${conEntrada ? 'entraron al inventario y ' : ''}quedaron en ${espacio.nombre}.`);
       return;
     }
-    setP(r.producto); setVarianteId(r.varianteId); setCantidad('1'); setAviso(null);
+    setResumen({ guardados: r.guardados.map(etiqueta), fallidos: r.fallidos.map(f => ({ nombre: etiqueta(f.renglon), error: f.error })) });
   }
+
   return (
-    <MarcoModal titulo={`Agregar a ${espacio.nombre}`} onCerrar={onCerrar} enviando={enviando}
-      onEnviar={async e => {
-        e.preventDefault();
-        if (!p || !v) return setError('Elige el artículo y su variante.');
-        const n = Number(cantidad);
-        if (!Number.isInteger(n) || n < 1) return setError('Escribe cuántas piezas (1 o más).');
-        setEnviando(true); setError(null);
-        if (entrada) {
-          // Piezas que llegaron: entran al inventario (con su permiso) y se ubican aquí.
-          const err = await moverStock(db, { productoId: p.id, varianteId: v.id, tipo: 'entrada', cambio: { sumar: n }, nota: `Ubicadas en ${mueble.nombre} › ${espacio.nombre}` }, perfil, equipoActual());
-          if (err) { setEnviando(false); return setError(err); }
-        }
-        const err = await moverPiezas(db, { productoId: p.id, varianteId: v.id, de: null, a: espacio.id, cantidad: n, nombre: p.nombre }, perfil, equipoActual());
-        setEnviando(false);
-        if (err) return setError(err);
-        onListo(`${n} × ${p.nombre} ${entrada ? 'entraron al inventario y ' : ''}quedaron en ${espacio.nombre}.`);
-      }}>
-      {/* La cámara va antes del campo: en tablet queda visible arriba del teclado. */}
-      <div className="campo"><span>Artículo</span>
+    <MarcoModal titulo={`Agregar a ${espacio.nombre}`} onCerrar={cerrar} enviando={enviando} sinConfirmar sinConfirmarGuardar clase="modal-lista-vitrina"
+      onEnviar={e => { e.preventDefault(); void guardarTodo(); }}>
+      <div className="lista-vitrina-arriba">
+        {/* La cámara va antes del campo: en tablet queda visible arriba del teclado. */}
         <div className="campo-escaneo">
           <BotonCamara titulo={`Escanear para ${espacio.nombre}`} etiqueta="Escanear la etiqueta con la cámara" onCodigo={escanear} />
-          <input type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
+          <input ref={campo} type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
         </div>
+        {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
+        {resultados.length > 0 && (
+          <ul className="resultados-donde">
+            {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
+          </ul>
+        )}
+        {anterior && (
+          <div className="lista-anterior" role="status">
+            <span>Quedó una lista sin guardar en este aparato.</span>
+            <button type="button" className="btn mini primario" onClick={() => { setLista(anterior); setAnterior(null); }}>Seguir con la lista anterior ({pz(totalesLista(anterior).piezas)})</button>
+            <button type="button" className="btn mini" onClick={() => { setAnterior(null); guardarListaLocal(espacio.id, []); }}>Empezar de nuevo</button>
+          </div>
+        )}
+        <div className="lista-vitrina-totales">
+          <strong>{textoTotales(tot)}</strong>
+          {lista.length > 0 && <button type="button" className="btn mini" onClick={descartar}>Descartar lista</button>}
+        </div>
       </div>
-      {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
-      {resultados.length > 0 && (
-        <ul className="resultados-donde">
-          {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
-        </ul>
-      )}
-      {p && (
-        <>
-          <div className="articulo-elegido"><Miniatura producto={p} className="mini-vit" /> <span><strong>{p.nombre}</strong> <span className="muted small">{p.codigo}</span></span></div>
-          {p.variantes.length > 1 && (
-            <label className="campo"><span>Variante</span>
-              <select value={varianteId} onChange={e => setVarianteId(e.target.value)}>
-                <option value="">Elige…</option>
-                {p.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)} · existencia {x.stock}</option>)}
-              </select>
-            </label>
-          )}
-          {v && libres !== null && <p className="small">Existencia: <strong>{v.stock}</strong> · ya ubicadas: {ubicadas} · <strong>sin ubicar: {libres}</strong></p>}
-          <label className="campo"><span>Piezas</span><input type="number" min={1} inputMode="numeric" value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
-          {puedeMoverStock(perfil) && (
-            <label className="check"><input type="checkbox" checked={entrada} onChange={e => setEntrada(e.target.checked)} /> Son piezas nuevas que llegaron: registrar la entrada al inventario</label>
-          )}
-        </>
-      )}
-      {error && <p className="error" role="alert">{error}</p>}
-      <AccionesModal>
-        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
-        <button type="submit" className="btn primario" disabled={enviando || !v}>{enviando ? 'Guardando…' : 'Agregar aquí'}</button>
-      </AccionesModal>
+      <ul className="lista-vitrina-renglones" aria-label="Piezas por agregar">
+        {!lista.length && <li className="muted small vacia">Escanea las etiquetas: cada pieza se agrega aquí. La misma otra vez suma 1.</li>}
+        {lista.map(r => {
+          const prod = porId.get(r.productoId);
+          const v = prod?.variantes.find(x => x.id === r.varianteId);
+          const avisoR = avisoSinUbicar(lista, r.clave, sinUbicarDe(r), entrada);
+          return (
+            <li key={r.clave} className={`renglon-vitrina${resaltado === r.clave ? ' resaltado' : ''}${!r.varianteId ? ' falta-variante' : ''}`}>
+              {prod ? <Miniatura producto={prod} className="mini-vit" /> : <span className="mini-vit" />}
+              <div className="renglon-vitrina-datos">
+                <strong>{r.nombre}</strong>
+                {prod && prod.variantes.length > 1 ? (
+                  <select aria-label={`Variante de ${r.nombre}`} value={r.varianteId} onChange={e => setLista(l => elegirVarianteRenglon(l, r.clave, e.target.value))}>
+                    <option value="">Elige la variante…</option>
+                    {prod.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)} · existencia {x.stock}</option>)}
+                  </select>
+                ) : <span className="muted small">{v ? etiquetaVariante(v) : ''}</span>}
+                {avisoR && <span className="aviso-sin-ubicar small" role="status">{avisoR}</span>}
+              </div>
+              <div className="renglon-vitrina-cantidad" role="group" aria-label={`Cantidad de ${r.nombre}`}>
+                <button type="button" className="btn mini" aria-label="Una menos" disabled={r.cantidad <= 1} onClick={() => setLista(l => cambiarCantidad(l, r.clave, -1))}>−</button>
+                <strong aria-live="polite">{r.cantidad}</strong>
+                <button type="button" className="btn mini" aria-label="Una más" onClick={() => setLista(l => cambiarCantidad(l, r.clave, +1))}>+</button>
+              </div>
+              <button type="button" className="btn mini" onClick={() => setLista(l => quitarRenglon(l, r.clave))} aria-label={`Quitar ${r.nombre}`}>Quitar</button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="lista-vitrina-pie">
+        {resumen && (
+          <div className="resumen-guardado" role="alert">
+            {resumen.guardados.length > 0 && <p className="aviso-ok small">Se guardaron: {resumen.guardados.join(', ')}.</p>}
+            <p className="error small">No se guardaron (siguen en la lista para reintentar):</p>
+            <ul className="small">{resumen.fallidos.map((f, i) => <li key={i}><strong>{f.nombre}</strong>: {f.error}</li>)}</ul>
+          </div>
+        )}
+        {error && <p className="error" role="alert">{error}</p>}
+        {puedeMoverStock(perfil) && (
+          <label className="check"><input type="checkbox" checked={entrada} onChange={e => setEntrada(e.target.checked)} /> Son piezas nuevas que llegaron: registrar la entrada al inventario (toda la lista)</label>
+        )}
+        <button type="submit" className="btn primario ancho" disabled={enviando || !lista.length}>{enviando ? 'Guardando…' : resumen ? `Reintentar (${pz(tot.piezas)})` : `Guardar todo en ${espacio.nombre}`}</button>
+      </div>
     </MarcoModal>
   );
 }
