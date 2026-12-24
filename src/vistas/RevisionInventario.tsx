@@ -50,7 +50,7 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
   return (
     <>
       <button className="btn primario" onClick={() => void empezar()} disabled={iniciando}>
-        {iniciando ? 'Abriendo…' : revision ? textoContinuar(plano, revision) : 'Revisión de inventario'}
+        {iniciando ? 'Abriendo…' : revision ? textoContinuar(plano, revision) : 'Revisión del inventario'}
       </button>
       <button className="btn" onClick={() => setAnteriores(true)}>Revisiones anteriores</button>
       {error && <span className="error small" role="alert">{error}</span>}

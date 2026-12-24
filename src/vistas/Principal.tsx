@@ -4,8 +4,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { PantallaPersonal, QuienHace } from './QuienHace';
 import { esCuentaCompartida } from '../sesion/actor';
 import { escucharSaldoCuenta } from '../venta/saldoCuenta';
-import { AvisoIndice, BotonesIndice, useRevisionDiaria } from './IndiceCatalogo';
-import { puedeMoverStock } from '../stock/acciones';
+import { AvisoIndice, BotonResolverProblemas, herramientasDe, useRevisionDiaria } from './IndiceCatalogo';
+import { botonesInventario } from './botonesInventario';
 import { claveFotoInterna, useFotoPerfil } from '../personas/fotos';
 import { Campana } from './Campana';
 import { useConfiguracion } from '../config/configuracion';
@@ -151,10 +151,12 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
           <p className="muted">Todas las piezas a la venta y su existencia por variante, con entradas, ajustes e historial.</p>
         </div>
         <div className="acciones-encabezado">
-          <BotonRevisionInventario perfil={perfil} />
-          {puedeMoverStock(perfil) && <BotonImportarAronium perfil={perfil} />}
-          {perfil.rol !== 'staff' && <BotonRegresarInventario perfil={perfil} />}
-          <BotonesIndice perfil={perfil} />
+          {/* A la vista: revisión, regresar, carga masiva; lo demás en "Resolver problemas de inventario". */}
+          {botonesInventario(perfil, herramientasDe(perfil).length > 0).map(b =>
+            b === 'revision' ? <BotonRevisionInventario key={b} perfil={perfil} />
+              : b === 'regresar' ? <BotonRegresarInventario key={b} perfil={perfil} />
+                : b === 'carga' ? <BotonImportarAronium key={b} perfil={perfil} />
+                  : <BotonResolverProblemas key={b} perfil={perfil} />)}
         </div>
       </div>
       {opciones.length > 1 && (

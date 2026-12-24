@@ -2718,3 +2718,12 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .campo-escaneo .boton-camara { flex: none; min-height: 44px; min-width: 44px; }
 .donde-esta .campo-escaneo input { width: auto; }
 .articulo-elegido { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--mw-border); border-radius: 8px; background: var(--fondo-suave); margin: 6px 0; }
+
+/* Inventario → "Resolver problemas de inventario": un botón por herramienta con su explicación. */
+.herramientas-inventario { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.herramientas-inventario li { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 12px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--mw-border); }
+.herramientas-inventario li:last-child { border-bottom: 0; }
+.herramientas-inventario .btn { width: 100%; min-height: 44px; }
+@media (max-width: 640px) {
+  .herramientas-inventario li { grid-template-columns: 1fr; gap: 4px; }
+}
