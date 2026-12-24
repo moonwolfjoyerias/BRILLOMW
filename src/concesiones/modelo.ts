@@ -79,6 +79,8 @@ export interface AbonoTurno {
    */
   personaId?: string;
   reparto?: RepartoPago[];
+  /** "¿Esta venta es de otra emprendedora?": a quién le contó como compra (solo informativo; el dinero ya está en monto). */
+  ventaDe?: { personaId: string; personaNombre: string; monto: number }[];
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;

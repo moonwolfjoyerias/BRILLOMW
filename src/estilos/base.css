@@ -2675,3 +2675,24 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 @media (prefers-reduced-motion: reduce) { .regreso-piezas > li.resaltada { transition: none; } }
 .regreso-piezas .chip.mixto { background: var(--mw-lilac-soft); color: var(--mw-purple-dark); }
 .ya-en-inventario { margin: 10px 0 4px; }
+
+/* "¿Esta venta es de otra emprendedora?" (abonos a concesión) */
+.seccion-reventa { border: 1px solid var(--mw-border); border-radius: 8px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 8px; }
+.seccion-reventa .check-reventa { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+.renglon-reventa { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: start; }
+.renglon-reventa .monto-reventa { min-height: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+.buscar-emprendedora { position: relative; min-width: 0; }
+.buscar-emprendedora input { width: 100%; min-height: 44px; }
+.buscar-emprendedora-lista { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px; list-style: none;
+  background: var(--surface); border: 1px solid var(--mw-border); border-radius: 8px; box-shadow: 0 6px 18px var(--sombra); max-height: 240px; overflow: auto; }
+.buscar-emprendedora-lista button { width: 100%; text-align: left; background: none; border: 0; padding: 8px; min-height: 44px; border-radius: 6px; cursor: pointer; font: inherit; color: inherit; }
+.buscar-emprendedora-lista button:hover, .buscar-emprendedora-lista button:focus-visible { background: var(--mw-lilac-soft); }
+.buscar-emprendedora-lista .sin-resultado { padding: 8px; }
+.abonos-titular .historial li { display: grid; gap: 6px; }
+.abonos-titular .historial li > .btn { justify-self: start; }
+.abonos-ficha { margin-top: 8px; }
+.abonos-ficha summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--acento); }
+@media (max-width: 640px) {
+  .renglon-reventa { grid-template-columns: minmax(0, 1fr) 100px; }
+  .renglon-reventa > .btn { grid-column: 1 / -1; justify-self: end; }
+}

@@ -182,6 +182,19 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
   );
 }
 
+/** "Venta de: Fulana $X, Mengana $Y" (abono que cuenta como compra de otras emprendedoras). */
+function VentaDe({ rs }: { rs?: { personaNombre: string; monto: number }[] }) {
+  if (!rs?.length) return null;
+  return (
+    <>
+      <div className="t-linea" />
+      <div className="t-fuerte">Venta de:</div>
+      {rs.map((r, i) => <Fila key={i} izq={r.personaNombre} der={MXN.format(r.monto)} />)}
+      <div className="t-chico">Cuenta como compra de cada una.</div>
+    </>
+  );
+}
+
 /** Ticket de "Recibir pago" a nombre de la persona (un folio, repartido en sus concesiones). */
 export function TicketPagoPersona({ t, ancho = 80 }: { t: import('../concesiones/acciones').TicketPagoPersona; ancho?: AnchoTicket }) {
   return (
@@ -207,9 +220,10 @@ export function TicketPagoPersona({ t, ancho = 80 }: { t: import('../concesiones
       <div className="t-linea" />
       <Fila izq={t.deudaQueda > 0 ? 'DEUDA QUE QUEDA:' : 'DEUDA:'} der={MXN.format(t.deudaQueda)} fuerte />
       {t.deudaQueda <= 0 && <div className="t-centro t-fuerte">¡CONCESIONES PAGADAS!</div>}
+      <VentaDe rs={t.ventaDe} />
       <div className="t-espacio" />
       <div className="t-chico">Recibió: {t.por}</div>
-      <div className="t-chico">Un abono no cuenta como compra (Plan MW, comisiones ni rangos).</div>
+      <div className="t-chico">{t.ventaDe?.length ? `No cuenta como compra de ${t.personaNombre}.` : 'Un abono no cuenta como compra (Plan MW, comisiones ni rangos).'}</div>
       <div className="t-espacio" />
       <div className="t-centro">
         <CodigoQR texto={t.folioAbono} />
@@ -238,9 +252,10 @@ export function TicketAbono({ t, ancho = 80 }: { t: import('../concesiones/accio
       <div className="t-linea" />
       <Fila izq={t.liquidada ? 'SALDO:' : 'SALDO QUE QUEDA:'} der={MXN.format(t.saldoQueda)} fuerte />
       {t.liquidada && <div className="t-centro t-fuerte">¡CONCESIÓN PAGADA!</div>}
+      <VentaDe rs={t.ventaDe} />
       <div className="t-espacio" />
       <div className="t-chico">Recibió: {t.por}</div>
-      <div className="t-chico">Un abono no cuenta como compra (Plan MW, comisiones ni rangos).</div>
+      <div className="t-chico">{t.ventaDe?.length ? `No cuenta como compra de ${t.personaNombre}.` : 'Un abono no cuenta como compra (Plan MW, comisiones ni rangos).'}</div>
       <div className="t-espacio" />
       <div className="t-centro">
         <CodigoQR texto={t.folioAbono} />

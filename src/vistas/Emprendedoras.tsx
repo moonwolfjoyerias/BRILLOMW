@@ -485,7 +485,7 @@ function Perfil({ p, personas, financiero, rango, ventanas, perfil, onCerrar }: 
             <dt>Líder actual</dt><dd>{lider ? nombreCompletoPersona(lider) : 'Sin líder asignada'}</dd>
             <dt>Tipo de cuenta</dt><dd>{esLider ? 'Líder' : 'Emprendedora'}</dd>
           </dl>
-          <FichaConcesiones personaId={p.id} />
+          <FichaConcesiones personaId={p.id} perfil={perfil} nombre={nombreCompletoPersona(p)} />
           {esLider && (
             <>
               <h3>Datos bancarios</h3>
