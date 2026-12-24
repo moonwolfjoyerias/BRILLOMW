@@ -13,6 +13,7 @@ import { useCatalogo } from '../pagina/useCatalogo';
 import { coincidenciasPorCodigo, etiquetaVariante, fotoMostrable } from '../pagina/producto';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { cargarMiniatura } from '../pagina/fotosProducto';
+import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import { sonar } from '../caja/sonidos';
 import {
@@ -116,12 +117,32 @@ export function RegresoPiezasConcesion({ c, perfil, onCerrar, onListo }: { c: Co
       || (r.varianteId ? opciones.find(o => o.id === r.varianteId)?.etiqueta : '')
       || (r.varianteId ? etiquetaVariante(producto?.variantes.find(v => v.id === r.varianteId) ?? { color: '', talla: '' }) : '');
     const foto = producto ? await cargarMiniatura(producto) : '';
+    const varianteProducto = producto?.variantes.find(v => v.id === r.varianteId);
+    const corregirExistencia = varianteProducto && varianteProducto.stock === 0 && puedeMoverStock(perfil) ? {
+      stock: varianteProducto.stock,
+      guardar: (cantidad: number) => moverStock(db, {
+        productoId: producto!.id, varianteId: varianteProducto.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+        motivo: 'Conteo físico', nota: 'Corrección desde devolución de concesión seguida'
+      }, perfil, equipoActual())
+    } : undefined;
+    const variantesSeguida = necesitaVariante ? opciones.map(o => {
+      const varianteOpcion = producto?.variantes.find(v => v.id === o.id);
+      const accion = varianteOpcion?.stock === 0 && puedeMoverStock(perfil) ? {
+        stock: varianteOpcion.stock,
+        guardar: (cantidad: number) => moverStock(db, {
+          productoId: producto!.id, varianteId: varianteOpcion.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+          motivo: 'Conteo físico', nota: 'Corrección desde devolución de concesión seguida'
+        }, perfil, equipoActual())
+      } : undefined;
+      return { id: o.id, nombre: o.etiqueta, stock: varianteOpcion?.stock ?? 0, ...(accion ? { corregirExistencia: accion } : {}) };
+    }) : undefined;
     return {
       ok: true as const,
       nombre: pieza.nombre,
       detalle: variante || undefined,
       foto: fotoMostrable(foto),
-      ...(necesitaVariante ? { variantes: opciones.map(o => ({ id: o.id, nombre: o.etiqueta })) } : {})
+      ...(corregirExistencia ? { corregirExistencia } : {}),
+      ...(variantesSeguida ? { variantes: variantesSeguida } : {})
     };
   }
 

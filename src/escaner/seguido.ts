@@ -1,6 +1,10 @@
 const TIEMPO_SIN_VER_MS = 1000;
 export const TIEMPO_ERROR_SEGUIDO_MS = 1500;
 
+export function validarExistenciaCorregida(valor: number): string | null {
+  return Number.isInteger(valor) && valor >= 0 ? null : 'Escribe una existencia entera, 0 o más.';
+}
+
 /** Controla la pausa de confirmación y evita volver a contar etiquetas sostenidas frente a la cámara. */
 export class ControlEscaneoSeguido {
   private pendiente: string | null = null;

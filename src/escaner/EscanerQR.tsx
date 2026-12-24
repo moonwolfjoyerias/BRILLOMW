@@ -5,12 +5,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sonar } from '../caja/sonidos';
-import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS } from './seguido';
+import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS, validarExistenciaCorregida } from './seguido';
 
 type Leer = (video: HTMLVideoElement) => Promise<string | null>;
-type VarianteSeguida = { id: string; nombre: string };
+export type CorreccionExistenciaSeguida = {
+  stock: number;
+  guardar: (cantidad: number) => Promise<string | null>;
+};
+type VarianteSeguida = { id: string; nombre: string; stock?: number; corregirExistencia?: CorreccionExistenciaSeguida };
 export type ResultadoSeguido =
-  | { ok: true; nombre: string; detalle?: string; foto?: string; variantes?: VarianteSeguida[] }
+  | { ok: true; nombre: string; detalle?: string; foto?: string; variantes?: VarianteSeguida[]; corregirExistencia?: CorreccionExistenciaSeguida }
   | { ok: false; error: string };
 export interface ModoSeguido {
   resolver: (texto: string) => ResultadoSeguido | Promise<ResultadoSeguido>;
@@ -72,6 +76,10 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
   const [listo, setListo] = useState(false);
   const [confirmacion, setConfirmacion] = useState<{ codigo: string; resultado: ResultadoSeguido } | null>(null);
   const [escaneadas, setEscaneadas] = useState(0);
+  const [correccion, setCorreccion] = useState<{ codigo: string; varianteId?: string; accion: CorreccionExistenciaSeguida } | null>(null);
+  const [cantidadCorreccion, setCantidadCorreccion] = useState('1');
+  const [errorCorreccion, setErrorCorreccion] = useState<string | null>(null);
+  const [guardandoCorreccion, setGuardandoCorreccion] = useState(false);
   const alCodigo = useRef(onCodigo);
   alCodigo.current = onCodigo;
   const modoSeguido = useRef(seguido);
@@ -197,6 +205,43 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
     setConfirmacion(null);
   }
 
+  function abrirCorreccion(codigo: string, accion: CorreccionExistenciaSeguida, varianteId?: string) {
+    setCantidadCorreccion(String(Math.max(1, accion.stock + 1)));
+    setErrorCorreccion(null);
+    setCorreccion({ codigo, varianteId, accion });
+  }
+
+  async function guardarCorreccion() {
+    if (!correccion) return;
+    const cantidad = Number(cantidadCorreccion);
+    const invalid = validarExistenciaCorregida(cantidad);
+    if (invalid) {
+      setErrorCorreccion(invalid);
+      return;
+    }
+    setGuardandoCorreccion(true);
+    setErrorCorreccion(null);
+    const err = await correccion.accion.guardar(cantidad);
+    setGuardandoCorreccion(false);
+    if (err) { setErrorCorreccion(err); return; }
+    setConfirmacion(actual => actual?.codigo === correccion.codigo && actual.resultado.ok
+      ? {
+          ...actual,
+          resultado: {
+            ...actual.resultado,
+            corregirExistencia: actual.resultado.corregirExistencia ? { ...actual.resultado.corregirExistencia, stock: cantidad } : undefined,
+            detalle: `${actual.resultado.detalle ? `${actual.resultado.detalle} · ` : ''}Existencia corregida a ${cantidad}`,
+            variantes: correccion.varianteId ? actual.resultado.variantes?.map(v => v.id === correccion.varianteId
+              ? { ...v, stock: cantidad, corregirExistencia: undefined }
+              : v) : actual.resultado.variantes
+          }
+        }
+      : actual);
+    setCorreccion(null);
+  }
+
+  const accionExistencia = confirmacion?.resultado.ok ? confirmacion.resultado.corregirExistencia : undefined;
+
   return createPortal(
     <div className="modal-fondo escaner-fondo">
       <div className="modal escaner" role="dialog" aria-modal="true" aria-label={titulo}>
@@ -230,13 +275,40 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
                       {confirmacion.resultado.variantes?.length ? (
                         <div className="escaner-seguido-opciones">
                           {confirmacion.resultado.variantes.map(v => (
-                            <button type="button" className="btn primario" key={v.id} onClick={() => continuar(confirmacion.codigo, v.id)}>{v.nombre}</button>
+                            <button type="button" className="btn primario" key={v.id} onClick={() => v.stock === 0 && v.corregirExistencia
+                              ? abrirCorreccion(confirmacion.codigo, v.corregirExistencia, v.id)
+                              : continuar(confirmacion.codigo, v.id)}>
+                              {v.nombre}{v.stock === 0 ? ' · Existencia 0' : ''}
+                            </button>
                           ))}
                         </div>
                       ) : (
-                        <div className="escaner-seguido-acciones">
-                          <button type="button" className="btn primario" onClick={() => continuar(confirmacion.codigo)}>Sí</button>
-                          <button type="button" className="btn" onClick={() => rechazar(confirmacion.codigo)}>No</button>
+                        <>
+                          {accionExistencia?.stock === 0 && (
+                            <button type="button" className="btn" onClick={() => abrirCorreccion(confirmacion.codigo, accionExistencia)}>
+                              Corregir existencia (actual 0)
+                            </button>
+                          )}
+                          {accionExistencia && accionExistencia.stock > 0 && (
+                            <span className="escaner-seguido-corregida">Existencia corregida: {accionExistencia.stock}</span>
+                          )}
+                          <div className="escaner-seguido-acciones">
+                            <button type="button" className="btn primario" onClick={() => continuar(confirmacion.codigo)}>Sí</button>
+                            <button type="button" className="btn" onClick={() => rechazar(confirmacion.codigo)}>No</button>
+                          </div>
+                        </>
+                      )}
+                      {correccion?.codigo === confirmacion.codigo && (
+                        <div className="escaner-seguido-correccion">
+                          <label>
+                            <span>Piezas que hay</span>
+                            <input type="number" min={0} inputMode="numeric" value={cantidadCorreccion} onChange={e => setCantidadCorreccion(e.target.value)} autoFocus />
+                          </label>
+                          {errorCorreccion && <p className="error" role="alert">{errorCorreccion}</p>}
+                          <button type="button" className="btn primario" disabled={guardandoCorreccion} onClick={() => void guardarCorreccion()}>
+                            {guardandoCorreccion ? 'Guardando…' : 'Guardar existencia'}
+                          </button>
+                          <button type="button" className="btn" disabled={guardandoCorreccion} onClick={() => setCorreccion(null)}>Cancelar</button>
                         </div>
                       )}
                     </>

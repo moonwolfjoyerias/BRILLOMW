@@ -20,6 +20,7 @@ import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { cargarMiniatura } from '../pagina/fotosProducto';
+import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
@@ -201,7 +202,18 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       const opciones = candidatos.flatMap(c => (c.varianteId
         ? [c.producto.variantes.find(v => v.id === c.varianteId)].filter((v): v is Producto['variantes'][number] => !!v)
         : c.producto.variantes
-      ).map(v => ({ id: JSON.stringify([c.producto.id, v.id]), nombre: `${c.producto.nombre} · ${etiquetaVariante(v)}` })));
+      ).map(v => ({
+        id: JSON.stringify([c.producto.id, v.id]),
+        nombre: `${c.producto.nombre} · ${etiquetaVariante(v)}`,
+        stock: v.stock,
+        ...(puedeMoverStock(perfil) && v.stock === 0 ? { corregirExistencia: {
+          stock: v.stock,
+          guardar: (cantidad: number) => moverStock(db, {
+            productoId: c.producto.id, varianteId: v.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+            motivo: 'Conteo físico', nota: 'Corrección desde revisión seguida'
+          }, perfil, equipoActual())
+        } } : {})
+      })));
       if (!opciones.length) return { ok: false as const, error: 'Ese código corresponde a un servicio: no se cuenta.' };
       const foto = await cargarMiniatura(candidatos[0].producto);
       return {
@@ -214,13 +226,32 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     }
     const v = r.varianteId ? r.producto.variantes.find(x => x.id === r.varianteId) : null;
     const foto = await cargarMiniatura(r.producto);
+    const corregirExistencia = v && v.stock === 0 && puedeMoverStock(perfil) ? {
+      stock: v.stock,
+      guardar: (cantidad: number) => moverStock(db, {
+        productoId: r.producto.id, varianteId: v.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+        motivo: 'Conteo físico', nota: 'Corrección desde revisión seguida'
+      }, perfil, equipoActual())
+    } : undefined;
     return {
       ok: true as const,
       nombre: r.producto.nombre,
       detalle: v ? etiquetaVariante(v) : undefined,
       foto: fotoMostrable(foto),
+      ...(corregirExistencia ? { corregirExistencia } : {}),
       ...(!r.varianteId && r.producto.variantes.length > 1
-        ? { variantes: r.producto.variantes.map(x => ({ id: JSON.stringify([r.producto.id, x.id]), nombre: etiquetaVariante(x) })) }
+        ? { variantes: r.producto.variantes.map(x => ({
+            id: JSON.stringify([r.producto.id, x.id]),
+            nombre: etiquetaVariante(x),
+            stock: x.stock,
+            ...(puedeMoverStock(perfil) && x.stock === 0 ? { corregirExistencia: {
+              stock: x.stock,
+              guardar: (cantidad: number) => moverStock(db, {
+                productoId: r.producto.id, varianteId: x.id, tipo: 'ajuste', cambio: { fijar: cantidad },
+                motivo: 'Conteo físico', nota: 'Corrección desde revisión seguida'
+              }, perfil, equipoActual())
+            } } : {})
+          })) }
         : {})
     };
   }

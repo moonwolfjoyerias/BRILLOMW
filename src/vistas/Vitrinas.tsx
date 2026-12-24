@@ -474,13 +474,30 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     if (r.tipo === 'no_encontrado') return { ok: false as const, error: TEXTO_NO_ENCONTRE };
     const variante = r.producto.variantes.find(v => v.id === r.varianteId);
     const foto = await cargarMiniatura(r.producto);
+    const accionStock = (varianteId: string) => {
+      const actual = r.producto.variantes.find(v => v.id === varianteId);
+      if (!puedeMoverStock(perfil) || actual?.stock !== 0) return undefined;
+      return {
+        stock: actual.stock,
+        guardar: (cantidad: number) => moverStock(db, {
+          productoId: r.producto.id, varianteId, tipo: 'ajuste', cambio: { fijar: cantidad },
+          motivo: 'Conteo físico', nota: 'Corrección desde escaneo seguido'
+        }, perfil, equipoActual())
+      };
+    };
     return {
       ok: true as const,
       nombre: r.producto.nombre,
       detalle: variante ? etiquetaVariante(variante) : undefined,
       foto: fotoMostrable(foto),
+      ...(variante?.stock === 0 ? { corregirExistencia: accionStock(variante.id) } : {}),
       ...(!r.varianteId && r.producto.variantes.length > 1
-        ? { variantes: r.producto.variantes.map(v => ({ id: v.id, nombre: etiquetaVariante(v) })) }
+        ? { variantes: r.producto.variantes.map(v => ({
+            id: v.id,
+            nombre: etiquetaVariante(v),
+            stock: v.stock,
+            corregirExistencia: accionStock(v.id)
+          })) }
         : {})
     };
   }
