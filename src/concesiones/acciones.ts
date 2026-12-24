@@ -12,8 +12,54 @@ import {
   problemaAbono, problemaPagoPersona, repartirPago,
   type AbonoConcesion, type AbonoTurno, type Concesion, type ConcesionAnterior, type DevolucionConcesion, type RepartoPago, type VentaConConcesion
 } from './modelo';
+import {
+  COL_REVENTA_ABONOS, compraDeReventa, idCompraReventa, problemaReventa, renglonesLlenos, sumaReventa,
+  type AbonoDeTitular, type OrigenConcesion, type RenglonReventa, type ReventaAbono
+} from './reventa';
+import { COL_COMPRAS } from '../compras/modelo';
+import { avisarCompra } from '../compras/avisoCompra';
+import type { Transaction } from '../datos/firestore';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// ------------------------------------------------------------ "¿Esta venta es de otra emprendedora?"
+
+class ErrorReventa extends Error {}
+
+/** Lee (dentro de la transacción, antes de escribir) a las e/l de los renglones: tienen que existir y estar activas. */
+async function leerPersonasReventa(tx: Transaction, db: Firestore, rs: RenglonReventa[]): Promise<RenglonReventa[]> {
+  const out: RenglonReventa[] = [];
+  for (const r of rs) {
+    const s = await tx.get(doc(db, 'personas', r.personaId));
+    if (!s.exists() || String(s.data().estado ?? 'activa') !== 'activa') throw new ErrorReventa(`${r.personaNombre || 'Esa emprendedora'} no está activa. Primero dala de alta en Emprendedoras.`);
+    const d = s.data();
+    const nombre = [d.nombre, d.apellidos].filter(Boolean).join(' ').trim() || r.personaNombre;
+    out.push({ personaId: r.personaId, personaNombre: nombre, monto: r.monto });
+  }
+  return out;
+}
+
+/** Escribe las compras de las e/l, el registro del abono (lo asignado) y su Actividad. Va DESPUÉS de todas las lecturas. */
+function escribirReventa(tx: Transaction, db: Firestore, d: {
+  rs: RenglonReventa[]; origen: OrigenConcesion; fechaAbono: string; montoAbono: number; antes: ReventaAbono | null; perfil: PerfilUsuario; equipo: string; accion: string;
+}) {
+  const en = new Date();
+  for (const r of d.rs) tx.set(doc(db, COL_COMPRAS, idCompraReventa(d.origen.folioAbono, r.personaId)), compraDeReventa(r, { origen: d.origen, fechaAbono: d.fechaAbono, por: d.perfil.nombre, porRol: d.perfil.rol, en: en.toISOString() }));
+  const registro: ReventaAbono = {
+    folioAbono: d.origen.folioAbono, titularId: d.origen.titularId, titularNombre: d.origen.titularNombre, monto: d.montoAbono,
+    asignado: r2((d.antes?.asignado ?? 0) + sumaReventa(d.rs)),
+    renglones: [...(d.antes?.renglones ?? []), ...d.rs.map(r => ({ ...r, en: en.toISOString(), por: d.perfil.nombre }))],
+    foliosVenta: d.origen.foliosVenta, concesionIds: d.origen.concesionIds, fecha: d.fechaAbono
+  };
+  tx.set(doc(db, COL_REVENTA_ABONOS, d.origen.folioAbono), registro);
+  const lista = d.rs.map(r => `${r.personaNombre} ${pesos(r.monto)}`).join(', ');
+  const reg = nuevoRegistroActividad(d.perfil, 'caja', d.accion, conOrigen(
+    `Abono ${d.origen.folioAbono} de la concesión de ${d.origen.titularNombre} (venta ${d.origen.foliosVenta.join(', ')}): cuenta como compra de ${lista}. No cuenta para ${d.origen.titularNombre}.`, d.equipo), d.equipo, en);
+  tx.set(doc(db, 'auditoria', reg.id), reg);
+}
+
+/** Después de guardar: recalcula puntos y Plan MW de cada e/l (igual que una venta de caja). */
+const avisarReventa = (rs: RenglonReventa[], fecha: string) => rs.forEach(r => avisarCompra(r.personaId, fecha));
 
 export function normalizarConcesion(id: string, d: Record<string, unknown>): Concesion {
   const total = Number(d.total) || 0;
@@ -74,6 +120,8 @@ export interface TicketAbono {
   saldoQueda: number;
   liquidada: boolean;
   por: string;
+  /** "¿Esta venta es de otra emprendedora?": a quién le cuenta como compra. */
+  ventaDe?: RenglonReventa[];
 }
 
 /**
@@ -81,15 +129,18 @@ export interface TicketAbono {
  * en dinero. En UNA transacción: el abono en la concesión (con la cuenta
  * exacta que revisa la regla), el abono en el turno de la caja (así entra a
  * su corte), el folio consecutivo y la referencia (no se puede repetir).
- * No crea comprasBrillo: un abono no cuenta para Plan MW ni comisiones.
+ * No cuenta para Plan MW de la titular. Con `ventaDe` (otras e/l que
+ * vendieron las piezas), en la MISMA transacción crea la compra de cada una
+ * (ver reventa.ts).
  */
 export async function registrarAbono(db: Firestore, d: {
   concesionId: string; monto: number; metodo: string; referencia?: string; caja: IdCaja; fechaDia: string;
-  perfil: PerfilUsuario; equipo: string; metodosDinero: string[]; pideReferencia: (m: string) => boolean;
+  perfil: PerfilUsuario; equipo: string; metodosDinero: string[]; pideReferencia: (m: string) => boolean; ventaDe?: RenglonReventa[];
 }): Promise<{ ok: true; ticket: TicketAbono } | { ok: false; error: string }> {
   const monto = r2(d.monto);
   const referencia = d.referencia?.trim() ?? '';
   if (d.pideReferencia(d.metodo) && !referencia) return { ok: false, error: 'Escribe el número de referencia del pago.' };
+  const ventaDe = renglonesLlenos(d.ventaDe ?? []);
   const turnoId = idTurno(d.fechaDia, d.caja);
   const refPago = referencia ? doc(db, COLECCION_REFERENCIAS, `${d.metodo}_${referencia}`) : null;
   try {
@@ -98,11 +149,12 @@ export async function registrarAbono(db: Firestore, d: {
       const conRef = doc(db, COL_CONCESIONES, d.concesionId);
       const contRef = doc(db, COLECCION_CONTADORES, CONTADOR_ABONOS);
       const [turno, con, cont, ref] = [await tx.get(turnoRef), await tx.get(conRef), await tx.get(contRef), refPago ? await tx.get(refPago) : null];
+      const reventa = await leerPersonasReventa(tx, db, ventaDe);
       if (!turno.exists() || turno.data().estado !== 'abierta') throw new Error('Para recibir un abono, la caja tiene que estar abierta.');
       if (!con.exists()) throw new Error('Esa concesión ya no existe.');
       if (ref?.exists()) throw new Error(`Esa referencia ya se registró antes (folio ${String(ref.data().folio ?? '?')}). Revisa el comprobante.`);
       const c = normalizarConcesion(con.id, con.data());
-      const problema = problemaAbono(c, monto, d.metodo, d.metodosDinero);
+      const problema = problemaAbono(c, monto, d.metodo, d.metodosDinero) ?? problemaReventa(reventa, monto, c.personaId);
       if (problema) throw new Error(problema);
       const numero = Number(cont.exists() ? cont.data().siguiente : 1) || 1;
       const fecha = new Date().toISOString();
@@ -111,18 +163,24 @@ export async function registrarAbono(db: Firestore, d: {
       tx.update(conRef, { abonos: despues.abonos, pagado: despues.pagado, saldo: despues.saldo, ...(despues.estado !== c.estado ? { estado: despues.estado } : {}) });
       const enTurno: AbonoTurno = {
         folioAbono: abono.folioAbono, concesionId: c.id, personaNombre: c.personaNombre, monto, metodo: d.metodo,
-        ...(referencia ? { referencia } : {}), saldoQueda: r2(despues.saldo), por: d.perfil.nombre, fecha
+        ...(referencia ? { referencia } : {}), saldoQueda: r2(despues.saldo), por: d.perfil.nombre, fecha, ...(reventa.length ? { ventaDe: reventa } : {})
       };
       tx.update(turnoRef, { abonosConcesion: [...((turno.data().abonosConcesion as AbonoTurno[] | undefined) ?? []), enTurno] });
       tx.set(contRef, { siguiente: numero + 1 }, { merge: true });
       if (refPago) tx.set(refPago, { metodo: d.metodo, referencia, monto, folio: abono.folioAbono, fechaDia: d.fechaDia, fecha: serverTimestamp() });
       const reg = nuevoRegistroActividad(d.perfil, 'caja', 'abono_concesion', conOrigen(`Abono ${abono.folioAbono} de ${c.personaNombre} a la concesión ${c.folioVenta}: $${monto.toFixed(2)} (${d.metodo}). Queda $${r2(despues.saldo).toFixed(2)}.`, d.equipo), d.equipo, new Date());
       tx.set(doc(db, 'auditoria', reg.id), reg);
+      if (reventa.length) escribirReventa(tx, db, {
+        rs: reventa, fechaAbono: fecha, montoAbono: monto, antes: null, perfil: d.perfil, equipo: d.equipo, accion: 'compra_por_concesion',
+        origen: { titularId: c.personaId, titularNombre: c.personaNombre, folioAbono: abono.folioAbono, foliosVenta: [c.folioVenta], concesionIds: [c.id] }
+      });
       return {
         folioAbono: abono.folioAbono, fecha, caja: d.caja, personaNombre: c.personaNombre, folioVenta: c.folioVenta, total: c.total, monto,
-        metodo: d.metodo, ...(referencia ? { referencia } : {}), pagadoAntes: c.pagado, saldoQueda: r2(despues.saldo), liquidada: despues.estado === 'pagada', por: d.perfil.nombre
+        metodo: d.metodo, ...(referencia ? { referencia } : {}), pagadoAntes: c.pagado, saldoQueda: r2(despues.saldo), liquidada: despues.estado === 'pagada', por: d.perfil.nombre,
+        ...(reventa.length ? { ventaDe: reventa } : {})
       } satisfies TicketAbono;
     });
+    if (ticket.ventaDe) avisarReventa(ticket.ventaDe, ticket.fecha);
     return { ok: true, ticket };
   } catch (e) {
     if (e instanceof FirebaseError) return { ok: false, error: e.code === 'permission-denied' ? 'Firebase rechazó el abono. Revisa tu permiso y que la concesión siga abierta.' : 'No se pudo guardar el abono. Revisa tu conexión.' };
@@ -142,6 +200,7 @@ export interface TicketPagoPersona {
   deudaQueda: number;
   reparto: RepartoPago[];
   por: string;
+  ventaDe?: RenglonReventa[];
 }
 
 const mismoReparto = (a: RepartoPago[], b: RepartoPago[]) =>
@@ -161,10 +220,11 @@ const pesos = (n: number) => `$${n.toFixed(2)}`;
  */
 export async function recibirPagoPersona(db: Firestore, d: {
   concesionIds: string[]; monto: number; metodo: string; referencia?: string; caja: IdCaja; fechaDia: string;
-  perfil: PerfilUsuario; equipo: string; metodosDinero: string[]; pideReferencia: (m: string) => boolean; esperado?: RepartoPago[];
+  perfil: PerfilUsuario; equipo: string; metodosDinero: string[]; pideReferencia: (m: string) => boolean; esperado?: RepartoPago[]; ventaDe?: RenglonReventa[];
 }): Promise<{ ok: true; ticket: TicketPagoPersona } | { ok: false; error: string }> {
   const monto = r2(d.monto);
   const referencia = d.referencia?.trim() ?? '';
+  const ventaDe = renglonesLlenos(d.ventaDe ?? []);
   if (d.pideReferencia(d.metodo) && !referencia) return { ok: false, error: 'Escribe el número de referencia del pago.' };
   if (!d.concesionIds.length) return { ok: false, error: 'Esta persona no tiene concesiones abiertas.' };
   const turnoId = idTurno(d.fechaDia, d.caja);
@@ -178,13 +238,14 @@ export async function recibirPagoPersona(db: Firestore, d: {
       const ref = refPago ? await tx.get(refPago) : null;
       const snaps = [];
       for (const id of new Set(d.concesionIds)) snaps.push(await tx.get(doc(db, COL_CONCESIONES, id)));
+      const reventa = await leerPersonasReventa(tx, db, ventaDe);
       if (!turno.exists() || turno.data().estado !== 'abierta') throw new Error('Para recibir un pago, la caja tiene que estar abierta.');
       if (ref?.exists()) throw new Error(`Esa referencia ya se registró antes (folio ${String(ref.data().folio ?? '?')}). Revisa el comprobante.`);
       const cs = snaps.filter(s => s.exists()).map(s => normalizarConcesion(s.id, s.data()!)).filter(c => c.estado === 'abierta');
       if (!cs.length) throw new Error('Esta persona ya no tiene concesiones abiertas.');
       if (new Set(cs.map(c => c.personaId)).size > 1) throw new Error('Las concesiones no son de la misma persona.');
       const deudaAntes = deudaDe(cs);
-      const problema = problemaPagoPersona(deudaAntes, monto, d.metodo, d.metodosDinero);
+      const problema = problemaPagoPersona(deudaAntes, monto, d.metodo, d.metodosDinero) ?? problemaReventa(reventa, monto, cs[0].personaId);
       if (problema) throw new Error(problema);
       const reparto = repartirPago(cs, monto);
       if (d.esperado && !mismoReparto(reparto, d.esperado)) throw new Error('Sus concesiones cambiaron mientras tanto. Cierra y vuelve a abrir «Recibir pago» para ver el reparto nuevo.');
@@ -202,7 +263,7 @@ export async function recibirPagoPersona(db: Firestore, d: {
       const c0 = cs[0];
       const enTurno: AbonoTurno = {
         folioAbono: folio, concesionId: reparto[0].concesionId, personaId: c0.personaId, personaNombre: c0.personaNombre, monto, metodo: d.metodo,
-        ...(referencia ? { referencia } : {}), saldoQueda: deudaQueda, por: d.perfil.nombre, fecha, reparto
+        ...(referencia ? { referencia } : {}), saldoQueda: deudaQueda, por: d.perfil.nombre, fecha, reparto, ...(reventa.length ? { ventaDe: reventa } : {})
       };
       tx.update(turnoRef, { abonosConcesion: [...((turno.data().abonosConcesion as AbonoTurno[] | undefined) ?? []), enTurno] });
       tx.set(contRef, { siguiente: numero + 1 }, { merge: true });
@@ -211,16 +272,94 @@ export async function recibirPagoPersona(db: Firestore, d: {
       const texto = `Pago ${folio} de ${c0.personaNombre} a sus concesiones: ${pesos(monto)} (${d.metodo}). Reparto: ${detalle}. Debía ${pesos(deudaAntes)}, queda ${pesos(deudaQueda)}.`;
       const reg = nuevoRegistroActividad(d.perfil, 'caja', 'pago_concesiones_persona', conOrigen(texto, d.equipo), d.equipo, new Date());
       tx.set(doc(db, 'auditoria', reg.id), reg);
+      if (reventa.length) escribirReventa(tx, db, {
+        rs: reventa, fechaAbono: fecha, montoAbono: monto, antes: null, perfil: d.perfil, equipo: d.equipo, accion: 'compra_por_concesion',
+        origen: { titularId: c0.personaId, titularNombre: c0.personaNombre, folioAbono: folio, foliosVenta: reparto.map(r => r.folioVenta), concesionIds: reparto.map(r => r.concesionId) }
+      });
       return {
         folioAbono: folio, fecha, caja: d.caja, personaNombre: c0.personaNombre, monto, metodo: d.metodo, ...(referencia ? { referencia } : {}),
-        deudaAntes, deudaQueda, reparto, por: d.perfil.nombre
+        deudaAntes, deudaQueda, reparto, por: d.perfil.nombre, ...(reventa.length ? { ventaDe: reventa } : {})
       } satisfies TicketPagoPersona;
     });
+    if (ticket.ventaDe) avisarReventa(ticket.ventaDe, ticket.fecha);
     return { ok: true, ticket };
   } catch (e) {
     if (e instanceof FirebaseError) return { ok: false, error: e.code === 'permission-denied' ? 'Firebase rechazó el pago. Revisa tu permiso y que las concesiones sigan abiertas.' : 'No se pudo guardar el pago. Revisa tu conexión.' };
     return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar el pago.' };
   }
+}
+
+/**
+ * Solo Administración: "Pasar a emprendedora" en un abono ya hecho. Mismos
+ * renglones; no pasa del monto del abono menos lo ya asignado (lo lleva
+ * brilloReventaAbonos/{folio}, que se lee dentro de la transacción). Cada
+ * compra cuenta en la fecha del abono. Queda en Actividad.
+ */
+export async function pasarAEmprendedora(db: Firestore, d: {
+  titularId: string; titularNombre: string; abono: AbonoDeTitular; renglones: RenglonReventa[]; perfil: PerfilUsuario; equipo: string;
+}): Promise<{ ok: true; asignado: number } | { ok: false; error: string }> {
+  if (d.perfil.rol !== 'admin') return { ok: false, error: 'Solo Administración puede pasar un abono a otra emprendedora.' };
+  const rs = renglonesLlenos(d.renglones);
+  if (!rs.length) return { ok: false, error: 'Agrega al menos una emprendedora con su monto.' };
+  const folio = d.abono.folioAbono;
+  try {
+    const r = await runTransaction(db, async tx => {
+      const regRef = doc(db, COL_REVENTA_ABONOS, folio);
+      const reg = await tx.get(regRef);
+      const cons = [];
+      for (const id of d.abono.concesionIds) cons.push(await tx.get(doc(db, COL_CONCESIONES, id)));
+      const ya = [];
+      for (const x of rs) ya.push(await tx.get(doc(db, COL_COMPRAS, idCompraReventa(folio, x.personaId))));
+      const reventa = await leerPersonasReventa(tx, db, rs);
+      // El abono, tal como quedó guardado en sus concesiones (no lo que dice la pantalla).
+      let monto = 0, fecha = '';
+      const foliosVenta: string[] = [];
+      for (const s of cons) {
+        if (!s.exists()) continue;
+        const c = normalizarConcesion(s.id, s.data());
+        if (c.personaId !== d.titularId) throw new ErrorReventa('Ese abono no es de esta persona.');
+        for (const a of c.abonos.filter(a => a.folioAbono === folio)) { monto += a.monto; fecha = fecha || a.fecha; if (!foliosVenta.includes(c.folioVenta)) foliosVenta.push(c.folioVenta); }
+      }
+      monto = r2(monto);
+      if (!(monto > 0) || !fecha) throw new ErrorReventa(`No se encontró el abono ${folio}.`);
+      if (ya.some(s => s.exists())) throw new ErrorReventa('Una de esas emprendedoras ya tiene compra en este abono. Corrígela desde su historial.');
+      const antes = reg.exists() ? (reg.data() as ReventaAbono) : null;
+      const disponible = r2(monto - (antes?.asignado ?? 0));
+      const problema = problemaReventa(reventa, disponible, d.titularId);
+      if (problema) throw new ErrorReventa(disponible <= 0.005 ? 'Este abono ya está asignado completo a emprendedoras.' : problema);
+      escribirReventa(tx, db, {
+        rs: reventa, fechaAbono: fecha, montoAbono: monto, antes, perfil: d.perfil, equipo: d.equipo, accion: 'pasar_abono_a_emprendedora',
+        origen: { titularId: d.titularId, titularNombre: d.titularNombre, folioAbono: folio, foliosVenta, concesionIds: d.abono.concesionIds }
+      });
+      return { reventa, fecha, asignado: r2((antes?.asignado ?? 0) + sumaReventa(reventa)) };
+    });
+    avisarReventa(r.reventa, r.fecha);
+    return { ok: true, asignado: r.asignado };
+  } catch (e) {
+    if (e instanceof FirebaseError) return { ok: false, error: e.code === 'permission-denied' ? 'Firebase rechazó el cambio. Revisa tu permiso.' : 'No se pudo guardar. Revisa tu conexión.' };
+    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar.' };
+  }
+}
+
+/** Lo ya asignado de cada abono (para "Pasar a emprendedora"), en vivo. */
+export function useReventaAbonos(db: Firestore, titularId: string | null): Map<string, ReventaAbono> | null {
+  const [m, setM] = useState<Map<string, ReventaAbono> | null>(null);
+  useEffect(() => {
+    if (!titularId) { setM(new Map()); return; }
+    return onSnapshot(query(collection(db, COL_REVENTA_ABONOS), where('titularId', '==', titularId)),
+      s => setM(new Map(s.docs.map(x => [x.id, x.data() as ReventaAbono]))), () => setM(new Map()));
+  }, [db, titularId]);
+  return m;
+}
+
+/**
+ * ¿Ya se registró el pago de comisiones de la quincena en que cuenta esa
+ * fecha? (cualquier líder). Para avisar antes de pasar un abono viejo.
+ */
+export async function quincenaYaPagada(db: Firestore, periodo: string | null): Promise<boolean> {
+  if (!periodo) return false;
+  const s = await getDocs(query(collection(db, 'comisionesPagos'), where('periodo', '==', periodo)));
+  return s.docs.some(x => x.data().estado === 'pagada');
 }
 
 /** Solo Administración. Las piezas NO regresan al inventario solas; queda en Actividad. */

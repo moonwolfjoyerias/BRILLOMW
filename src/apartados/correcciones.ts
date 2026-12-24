@@ -13,6 +13,12 @@ import { avisarCompra } from '../compras/avisoCompra';
 import { COL_COMPRAS, type CompraPieza, type DocCompra, type FechaCuentaManual } from '../compras/modelo';
 import { puntosDelMesPorPersona, quincenaDe } from '../compras/puntos';
 import { DOC_CREDITOS } from './acciones';
+import { esCompraReventa, textoHistorialReventa } from '../concesiones/reventa';
+
+/** Las compras que se corrigen con "No cuenta": apartados liquidados y compras por concesión (ab__). */
+const esCorregible = (d: DocCompra | null | undefined): boolean => !!d && (d.tipo === 'apartado' || esCompraReventa(d));
+/** Qué es y cuánto (para Actividad). */
+const queCompra = (d: DocCompra) => (esCompraReventa(d) ? { nombre: textoHistorialReventa(d), monto: d.normal } : { nombre: (d as CompraPieza).producto, monto: (d as CompraPieza).monto });
 
 export const puedeCorregirApartados = (perfil: Pick<PerfilUsuario, 'rol'>) => perfil.rol === 'admin';
 
@@ -84,7 +90,7 @@ export function mesDeCompra(d: CompraPiezaCorregible): string | null {
 export function planMWAntesDespues(docs: Iterable<[string, DocCompra]>, compraId: string, cuenta: boolean): { mk: string; antes: number; despues: number } | null {
   const lista = [...docs];
   const actual = lista.find(([id]) => id === compraId)?.[1] as CompraPiezaCorregible | undefined;
-  if (!actual || actual.tipo !== 'apartado') return null;
+  if (!actual || !esCorregible(actual as DocCompra)) return null;
   const mk = mesDeCompra(actual);
   if (!mk) return null;
   const cambiada: DocCompra = cuenta
@@ -112,13 +118,13 @@ export async function marcarNoCuenta(db: Firestore, compraId: string, motivo: st
       const ref = doc(db, COL_COMPRAS, compraId);
       const s = await tx.get(ref);
       const d = s.exists() ? (s.data() as DocCompra) : null;
-      if (!d || d.tipo !== 'apartado') throw new ErrorCorreccion('Solo las compras de apartado liquidado se corrigen aquí.');
+      if (!d || !esCorregible(d)) throw new ErrorCorreccion('Solo las compras de apartado liquidado o por concesión se corrigen aquí.');
       if (d.estado !== 'confirmada') throw new ErrorCorreccion('Esa compra ya no cuenta.');
       const en = new Date();
       const marca: NoCuenta = { motivo: motivo.trim(), por: perfil.nombre, porRol: perfil.rol, en: en.toISOString(), fechaCuentaAntes: d.fechaCuenta };
       tx.update(ref, { estado: 'rechazada', fechaCuenta: null, motivo: marca.motivo, noCuenta: marca });
       const r = nuevoRegistroActividad(perfil, 'apartados', 'compra_no_cuenta',
-        conOrigen(`Compra que NO cuenta para Plan MW: ${d.producto} de ${d.personaNombre} (${pesos(d.monto)}). Motivo: ${marca.motivo}`, equipo), equipo, en);
+        conOrigen(`Compra que NO cuenta para Plan MW: ${queCompra(d).nombre} de ${d.personaNombre} (${pesos(queCompra(d).monto)}). Motivo: ${marca.motivo}`, equipo), equipo, en);
       tx.set(doc(db, 'auditoria', r.id), r);
       aviso.a = { personaId: d.personaId, fecha: d.fechaCuenta };
     });
@@ -135,13 +141,13 @@ export async function volverAContar(db: Firestore, compraId: string, perfil: Per
       const ref = doc(db, COL_COMPRAS, compraId);
       const s = await tx.get(ref);
       const d = s.exists() ? (s.data() as CompraPiezaCorregible) : null;
-      if (!d || d.tipo !== 'apartado' || d.estado !== 'rechazada' || !d.noCuenta) throw new ErrorCorreccion('Esa compra no está marcada como "No cuenta".');
+      if (!d || !esCorregible(d as DocCompra) || d.estado !== 'rechazada' || !d.noCuenta) throw new ErrorCorreccion('Esa compra no está marcada como "No cuenta".');
       const en = new Date();
       // Si Administración le había puesto fecha manual para Plan MW, vuelve a contar en esa.
       const fechaVuelve = d.fechaCuentaManual?.fecha || d.noCuenta.fechaCuentaAntes;
       tx.update(ref, { estado: 'confirmada', fechaCuenta: fechaVuelve, motivo: deleteField(), noCuenta: deleteField() });
       const r = nuevoRegistroActividad(perfil, 'apartados', 'compra_vuelve_a_contar',
-        conOrigen(`Compra vuelve a contar para Plan MW: ${d.producto} de ${d.personaNombre} (${pesos(d.monto)}). Se había quitado por: ${d.noCuenta.motivo}`, equipo), equipo, en);
+        conOrigen(`Compra vuelve a contar para Plan MW: ${queCompra(d as DocCompra).nombre} de ${d.personaNombre} (${pesos(queCompra(d as DocCompra).monto)}). Se había quitado por: ${d.noCuenta.motivo}`, equipo), equipo, en);
       tx.set(doc(db, 'auditoria', r.id), r);
       aviso.a = { personaId: d.personaId, fecha: fechaVuelve };
     });

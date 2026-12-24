@@ -23,6 +23,9 @@ import {
   type TicketAbono as DatosTicketAbono, type TicketPagoPersona as DatosTicketPagoPersona
 } from '../concesiones/acciones';
 import { MarcoModal, useEnvio } from './Modal';
+import { PasarAEmprendedora, SeccionReventa, aRenglones, problemaRenglones, type RenglonEnPantalla } from './ReventaConcesion';
+import { abonosPorFolio, renglonesLlenos, type AbonoDeTitular } from '../concesiones/reventa';
+import { useReventaAbonos } from '../concesiones/acciones';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -44,6 +47,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
   const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [pagoPersona, setPagoPersona] = useState<GrupoPersona<Concesion> | null>(null);
   const [ticketPersona, setTicketPersona] = useState<DatosTicketPagoPersona | null>(null);
+  const [abonosDe, setAbonosDe] = useState<{ personaId: string; personaNombre: string } | null>(null);
   const esAdmin = perfil.rol === 'admin';
 
   if (lista.estado === 'cargando') return <p className="muted">Cargando concesiones…</p>;
@@ -88,6 +92,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
                     <span className="concesion-persona-dato deuda"><span className="muted small">Debe</span><strong>{$(g.deuda)}</strong></span>
                     <span className="concesion-persona-flecha" aria-hidden="true">{abierto ? '▾' : '▸'}</span>
                   </button>
+                  {esAdmin && <button className="btn mini" onClick={() => setAbonosDe({ personaId: g.personaId, personaNombre: g.personaNombre })}>Abonos</button>}
                   <button className="btn primario mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir pagos'} onClick={() => setPagoPersona(g)}>Recibir pago</button>
                 </div>
                 {abierto && (
@@ -126,6 +131,11 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
           onListo={t => { setPagoPersona(null); setTicketPersona(t); setAviso(`Pago ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.deudaQueda > 0 ? `Sigue debiendo ${$(t.deudaQueda)}.` : 'Ya no debe nada en concesiones.'}`); }} />
       )}
       {ticketPersona && <ImprimirPagoPersona t={ticketPersona} onCerrar={() => setTicketPersona(null)} />}
+      {abonosDe && (
+        <MarcoModal titulo={`Abonos de ${abonosDe.personaNombre}`} onCerrar={() => setAbonosDe(null)} sinConfirmar clase="modal-amplio">
+          <AbonosTitular personaId={abonosDe.personaId} personaNombre={abonosDe.personaNombre} perfil={perfil} onAviso={m => { setAbonosDe(null); setAviso(m); }} />
+        </MarcoModal>
+      )}
       {abonar && (
         <RegistrarAbono c={abonar} perfil={perfil} caja={caja} fechaDia={fechaDia} onCerrar={() => setAbonar(null)}
           onListo={t => { setAbonar(null); setTicket(t); setAviso(`Abono ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.liquidada ? 'La concesión quedó pagada.' : `Queda ${$(t.saldoQueda)}.`}`); }} />
@@ -143,17 +153,20 @@ function RegistrarAbono({ c, perfil, caja, fechaDia, onCerrar, onListo }: { c: C
   const [monto, setMonto] = useState('');
   const [metodo, setMetodo] = useState(metodos[0]?.id ?? 'efectivo');
   const [referencia, setReferencia] = useState('');
+  const [ventaDe, setVentaDe] = useState<RenglonEnPantalla[]>([]);
   const { enviando, error, setError, enviar } = useEnvio();
   const m = leerMonto(monto);
+  const problemaVenta = ventaDe.length ? problemaRenglones(ventaDe, m ?? 0, c.personaId) : null;
 
   function guardar(e: FormEvent) {
     e.preventDefault();
     if (m === null || !(m > 0)) return setError('Escribe cuánto abona, por ejemplo 500.');
     if (m > c.saldo + 0.005) return setError(`El abono no puede ser mayor que el saldo (${$(c.saldo)}).`);
+    if (problemaVenta) return setError(problemaVenta);
     void enviar(async () => {
       const r = await registrarAbono(db, {
         concesionId: c.id, monto: m, metodo, referencia, caja, fechaDia, perfil, equipo: equipoActual(),
-        metodosDinero: metodos.map(t => t.id), pideReferencia
+        metodosDinero: metodos.map(t => t.id), pideReferencia, ventaDe: renglonesLlenos(aRenglones(ventaDe))
       });
       if (!r.ok) return r.error;
       onListo(r.ticket);
@@ -189,8 +202,9 @@ function RegistrarAbono({ c, perfil, caja, fechaDia, onCerrar, onListo }: { c: C
         </label>
       )}
       {m !== null && m > 0 && m <= c.saldo + 0.005 && <p className="resumen-cobro">Después del abono queda {$(Math.max(0, Math.round((c.saldo - m) * 100) / 100))}</p>}
+      <SeccionReventa titularId={c.personaId} disponible={m ?? 0} renglones={ventaDe} onCambio={setVentaDe} />
       {error && <p className="error" role="alert">{error}</p>}
-      <button type="submit" className="btn primario ancho" disabled={enviando}>{enviando ? 'Guardando…' : 'Registrar abono'}</button>
+      <button type="submit" className="btn primario ancho" disabled={enviando || !!problemaVenta}>{enviando ? 'Guardando…' : 'Registrar abono'}</button>
     </MarcoModal>
   );
 }
@@ -205,14 +219,17 @@ function RecibirPagoPersona({ g, perfil, caja, fechaDia, onCerrar, onListo }: { 
   const m = leerMonto(monto);
   const problema = m === null ? 'Escribe cuánto paga, por ejemplo 500.' : problemaPagoPersona(g.deuda, m, metodo, metodos.map(t => t.id));
   const reparto = !problema && m !== null ? repartirPago(g.concesiones, m) : [];
+  const [ventaDe, setVentaDe] = useState<RenglonEnPantalla[]>([]);
+  const problemaVenta = ventaDe.length ? problemaRenglones(ventaDe, m ?? 0, g.personaId) : null;
 
   function guardar(e: FormEvent) {
     e.preventDefault();
     if (problema || m === null) return setError(problema);
+    if (problemaVenta) return setError(problemaVenta);
     void enviar(async () => {
       const r = await recibirPagoPersona(db, {
         concesionIds: g.concesiones.map(c => c.id), monto: m, metodo, referencia, caja, fechaDia, perfil, equipo: equipoActual(),
-        metodosDinero: metodos.map(t => t.id), pideReferencia, esperado: reparto
+        metodosDinero: metodos.map(t => t.id), pideReferencia, esperado: reparto, ventaDe: renglonesLlenos(aRenglones(ventaDe))
       });
       if (!r.ok) return r.error;
       onListo(r.ticket);
@@ -249,8 +266,9 @@ function RecibirPagoPersona({ g, perfil, caja, fechaDia, onCerrar, onListo }: { 
           <p className="resumen-cobro">Después del pago debe {$(Math.max(0, Math.round((g.deuda - (m ?? 0)) * 100) / 100))}</p>
         </div>
       ) : monto.trim() && problema ? <p className="nota-apartado small">{problema}</p> : null}
+      <SeccionReventa titularId={g.personaId} disponible={m ?? 0} renglones={ventaDe} onCambio={setVentaDe} />
       {error && <p className="error" role="alert">{error}</p>}
-      <button type="submit" className="btn primario ancho" disabled={enviando || !!problema}>{enviando ? 'Guardando…' : `Recibir ${m && !problema ? $(m) : 'pago'}`}</button>
+      <button type="submit" className="btn primario ancho" disabled={enviando || !!problema || !!problemaVenta}>{enviando ? 'Guardando…' : `Recibir ${m && !problema ? $(m) : 'pago'}`}</button>
     </MarcoModal>
   );
 }
@@ -334,8 +352,49 @@ function ImprimirAbono({ t, onCerrar }: { t: DatosTicketAbono; onCerrar: () => v
   );
 }
 
+/**
+ * Abonos de la titular (todas sus concesiones, juntos por folio) y a quién
+ * le cuentan como compra. Administración: "Pasar a emprendedora".
+ */
+export function AbonosTitular({ personaId, personaNombre, perfil, onAviso }: { personaId: string; personaNombre: string; perfil: PerfilUsuario; onAviso?: (m: string) => void }) {
+  const e = useConcesionesDe(db, personaId);
+  const asignados = useReventaAbonos(db, personaId);
+  const [pasar, setPasar] = useState<AbonoDeTitular | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  if (e.estado !== 'listo' || !asignados) return e.estado === 'error' ? <p className="error small">No se pudieron leer sus abonos.</p> : <p className="muted small">Cargando abonos…</p>;
+  const abonos = abonosPorFolio(e.concesiones);
+  if (!abonos.length) return <p className="muted small">Todavía no tiene abonos.</p>;
+  const esAdmin = perfil.rol === 'admin';
+  return (
+    <div className="abonos-titular">
+      {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
+      <ul className="historial">
+        {abonos.map(a => {
+          const r = asignados.get(a.folioAbono);
+          const asignado = r?.asignado ?? 0;
+          return (
+            <li key={a.folioAbono}>
+              <div className="fila-titulo">
+                <span><strong>{a.folioAbono}</strong> · {fecha(a.fecha)} · venta {a.foliosVenta.join(', ')}
+                  <span className="muted small bloque">{r?.renglones.length ? `Venta de: ${r.renglones.map(x => `${x.personaNombre} ${$(x.monto)}`).join(', ')}` : 'Sin emprendedora: no cuenta para nadie'}</span>
+                </span>
+                <strong>{$(a.monto)}</strong>
+              </div>
+              {esAdmin && asignado < a.monto - 0.005 && <button className="btn mini" onClick={() => setPasar(a)}>Pasar a emprendedora</button>}
+            </li>
+          );
+        })}
+      </ul>
+      {pasar && (
+        <PasarAEmprendedora titularId={personaId} titularNombre={personaNombre} abono={pasar} asignado={asignados.get(pasar.folioAbono)?.asignado ?? 0} perfil={perfil}
+          onCerrar={() => setPasar(null)} onListo={m => { setPasar(null); if (onAviso) onAviso(m); else setAviso(m); }} />
+      )}
+    </div>
+  );
+}
+
 /** Ficha de la persona (Emprendedoras y Líderes): lo que debe en concesiones y su historial. */
-export function FichaConcesiones({ personaId }: { personaId: string }) {
+export function FichaConcesiones({ personaId, perfil, nombre = '' }: { personaId: string; perfil?: PerfilUsuario; nombre?: string }) {
   const e = useConcesionesDe(db, personaId);
   if (e.estado !== 'listo') return e.estado === 'error' ? <p className="error small">No se pudieron leer sus concesiones.</p> : null;
   if (!e.concesiones.length) return null;
@@ -356,6 +415,12 @@ export function FichaConcesiones({ personaId }: { personaId: string }) {
           </li>
         ))}
       </ul>
+      {perfil?.rol === 'admin' && e.concesiones.some(c => c.abonos.length) && (
+        <details className="abonos-ficha">
+          <summary>Abonos y a quién le cuentan</summary>
+          <AbonosTitular personaId={personaId} personaNombre={nombre || e.concesiones[0].personaNombre} perfil={perfil} />
+        </details>
+      )}
     </section>
   );
 }

@@ -17,6 +17,7 @@ import { idCompraVenta, type ComprasBrillo } from '../compras/modelo';
 import { marcarNoCuenta, marcarVentanaNoCuenta, planMWAntesDespues, planMWVariasAntesDespues, puedeCorregirApartados, textoCambioPlan, textoCambioPlanMes, volverAContar, volverAContarVentana } from '../apartados/correcciones';
 import { equipoActual } from '../plataforma';
 import { ConfirmarCambio } from './CorreccionesApartados';
+import { esCompraReventa, textoHistorialReventa, type CompraReventa } from '../concesiones/reventa';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -26,7 +27,23 @@ const fechaLarga = (dia: string) => (dia ? new Date(`${dia}T12:00:00`).toLocaleD
 export interface PiezaApartadoHistorial { clave: string; producto: string; total: number; fecha: string; estado: 'confirmada' | 'rechazada' | 'pendiente'; ventanaId: string; /** Motivo, si Administración la marcó "No cuenta". */ noCuenta?: string }
 
 type Tipo = 'todas' | 'tienda' | 'en_linea' | 'apartado';
-interface Fila { clave: string; dia: string; tipo: Exclude<Tipo, 'todas'>; titulo: string; total: number; cancelada: boolean; piezas: { nombre: string; codigo: string; variante: string; cantidad: number; importe: number }[]; folio?: string; nota?: string; /** Apartados: un renglón por ventana con sus piezas. */ ventana?: VentanaHistorial }
+interface Fila { clave: string; dia: string; tipo: Exclude<Tipo, 'todas'>; titulo: string; total: number; cancelada: boolean; piezas: { nombre: string; codigo: string; variante: string; cantidad: number; importe: number }[]; folio?: string; nota?: string; /** Apartados: un renglón por ventana con sus piezas. */ ventana?: VentanaHistorial; /** Compra por concesión de otra e/l (comprasBrillo ab__…). */ reventa?: { id: string; compra: CompraReventa } }
+
+/** Compras por concesión de otra e/l (sin piezas), como renglones del historial. */
+export function filasReventa(docs: Iterable<[string, unknown]>, personaId: string, desde: string, hasta: string): { id: string; dia: string; compra: CompraReventa }[] {
+  const out: { id: string; dia: string; compra: CompraReventa }[] = [];
+  for (const [id, d] of docs) {
+    if (!esCompraReventa(d) || d.personaId !== personaId) continue;
+    const f = d.fechaCuenta || d.noCuenta?.fechaCuentaAntes || d.en;
+    const dia = f ? diaTienda(f) : '';
+    if (!dia || dia < desde || dia > hasta) continue;
+    out.push({ id, dia, compra: d });
+  }
+  return out;
+}
+
+/** "Cuenta para Plan MW" / "No cuenta: motivo" de una compra por concesión. */
+export const notaReventa = (c: Pick<CompraReventa, 'estado' | 'noCuenta'>) => (c.estado === 'confirmada' ? 'Cuenta para Plan MW' : `No cuenta${c.noCuenta ? `: ${c.noCuenta.motivo}` : ''}`);
 
 function mesesEntre(desde: string, hasta: string): string[] {
   const out: string[] = [];
@@ -91,6 +108,7 @@ export function botonCorreccion(perfil: Pick<PerfilUsuario, 'rol'>, soloLectura:
 export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, soloLectura = false, libro = null }: { personaId: string; nombre: string; perfil: PerfilUsuario; apartados: PiezaApartadoHistorial[]; soloLectura?: boolean; /** Compras de Plan MW: con ellas Administración corrige qué apartados cuentan. */ libro?: ComprasBrillo | null }) {
   const [corrigiendo, setCorrigiendo] = useState<{ a: PiezaApartadoHistorial; cuenta: boolean } | null>(null);
   const [corrigiendoVentana, setCorrigiendoVentana] = useState<{ v: VentanaHistorial; cuenta: boolean } | null>(null);
+  const [corrigiendoReventa, setCorrigiendoReventa] = useState<{ id: string; compra: CompraReventa; cuenta: boolean } | null>(null);
   const [abiertas, setAbiertas] = useState<Set<string>>(() => new Set());
   const alternar = (id: string) => setAbiertas(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [avisoCorreccion, setAvisoCorreccion] = useState<string | null>(null);
@@ -123,6 +141,13 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
         if (tipo !== 'todas' && tipo !== tipoT) continue;
         if (q.length && !coincide([t.folio, ...t.piezas.map(p => `${p.nombre} ${p.codigo} ${p.variante}`)].join(' '))) continue;
         out.push({ clave: t.folio, dia: t.fechaDia, tipo: tipoT, titulo: tipoT === 'en_linea' ? 'Pedido en línea' : 'Compra en tienda', total: t.total, cancelada: t.estado === 'cancelada', piezas: t.piezas, folio: t.folio });
+      }
+      if (libro && (tipo === 'todas' || tipo === 'tienda')) {
+        for (const r of filasReventa(libro.docs, personaId, desde, hasta)) {
+          const titulo = textoHistorialReventa(r.compra);
+          if (q.length && !coincide(`${titulo} ${r.compra.concesion.foliosVenta.join(' ')}`)) continue;
+          out.push({ clave: r.id, dia: r.dia, tipo: 'tienda', titulo, total: r.compra.normal, cancelada: false, piezas: [], nota: notaReventa(r.compra), reventa: { id: r.id, compra: r.compra } });
+        }
       }
       if (tipo === 'todas' || tipo === 'apartado') {
         // Las piezas de apartado van juntas: un renglón por ventana.
@@ -231,6 +256,11 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
                   {f.piezas.map((p, i) => <li key={i}>{p.cantidad > 1 ? `${p.cantidad} × ` : ''}{p.nombre}{p.variante ? ` (${p.variante})` : ''}{p.codigo ? <span className="muted"> · {p.codigo}</span> : null} — {$(p.importe)}</li>)}
                 </ul>
                 {f.folio && <button className="btn mini" onClick={() => void verTicket(f.folio!)}>Ver ticket</button>}
+                {f.reventa && puedeCorregirApartados(perfil) && !soloLectura && (
+                  f.reventa.compra.estado === 'confirmada'
+                    ? <button className="btn mini peligro" onClick={() => setCorrigiendoReventa({ ...f.reventa!, cuenta: false })}>No cuenta</button>
+                    : f.reventa.compra.noCuenta ? <button className="btn mini" onClick={() => setCorrigiendoReventa({ ...f.reventa!, cuenta: true })}>Volver a contar</button> : null
+                )}
               </li>
             ))}
           </ul>
@@ -254,6 +284,26 @@ export function HistorialComprasPersona({ personaId, nombre, perfil, apartados, 
                 ? await volverAContar(db, id, perfil, equipoActual())
                 : await marcarNoCuenta(db, id, motivo, perfil, equipoActual());
               if (!err) { setAvisoCorreccion(`${corrigiendo.a.producto}: ${corrigiendo.cuenta ? 'vuelve a contar' : 'ya no cuenta'} para Plan MW.`); setCorrigiendo(null); }
+              return err;
+            }}
+          />
+        );
+      })()}
+      {corrigiendoReventa && libro && (() => {
+        const { id, compra, cuenta } = corrigiendoReventa;
+        const plan = planMWAntesDespues(libro.docs, id, cuenta);
+        const titulo = textoHistorialReventa(compra);
+        return (
+          <ConfirmarCambio
+            titulo={cuenta ? `Volver a contar: ${titulo}` : `No cuenta: ${titulo}`}
+            cambios={[cuenta ? 'Compra: No cuenta → Cuenta para Plan MW' : 'Compra: Cuenta para Plan MW → No cuenta', plan ? `${textoCambioPlan(plan)} (${etiquetaMes(plan.mk)})` : 'Plan MW: no cambia']}
+            nota={cuenta ? `Vuelve a contar en la fecha del abono. Se había quitado por: ${compra.noCuenta?.motivo ?? ''}.` : 'Solo deja de sumar en Plan MW de esta emprendedora. No cambia el abono, la concesión, el corte ni comisiones ya pagadas.'}
+            pedirMotivo={!cuenta}
+            boton={cuenta ? 'Volver a contar' : 'Marcar que no cuenta'}
+            onCerrar={() => setCorrigiendoReventa(null)}
+            onGuardar={async motivo => {
+              const err = cuenta ? await volverAContar(db, id, perfil, equipoActual()) : await marcarNoCuenta(db, id, motivo, perfil, equipoActual());
+              if (!err) { setAvisoCorreccion(`${titulo}: ${cuenta ? 'vuelve a contar' : 'ya no cuenta'} para Plan MW. Vuelve a buscar para ver el cambio.`); setCorrigiendoReventa(null); }
               return err;
             }}
           />
