@@ -182,6 +182,43 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
   );
 }
 
+/** Ticket de "Recibir pago" a nombre de la persona (un folio, repartido en sus concesiones). */
+export function TicketPagoPersona({ t, ancho = 80 }: { t: import('../concesiones/acciones').TicketPagoPersona; ancho?: AnchoTicket }) {
+  return (
+    <div className={ancho === 58 ? 'ticket t58' : 'ticket'}>
+      <EncabezadoTienda />
+      <div className="t-linea" />
+      <div className="t-centro t-fuerte">PAGO A CONCESIONES</div>
+      <Fila izq="Folio:" der={t.folioAbono} />
+      <div>{fechaTicket(t.fecha)}</div>
+      <div>Cliente: {t.personaNombre}</div>
+      <div className="t-linea" />
+      <Fila izq="Debía:" der={MXN.format(t.deudaAntes)} />
+      <Fila izq={`PAGO (${etiquetaPago(t.metodo)}):`} der={MXN.format(t.monto)} fuerte />
+      {t.referencia && <div className="t-sangria">Ref. {t.referencia}</div>}
+      <div className="t-linea" />
+      <div className="t-fuerte">Se aplicó a:</div>
+      {t.reparto.map(r => (
+        <div key={r.concesionId}>
+          <Fila izq={`Venta ${r.folioVenta}`} der={MXN.format(r.monto)} />
+          <div className="t-sangria t-chico">{r.saldoQueda > 0 ? `queda ${MXN.format(r.saldoQueda)}` : 'pagada'}</div>
+        </div>
+      ))}
+      <div className="t-linea" />
+      <Fila izq={t.deudaQueda > 0 ? 'DEUDA QUE QUEDA:' : 'DEUDA:'} der={MXN.format(t.deudaQueda)} fuerte />
+      {t.deudaQueda <= 0 && <div className="t-centro t-fuerte">¡CONCESIONES PAGADAS!</div>}
+      <div className="t-espacio" />
+      <div className="t-chico">Recibió: {t.por}</div>
+      <div className="t-chico">Un abono no cuenta como compra (Plan MW, comisiones ni rangos).</div>
+      <div className="t-espacio" />
+      <div className="t-centro">
+        <CodigoQR texto={t.folioAbono} />
+        <div>{t.folioAbono}</div>
+      </div>
+    </div>
+  );
+}
+
 /** Ticket de un abono a concesión (src/concesiones): lo que abonó y lo que queda. */
 export function TicketAbono({ t, ancho = 80 }: { t: import('../concesiones/acciones').TicketAbono; ancho?: AnchoTicket }) {
   return (

@@ -71,6 +71,14 @@ export interface AbonoTurno {
   saldoQueda: number;
   por: string;
   fecha: string;
+  /**
+   * Pago a nombre de la persona (varias concesiones con un solo folio): es UNA
+   * entrada en el turno con el monto completo, así el corte lo suma una vez.
+   * Aquí va cómo se repartió; concesionId es la primera que tocó y saldoQueda
+   * es lo que la persona sigue debiendo en total.
+   */
+  personaId?: string;
+  reparto?: RepartoPago[];
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -82,6 +90,18 @@ export const esConcesion = (p: Pick<PagoRegistrado, 'metodo'>) => p.metodo === M
 export const puedeUsarConcesion = (rol: string) => rol === 'admin';
 /** Lo que de una venta se va a concesión (si pagó una parte en dinero, solo el resto). */
 export const montoConcesion = (pagos: Pick<PagoRegistrado, 'metodo' | 'monto'>[]) => r2(pagos.filter(esConcesion).reduce((s, p) => s + (Number(p.monto) || 0), 0));
+/** Método viejo «Crédito» (antes de Concesión): sus ventas también se pueden pasar a concesión. */
+export const METODO_CREDITO = 'credito';
+/**
+ * Lo que de una venta quedó a crédito: lo pagado con «Concesión» o, si no
+ * hay, con el método viejo «Crédito». Lo usan "Pasar concesiones anteriores"
+ * y "Regresó piezas" (para la parte proporcional de una venta mixta).
+ */
+export function montoACredito(pagos: Pick<PagoRegistrado, 'metodo' | 'monto'>[]): number {
+  const conc = montoConcesion(pagos);
+  return conc > 0 ? conc : r2(pagos.filter(p => p.metodo === METODO_CREDITO).reduce((s, p) => s + (Number(p.monto) || 0), 0));
+}
+const tieneCredito = (pagos: Pick<PagoRegistrado, 'metodo'>[]) => pagos.some(p => p.metodo === METODO_CONCESION || p.metodo === METODO_CREDITO);
 
 /** Piezas de la venta (una por pieza, con su precio cobrado). Los servicios no. */
 export function piezasDeVenta(lineas: Pick<LineaVendida, 'productoId' | 'codigo' | 'nombre' | 'descripcion' | 'importe' | 'cantidad' | 'esServicio'>[]): PiezaConcesion[] {
@@ -139,6 +159,59 @@ export function filtrarConcesiones<C extends Pick<Concesion, 'personaId' | 'pers
   return cs.filter(c => sinAcentos(c.personaNombre).includes(t) || (digitos.length >= 3 && (telefonos[c.personaId] ?? '').replace(/\D/g, '').includes(digitos)));
 }
 
+// ------------------------------------------------------------ por persona
+
+export interface GrupoPersona<C> { personaId: string; personaNombre: string; concesiones: C[]; abiertas: number; deuda: number; masVieja: string }
+
+/** Pantalla Concesiones: un renglón por persona (sus abiertas de la más vieja a la más nueva), de más a menos deuda. */
+export function agruparPorPersona<C extends Pick<Concesion, 'id' | 'personaId' | 'personaNombre' | 'estado' | 'saldo' | 'fecha'>>(cs: C[]): GrupoPersona<C>[] {
+  const grupos = new Map<string, C[]>();
+  for (const c of cs) {
+    if (c.estado !== 'abierta') continue;
+    const k = c.personaId || `nombre:${c.personaNombre}`;
+    grupos.set(k, [...(grupos.get(k) ?? []), c]);
+  }
+  return [...grupos.values()].map(lista => {
+    const ordenadas = ordenarPorFecha(lista);
+    return { personaId: ordenadas[0].personaId, personaNombre: ordenadas[0].personaNombre, concesiones: ordenadas, abiertas: ordenadas.length, deuda: deudaDe(ordenadas), masVieja: ordenadas[0].fecha };
+  }).sort((a, b) => b.deuda - a.deuda || a.masVieja.localeCompare(b.masVieja) || a.personaNombre.localeCompare(b.personaNombre));
+}
+
+/** De la más vieja a la más nueva (si tienen la misma fecha, por id para que siempre salga igual). */
+export const ordenarPorFecha = <C extends Pick<Concesion, 'id' | 'fecha'>>(cs: C[]) => [...cs].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id));
+
+/** Cuánto le toca a cada concesión de un pago a nombre de la persona. */
+export interface RepartoPago { concesionId: string; folioVenta: string; saldoAntes: number; monto: number; saldoQueda: number }
+
+/**
+ * Reparte un pago: primero a la concesión más vieja hasta saldarla, luego a
+ * la siguiente. Solo las abiertas con saldo. Las que no tocan no salen.
+ */
+export function repartirPago(cs: Pick<Concesion, 'id' | 'folioVenta' | 'fecha' | 'estado' | 'saldo'>[], monto: number): RepartoPago[] {
+  let resta = r2(monto);
+  const out: RepartoPago[] = [];
+  for (const c of ordenarPorFecha(cs.filter(x => x.estado === 'abierta' && x.saldo > 0))) {
+    if (resta < CASI_CERO) break;
+    const toca = r2(Math.min(resta, c.saldo));
+    if (toca <= 0) continue;
+    resta = r2(resta - toca);
+    out.push({ concesionId: c.id, folioVenta: c.folioVenta, saldoAntes: c.saldo, monto: toca, saldoQueda: r2(Math.max(0, c.saldo - toca)) });
+  }
+  return out;
+}
+
+/** Problema con un pago a nombre de la persona (null si se puede). */
+export function problemaPagoPersona(deuda: number, monto: number, metodo: string, metodosDinero: string[]): string | null {
+  if (!(deuda > 0)) return 'Esta persona ya no debe nada en concesiones.';
+  if (!Number.isFinite(monto) || monto <= 0) return 'Escribe cuánto paga, por ejemplo 500.';
+  if (monto > deuda + CASI_CERO) return `No puede pagar más de lo que debe (${deuda.toFixed(2)}).`;
+  if (!metodosDinero.includes(metodo)) return 'El pago solo se recibe en dinero (efectivo, tarjeta o transferencia).';
+  return null;
+}
+
+/** Texto del reparto para mostrar antes de confirmar: "con-…: $X, queda $0". */
+export const textoReparto = (r: RepartoPago, $: (n: number) => string) => `${r.concesionId}: ${$(r.monto)}, queda ${$(r.saldoQueda)}`;
+
 // ------------------------------------------------------------ corte
 
 export interface AbonosEnCorte { monto: number; abonos: number; porMetodo: Record<string, number> }
@@ -168,17 +241,17 @@ export interface ConcesionAnterior { folio: string; personaId: string | null; pe
 
 /**
  * Vista previa de "Pasar concesiones anteriores": las ventas (no canceladas)
- * con pagos 'concesion' que todavía no tienen su concesión. Las que no son
+ * con pagos 'concesion' (o del método viejo 'credito') que todavía no tienen su concesión. Las que no son
  * de una persona registrada se muestran con su problema y no se pasan.
  */
 export function concesionesAnteriores(ventas: VentaConConcesion[], foliosYaPasados: Set<string>): ConcesionAnterior[] {
   return ventas
-    .filter(v => v.estado !== 'cancelada' && v.pagos.some(esConcesion) && !foliosYaPasados.has(v.folio))
+    .filter(v => v.estado !== 'cancelada' && tieneCredito(v.pagos) && !foliosYaPasados.has(v.folio))
     .map(v => {
       const personaId = v.cliente.tipo !== 'publico' && v.cliente.personaId ? v.cliente.personaId : null;
       return {
         folio: v.folio, personaId, personaNombre: v.cliente.nombre || 'Público general', fecha: v.fechaLocal,
-        monto: montoConcesion(v.pagos), piezas: piezasDeVenta(v.lineas),
+        monto: montoACredito(v.pagos), piezas: piezasDeVenta(v.lineas),
         problema: personaId ? null : 'No es de una emprendedora o líder registrada: no se puede pasar.'
       };
     })
