@@ -12,12 +12,15 @@ import { pideReferencia, tiposPago } from '../pagos/tipos';
 import { usePersonas } from '../pagina/persona';
 import { equipoActual } from '../plataforma';
 import { anchoGuardado, imprimirTicket } from '../venta/imprimir';
-import { TicketAbono } from '../venta/Ticket';
-import { deudaDe, filtrarConcesiones, puedeDevolverConcesion, type Concesion, type ConcesionAnterior } from '../concesiones/modelo';
+import { TicketAbono, TicketPagoPersona } from '../venta/Ticket';
+import {
+  agruparPorPersona, deudaDe, filtrarConcesiones, problemaPagoPersona, puedeDevolverConcesion, repartirPago, textoReparto,
+  type Concesion, type ConcesionAnterior, type GrupoPersona
+} from '../concesiones/modelo';
 import { RegresoPiezasConcesion } from './RegresoPiezasConcesion';
 import {
-  cancelarConcesion, pasarConcesionesAnteriores, registrarAbono, useConcesionesAbiertas, useConcesionesDe, vistaPreviaConcesionesAnteriores,
-  type TicketAbono as DatosTicketAbono
+  cancelarConcesion, pasarConcesionesAnteriores, recibirPagoPersona, registrarAbono, useConcesionesAbiertas, useConcesionesDe, vistaPreviaConcesionesAnteriores,
+  type TicketAbono as DatosTicketAbono, type TicketPagoPersona as DatosTicketPagoPersona
 } from '../concesiones/acciones';
 import { MarcoModal, useEnvio } from './Modal';
 
@@ -38,12 +41,16 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
   const [pasar, setPasar] = useState(false);
   const [ticket, setTicket] = useState<DatosTicketAbono | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
+  const [pagoPersona, setPagoPersona] = useState<GrupoPersona<Concesion> | null>(null);
+  const [ticketPersona, setTicketPersona] = useState<DatosTicketPagoPersona | null>(null);
   const esAdmin = perfil.rol === 'admin';
 
   if (lista.estado === 'cargando') return <p className="muted">Cargando concesiones…</p>;
   if (lista.estado === 'error') return <p className="error" role="alert">No se pudieron consultar las concesiones. Revisa la conexión.</p>;
   const telefonos = personas.estado === 'listo' ? Object.fromEntries(personas.personas.map(p => [p.id, p.telefono])) : {};
-  const visibles = filtrarConcesiones(lista.concesiones, q, telefonos);
+  const grupos = agruparPorPersona(filtrarConcesiones(lista.concesiones, q, telefonos));
+  const alternar = (k: string) => setAbiertos(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const debenEnTotal = deudaDe(lista.concesiones);
 
   return (
@@ -61,34 +68,64 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
         {esAdmin && <button className="btn" onClick={() => setPasar(true)}>Pasar concesiones anteriores</button>}
       </div>
       {!cajaAbierta && <p className="nota-apartado small">Para recibir abonos, abre esta caja primero (pestaña Cobrar).</p>}
-      {!visibles.length ? (
+      {!grupos.length ? (
         <p className="muted">{q ? 'Ninguna concesión abierta coincide con la búsqueda.' : 'No hay concesiones abiertas.'}</p>
       ) : (
-        <div className="tabla-desplazable">
-          <table className="tabla concesiones-tabla">
-            <thead>
-              <tr><th>Persona</th><th>Fecha</th><th>Venta</th><th className="num">Total</th><th className="num">Abonado</th><th className="num">Saldo</th><th /></tr>
-            </thead>
-            <tbody>
-              {visibles.map(c => (
-                <tr key={c.id}>
-                  <td><strong>{c.personaNombre}</strong>{telefonos[c.personaId] && <span className="muted small bloque">{telefonos[c.personaId]}</span>}</td>
-                  <td>{fecha(c.fecha)}</td>
-                  <td className="small">{c.folioVenta}<span className="muted small bloque">{c.piezas.length} pieza{c.piezas.length === 1 ? '' : 's'}</span></td>
-                  <td className="num">{$(c.total)}</td>
-                  <td className="num">{$(c.pagado)}<span className="muted small bloque">{c.abonos.length} abono{c.abonos.length === 1 ? '' : 's'}</span></td>
-                  <td className="num"><strong>{$(c.saldo)}</strong></td>
-                  <td className="acciones-fila">
-                    <button className="btn primario mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir abonos'} onClick={() => setAbonar(c)}>Registrar abono</button>
-                    {puedeDevolverConcesion(perfil.rol) && <button className="btn mini" onClick={() => setRegreso(c)}>Regresó piezas</button>}
-                    {esAdmin && <button className="btn mini" onClick={() => setCancelar(c)}>Cancelar</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="concesiones-personas">
+          {grupos.map(g => {
+            const k = g.personaId || g.personaNombre;
+            const abierto = abiertos.has(k);
+            return (
+              <li key={k} className={abierto ? 'concesion-persona abierta' : 'concesion-persona'}>
+                <div className="concesion-persona-fila">
+                  <button type="button" className="concesion-persona-boton" aria-expanded={abierto} onClick={() => alternar(k)}>
+                    <span className="concesion-persona-nombre">
+                      <strong>{g.personaNombre}</strong>
+                      {telefonos[g.personaId] && <span className="muted small">{telefonos[g.personaId]}</span>}
+                    </span>
+                    <span className="concesion-persona-dato"><span className="muted small">Abiertas</span>{g.abiertas}</span>
+                    <span className="concesion-persona-dato"><span className="muted small">Desde</span>{fecha(g.masVieja)}</span>
+                    <span className="concesion-persona-dato deuda"><span className="muted small">Debe</span><strong>{$(g.deuda)}</strong></span>
+                    <span className="concesion-persona-flecha" aria-hidden="true">{abierto ? '▾' : '▸'}</span>
+                  </button>
+                  <button className="btn primario mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir pagos'} onClick={() => setPagoPersona(g)}>Recibir pago</button>
+                </div>
+                {abierto && (
+                  <div className="tabla-desplazable">
+                    <table className="tabla concesiones-tabla">
+                      <thead>
+                        <tr><th>Folio</th><th>Fecha</th><th>Venta</th><th className="num">Total</th><th className="num">Abonado</th><th className="num">Saldo</th><th /></tr>
+                      </thead>
+                      <tbody>
+                        {g.concesiones.map(c => (
+                          <tr key={c.id}>
+                            <td className="small">{c.id}</td>
+                            <td>{fecha(c.fecha)}</td>
+                            <td className="small">{c.folioVenta}<span className="muted small bloque">{c.piezas.length} pieza{c.piezas.length === 1 ? '' : 's'}</span></td>
+                            <td className="num">{$(c.total)}</td>
+                            <td className="num">{$(c.pagado)}<span className="muted small bloque">{c.abonos.length} abono{c.abonos.length === 1 ? '' : 's'}</span></td>
+                            <td className="num"><strong>{$(c.saldo)}</strong></td>
+                            <td className="acciones-fila">
+                              <button className="btn mini" disabled={!cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para recibir abonos'} onClick={() => setAbonar(c)}>Abonar a esta</button>
+                              {puedeDevolverConcesion(perfil.rol) && <button className="btn mini" onClick={() => setRegreso(c)}>Regresó piezas</button>}
+                              {esAdmin && <button className="btn mini" onClick={() => setCancelar(c)}>Cancelar</button>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
+      {pagoPersona && (
+        <RecibirPagoPersona g={pagoPersona} perfil={perfil} caja={caja} fechaDia={fechaDia} onCerrar={() => setPagoPersona(null)}
+          onListo={t => { setPagoPersona(null); setTicketPersona(t); setAviso(`Pago ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.deudaQueda > 0 ? `Sigue debiendo ${$(t.deudaQueda)}.` : 'Ya no debe nada en concesiones.'}`); }} />
+      )}
+      {ticketPersona && <ImprimirPagoPersona t={ticketPersona} onCerrar={() => setTicketPersona(null)} />}
       {abonar && (
         <RegistrarAbono c={abonar} perfil={perfil} caja={caja} fechaDia={fechaDia} onCerrar={() => setAbonar(null)}
           onListo={t => { setAbonar(null); setTicket(t); setAviso(`Abono ${t.folioAbono} de ${t.personaNombre}: ${$(t.monto)}. ${t.liquidada ? 'La concesión quedó pagada.' : `Queda ${$(t.saldoQueda)}.`}`); }} />
@@ -158,6 +195,79 @@ function RegistrarAbono({ c, perfil, caja, fechaDia, onCerrar, onListo }: { c: C
   );
 }
 
+/** "Recibir pago" a nombre de la persona: se reparte de la concesión más vieja a la más nueva. */
+function RecibirPagoPersona({ g, perfil, caja, fechaDia, onCerrar, onListo }: { g: GrupoPersona<Concesion>; perfil: PerfilUsuario; caja: IdCaja; fechaDia: string; onCerrar: () => void; onListo: (t: DatosTicketPagoPersona) => void }) {
+  const metodos = metodosAbono();
+  const [monto, setMonto] = useState(String(g.deuda));
+  const [metodo, setMetodo] = useState(metodos[0]?.id ?? 'efectivo');
+  const [referencia, setReferencia] = useState('');
+  const { enviando, error, setError, enviar } = useEnvio();
+  const m = leerMonto(monto);
+  const problema = m === null ? 'Escribe cuánto paga, por ejemplo 500.' : problemaPagoPersona(g.deuda, m, metodo, metodos.map(t => t.id));
+  const reparto = !problema && m !== null ? repartirPago(g.concesiones, m) : [];
+
+  function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (problema || m === null) return setError(problema);
+    void enviar(async () => {
+      const r = await recibirPagoPersona(db, {
+        concesionIds: g.concesiones.map(c => c.id), monto: m, metodo, referencia, caja, fechaDia, perfil, equipo: equipoActual(),
+        metodosDinero: metodos.map(t => t.id), pideReferencia, esperado: reparto
+      });
+      if (!r.ok) return r.error;
+      onListo(r.ticket);
+      return null;
+    });
+  }
+
+  return (
+    <MarcoModal titulo={`Pago de ${g.personaNombre}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
+      <dl className="totales">
+        <dt>Concesiones abiertas</dt><dd>{g.abiertas}</dd>
+        <dt className="total">Debe en total</dt><dd className="total">{$(g.deuda)}</dd>
+      </dl>
+      <label className="campo">
+        <span>Monto del pago (máximo {$(g.deuda)})</span>
+        <input inputMode="decimal" value={monto} onChange={e => setMonto(e.target.value)} placeholder="0.00" autoFocus />
+      </label>
+      <label className="campo">
+        <span>Forma de pago</span>
+        <select value={metodo} onChange={e => setMetodo(e.target.value)}>
+          {metodos.map(t => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+        </select>
+      </label>
+      {pideReferencia(metodo) && (
+        <label className="campo">
+          <span>Número de referencia *</span>
+          <input value={referencia} onChange={e => setReferencia(e.target.value)} placeholder="Núm. de referencia" />
+        </label>
+      )}
+      {reparto.length > 0 ? (
+        <div className="reparto-pago">
+          <p className="small"><strong>Así se reparte</strong> (primero la más vieja):</p>
+          <ul>{reparto.map(r => <li key={r.concesionId}>{textoReparto(r, $)}</li>)}</ul>
+          <p className="resumen-cobro">Después del pago debe {$(Math.max(0, Math.round((g.deuda - (m ?? 0)) * 100) / 100))}</p>
+        </div>
+      ) : monto.trim() && problema ? <p className="nota-apartado small">{problema}</p> : null}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="btn primario ancho" disabled={enviando || !!problema}>{enviando ? 'Guardando…' : `Recibir ${m && !problema ? $(m) : 'pago'}`}</button>
+    </MarcoModal>
+  );
+}
+
+function ImprimirPagoPersona({ t, onCerrar }: { t: DatosTicketPagoPersona; onCerrar: () => void }) {
+  const ticket: ReactNode = <TicketPagoPersona t={t} ancho={anchoGuardado()} />;
+  return (
+    <MarcoModal titulo={`Ticket del pago ${t.folioAbono}`} onCerrar={onCerrar} sinConfirmar>
+      <div className="vista-ticket">{ticket}</div>
+      <div className="acciones">
+        <button className="btn primario" onClick={() => void imprimirTicket(anchoGuardado())}>Imprimir ticket</button>
+      </div>
+      {createPortal(<div className="ticket-impresion" aria-hidden="true">{ticket}</div>, document.body)}
+    </MarcoModal>
+  );
+}
+
 function CancelarConcesion({ c, perfil, onCerrar, onListo }: { c: Concesion; perfil: PerfilUsuario; onCerrar: () => void; onListo: (m: string) => void }) {
   const [motivo, setMotivo] = useState('');
   const { enviando, error, enviar } = useEnvio();
@@ -187,7 +297,7 @@ function PasarAnteriores({ perfil, onCerrar, onListo }: { perfil: PerfilUsuario;
   return (
     <MarcoModal titulo="Pasar concesiones anteriores" clase="modal-amplio" onCerrar={onCerrar} enviando={enviando}
       onEnviar={e => { e.preventDefault(); void enviar(async () => { const r = await pasarConcesionesAnteriores(db, vista ?? [], perfil, equipoActual()); if (!r.ok) return r.error; onListo(`Se pasaron ${r.creadas} concesiones anteriores.`); return null; }); }}>
-      <p className="muted small">Ventas cobradas antes con el método «Concesión» que todavía no tienen su concesión. Esto es solo una vista previa: no se crea nada hasta que confirmes. No cambia ventas, cortes ni stock.</p>
+      <p className="muted small">Ventas cobradas antes con el método «Concesión» o «Crédito» que todavía no tienen su concesión. Esto es solo una vista previa: no se crea nada hasta que confirmes. No cambia ventas, cortes ni stock.</p>
       {errorCarga ? <p className="error" role="alert">{errorCarga}</p> : !vista ? <p className="muted">Revisando ventas…</p> : !vista.length ? <p className="muted">No hay concesiones anteriores por pasar.</p> : (
         <div className="tabla-desplazable">
           <table className="tabla">

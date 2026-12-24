@@ -19,7 +19,7 @@ import { sumarExistencias } from '../venta/cambios';
 import { COLECCION_VENTAS, type LineaVendida } from '../venta/registrarVenta';
 import { normalizarConcesion } from './acciones';
 import {
-  COL_CONCESIONES, conDevolucion, factorConcesion, indicesDevueltos, montoConcesion, problemaDevolucion, puedeDevolverConcesion,
+  COL_CONCESIONES, conDevolucion, factorConcesion, indicesDevueltos, montoACredito, problemaDevolucion, puedeDevolverConcesion,
   valorDevuelto, variantesDePiezas, type Concesion, type DevolucionConcesion, type PiezaDevuelta
 } from './modelo';
 
@@ -49,7 +49,7 @@ export async function prepararDevolucion(db: Firestore, c: Concesion): Promise<D
     const vs = (s.exists() && Array.isArray(s.data().variantes) ? s.data().variantes : []) as { id: string; color?: string; talla?: string }[];
     opciones[id] = vs.map(x => ({ id: String(x.id), etiqueta: etiquetaVariante({ color: String(x.color ?? ''), talla: String(x.talla ?? '') }) || String(x.id) }));
   }
-  return { factor: v ? factorConcesion(c.piezas, montoConcesion(pagos)) : 1, variantes, opciones };
+  return { factor: v ? factorConcesion(c.piezas, montoACredito(pagos)) : 1, variantes, opciones };
 }
 
 export async function devolverPiezasConcesion(db: Firestore, d: {
@@ -74,7 +74,7 @@ export async function devolverPiezasConcesion(db: Firestore, d: {
       const c = normalizarConcesion(con.id, con.data());
       const venta = await tx.get(doc(db, COLECCION_VENTAS, c.folioVenta));
       const pagos = (venta.exists() && Array.isArray(venta.data().pagos) ? venta.data().pagos : []) as { metodo: string; monto: number }[];
-      const factor = venta.exists() ? factorConcesion(c.piezas, montoConcesion(pagos)) : 1;
+      const factor = venta.exists() ? factorConcesion(c.piezas, montoACredito(pagos)) : 1;
       const ya = indicesDevueltos(c);
       const indices = new Set<number>();
       for (const e of d.elegidas) {

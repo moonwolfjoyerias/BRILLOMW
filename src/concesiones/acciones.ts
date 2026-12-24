@@ -8,8 +8,9 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COLECCION_TURNOS, idTurno, type IdCaja } from '../caja/turno';
 import { COLECCION_CONTADORES, COLECCION_REFERENCIAS, COLECCION_VENTAS } from '../venta/registrarVenta';
 import {
-  COL_CONCESIONES, CONTADOR_ABONOS, concesionesAnteriores, conAbono, folioAbono, nuevaConcesion, problemaAbono,
-  type AbonoConcesion, type AbonoTurno, type Concesion, type ConcesionAnterior, type DevolucionConcesion, type VentaConConcesion
+  COL_CONCESIONES, CONTADOR_ABONOS, METODO_CONCESION, METODO_CREDITO, concesionesAnteriores, conAbono, deudaDe, folioAbono, nuevaConcesion,
+  problemaAbono, problemaPagoPersona, repartirPago,
+  type AbonoConcesion, type AbonoTurno, type Concesion, type ConcesionAnterior, type DevolucionConcesion, type RepartoPago, type VentaConConcesion
 } from './modelo';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -129,6 +130,99 @@ export async function registrarAbono(db: Firestore, d: {
   }
 }
 
+export interface TicketPagoPersona {
+  folioAbono: string;
+  fecha: string;
+  caja: IdCaja;
+  personaNombre: string;
+  monto: number;
+  metodo: string;
+  referencia?: string;
+  deudaAntes: number;
+  deudaQueda: number;
+  reparto: RepartoPago[];
+  por: string;
+}
+
+const mismoReparto = (a: RepartoPago[], b: RepartoPago[]) =>
+  a.length === b.length && a.every((x, i) => x.concesionId === b[i].concesionId && Math.abs(x.monto - b[i].monto) < 0.005);
+const pesos = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * "Recibir pago" a nombre de la persona: reparte el monto de la concesión más
+ * vieja a la más nueva. En UNA transacción: un solo folio (un número del
+ * contador), un abono en cada concesión que toca (con el mismo folio y la
+ * misma forma que registrarAbono, para que pase abonoValido), la referencia
+ * una vez, UNA sola entrada en el turno con el monto completo (el corte y
+ * "Dinero que entró" la suman una vez; el reparto va dentro) y un registro
+ * en auditoria. `esperado`: el reparto que vio quien cobra; si las
+ * concesiones cambiaron mientras tanto, no guarda nada y pide revisar.
+ * No crea comprasBrillo: no cuenta para Plan MW ni comisiones.
+ */
+export async function recibirPagoPersona(db: Firestore, d: {
+  concesionIds: string[]; monto: number; metodo: string; referencia?: string; caja: IdCaja; fechaDia: string;
+  perfil: PerfilUsuario; equipo: string; metodosDinero: string[]; pideReferencia: (m: string) => boolean; esperado?: RepartoPago[];
+}): Promise<{ ok: true; ticket: TicketPagoPersona } | { ok: false; error: string }> {
+  const monto = r2(d.monto);
+  const referencia = d.referencia?.trim() ?? '';
+  if (d.pideReferencia(d.metodo) && !referencia) return { ok: false, error: 'Escribe el número de referencia del pago.' };
+  if (!d.concesionIds.length) return { ok: false, error: 'Esta persona no tiene concesiones abiertas.' };
+  const turnoId = idTurno(d.fechaDia, d.caja);
+  const refPago = referencia ? doc(db, COLECCION_REFERENCIAS, `${d.metodo}_${referencia}`) : null;
+  try {
+    const ticket = await runTransaction(db, async tx => {
+      const turnoRef = doc(db, COLECCION_TURNOS, turnoId);
+      const contRef = doc(db, COLECCION_CONTADORES, CONTADOR_ABONOS);
+      const turno = await tx.get(turnoRef);
+      const cont = await tx.get(contRef);
+      const ref = refPago ? await tx.get(refPago) : null;
+      const snaps = [];
+      for (const id of new Set(d.concesionIds)) snaps.push(await tx.get(doc(db, COL_CONCESIONES, id)));
+      if (!turno.exists() || turno.data().estado !== 'abierta') throw new Error('Para recibir un pago, la caja tiene que estar abierta.');
+      if (ref?.exists()) throw new Error(`Esa referencia ya se registró antes (folio ${String(ref.data().folio ?? '?')}). Revisa el comprobante.`);
+      const cs = snaps.filter(s => s.exists()).map(s => normalizarConcesion(s.id, s.data()!)).filter(c => c.estado === 'abierta');
+      if (!cs.length) throw new Error('Esta persona ya no tiene concesiones abiertas.');
+      if (new Set(cs.map(c => c.personaId)).size > 1) throw new Error('Las concesiones no son de la misma persona.');
+      const deudaAntes = deudaDe(cs);
+      const problema = problemaPagoPersona(deudaAntes, monto, d.metodo, d.metodosDinero);
+      if (problema) throw new Error(problema);
+      const reparto = repartirPago(cs, monto);
+      if (d.esperado && !mismoReparto(reparto, d.esperado)) throw new Error('Sus concesiones cambiaron mientras tanto. Cierra y vuelve a abrir «Recibir pago» para ver el reparto nuevo.');
+      const numero = Number(cont.exists() ? cont.data().siguiente : 1) || 1;
+      const folio = folioAbono(numero);
+      const fecha = new Date().toISOString();
+      for (const r of reparto) {
+        const c = cs.find(x => x.id === r.concesionId)!;
+        const abono: AbonoConcesion = { monto: r.monto, metodo: d.metodo, folioAbono: folio, caja: turnoId, por: d.perfil.nombre, fecha };
+        const despues = conAbono(c, abono);
+        r.saldoQueda = r2(despues.saldo);
+        tx.update(doc(db, COL_CONCESIONES, c.id), { abonos: despues.abonos, pagado: despues.pagado, saldo: despues.saldo, ...(despues.estado !== c.estado ? { estado: despues.estado } : {}) });
+      }
+      const deudaQueda = r2(Math.max(0, deudaAntes - monto));
+      const c0 = cs[0];
+      const enTurno: AbonoTurno = {
+        folioAbono: folio, concesionId: reparto[0].concesionId, personaId: c0.personaId, personaNombre: c0.personaNombre, monto, metodo: d.metodo,
+        ...(referencia ? { referencia } : {}), saldoQueda: deudaQueda, por: d.perfil.nombre, fecha, reparto
+      };
+      tx.update(turnoRef, { abonosConcesion: [...((turno.data().abonosConcesion as AbonoTurno[] | undefined) ?? []), enTurno] });
+      tx.set(contRef, { siguiente: numero + 1 }, { merge: true });
+      if (refPago) tx.set(refPago, { metodo: d.metodo, referencia, monto, folio, fechaDia: d.fechaDia, fecha: serverTimestamp() });
+      const detalle = reparto.map(r => `${r.concesionId} (venta ${r.folioVenta}): ${pesos(r.monto)}, queda ${pesos(r.saldoQueda)}`).join('; ');
+      const texto = `Pago ${folio} de ${c0.personaNombre} a sus concesiones: ${pesos(monto)} (${d.metodo}). Reparto: ${detalle}. Debía ${pesos(deudaAntes)}, queda ${pesos(deudaQueda)}.`;
+      const reg = nuevoRegistroActividad(d.perfil, 'caja', 'pago_concesiones_persona', conOrigen(texto, d.equipo), d.equipo, new Date());
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+      return {
+        folioAbono: folio, fecha, caja: d.caja, personaNombre: c0.personaNombre, monto, metodo: d.metodo, ...(referencia ? { referencia } : {}),
+        deudaAntes, deudaQueda, reparto, por: d.perfil.nombre
+      } satisfies TicketPagoPersona;
+    });
+    return { ok: true, ticket };
+  } catch (e) {
+    if (e instanceof FirebaseError) return { ok: false, error: e.code === 'permission-denied' ? 'Firebase rechazó el pago. Revisa tu permiso y que las concesiones sigan abiertas.' : 'No se pudo guardar el pago. Revisa tu conexión.' };
+    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo guardar el pago.' };
+  }
+}
+
 /** Solo Administración. Las piezas NO regresan al inventario solas; queda en Actividad. */
 export async function cancelarConcesion(db: Firestore, c: Concesion, motivo: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   if (perfil.rol !== 'admin') return 'Solo Administración puede cancelar una concesión.';
@@ -155,7 +249,7 @@ export async function vistaPreviaConcesionesAnteriores(db: Firestore): Promise<C
     getDocs(collection(db, COL_CONCESIONES))
   ]);
   const pasados = new Set(ya.docs.map(d => String(d.data().folioVenta ?? '')));
-  const conConcesion = ventas.docs.map(d => ({ ...(d.data() as VentaConConcesion), folio: d.id })).filter(v => Array.isArray(v.pagos) && v.pagos.some(p => p.metodo === 'concesion'));
+  const conConcesion = ventas.docs.map(d => ({ ...(d.data() as VentaConConcesion), folio: d.id })).filter(v => Array.isArray(v.pagos) && v.pagos.some(p => p.metodo === METODO_CONCESION || p.metodo === METODO_CREDITO));
   return concesionesAnteriores(conConcesion, pasados);
 }
 
