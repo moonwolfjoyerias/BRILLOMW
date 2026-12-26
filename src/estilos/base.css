@@ -2898,3 +2898,16 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .lector-foto-guia { position: absolute; left: 50%; top: 50%; height: 70%; max-width: 80%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 3px dashed #c5abf6; border-radius: 12px; pointer-events: none; }
 .lector-foto-botones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .lector-foto-botones .btn { min-height: 44px; min-width: 44px; }
+
+/* Rifa: boletos del mes en curso (solo lectura) */
+.rifa-en-curso { margin: 8px 0 24px; }
+.rifa-en-curso-resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0; }
+.rifa-en-curso-resumen .dato { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--mw-border); border-radius: 12px; background: var(--fondo-suave); }
+.rifa-en-curso-resumen .dato strong { font-family: 'Cinzel', serif; font-size: 1.6rem; color: var(--mw-purple); line-height: 1.1; }
+.rifa-en-curso-resumen .dato span { font-size: .9rem; color: var(--mw-text-muted); }
+.rifa-en-curso-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.rifa-en-curso-filtros input[type=search] { flex: 1 1 220px; min-width: 0; min-height: 44px; }
+.rifa-en-curso-filtros .segmentado { display: flex; flex-wrap: wrap; gap: 6px; }
+.rifa-en-curso-filtros .nav-boton, .rifa-en-curso-filtros .btn { min-height: 44px; }
+.rifa-en-curso-tabla td:last-child { min-width: 120px; }
+.rifa-en-curso-tabla .barra-progreso { margin: 0; }

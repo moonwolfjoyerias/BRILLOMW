@@ -19,7 +19,7 @@ import { usePersonasAdmin } from '../personas/acciones';
 import { HITOS_CONSTANCIA, nombreCompletoPersona } from '../personas/modelo';
 import { pagarBono, registrarPago, useComisiones, useDestinoComision } from '../comisiones/acciones';
 import { clavePago, infoSubPeriodo, montoBonoRango, periodosDePago, type PeriodoPago } from '../comisiones/modelo';
-import { boletosPorPuntos, buscarPersonaEnArbol, comisionesDelMes, esMesMensual, etiquetaMes, mesKey, puntosPeriodo, rangoDelMes, subarbol, type ComisionPeriodo, type Miembro } from '../arbol/modelo';
+import { boletosPorPuntos, buscarPersonaEnArbol, comisionesDelMes, metaBoleto as metaDeBoleto, esMesMensual, etiquetaMes, mesKey, puntosPeriodo, rangoDelMes, subarbol, type ComisionPeriodo, type Miembro } from '../arbol/modelo';
 import { ascensoPrimeraVez, ascensosPorConfirmar, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente, requisitosPara } from '../arbol/planmw';
 import { confirmarAscenso } from '../planmw/acciones';
 import { rangoLabel } from '../personas/modelo';
@@ -341,7 +341,7 @@ export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { persona
   const p = m ? puntosPeriodo(m, mk) : null;
   const total = p ? p.p1 + p.p2 : 0;
   const boletos = boletosPorPuntos(total);
-  const metaBoleto = total < 3000 ? 3000 : 3000 + boletos * 1000;
+  const metaBoleto = metaDeBoleto(total);
   const equipo = m ? subarbol(miembros, m.id).size - 1 : 0;
   const info = m && equipo > 0 ? rangoDelMes(miembros, m.id, mk) : null;
   const c = m && equipo > 0 ? comisionesDelMes(miembros, m.id, mk) : null;

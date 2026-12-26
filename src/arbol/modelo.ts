@@ -599,6 +599,8 @@ export function resumenPorLinea(miembros: Miembro[], raiz: string, mk: string): 
 // ---------- Rifa por puntos ----------
 
 export const boletosPorPuntos = (total: number) => (total < 3000 ? 0 : Math.floor((total - 3000) / 1000) + 1);
+/** Puntos donde se gana el siguiente boleto: 3,000 si no tiene; si ya tiene, 3,000 + boletos × 1,000. */
+export const metaBoleto = (total: number) => (total < 3000 ? 3000 : 3000 + boletosPorPuntos(total) * 1000);
 
 export function fechaSorteoRifa(mesCompras: string): string {
   const [y, m] = mesCompras.split('-').map(Number);

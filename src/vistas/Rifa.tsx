@@ -33,7 +33,9 @@ import {
   type PremioRifa
 } from '../rifa/modelo';
 import { confirmarGanadora, eliminarOpcion, fijarModo, guardarOpcion, guardarPremio, sincronizarFolios, useRifa } from '../rifa/acciones';
-import { hojaExcelBoletos } from '../rifa/excel';
+import { hojaExcelBoletos, hojaExcelMesEnCurso } from '../rifa/excel';
+import { boletosMesEnCurso, filtrarMesEnCurso, resumenMesEnCurso, CERCA_DE_BOLETO, type PersonaRifa } from '../rifa/mesEnCurso';
+import type { Miembro } from '../arbol/modelo';
 
 const TEXTO_MODO: Record<ModoRifa, string> = {
   solicitud: 'Solicitud — cada quien pide algo',
@@ -212,6 +214,10 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
         ) : (
           <p className="muted small">Agrega opciones arriba para que puedan votar.</p>
         ))}
+
+      <BoletosMesEnCurso mesKey={mesActual} cargando={personas.estado !== 'listo' || arbol.estado === 'cargando'}
+        personas={personas.estado === 'listo' ? personas.personas.map(p => ({ id: p.id, usuario: p.usuario, nombre: nombreCompletoPersona(p), estado: p.estado })) : []}
+        miembros={arbol.estado === 'listo' ? arbol.miembros : []} />
 
       <h2>Boletos de {nombreMes(mesPasado)}</h2>
       <p className="muted small">Sorteo oficial: {fechaSorteo(mesPasado)}. Son los boletos que se ganaron ese mes con los puntos del árbol de equipo (1 al llegar a 3,000 y 1 más por cada 1,000).</p>
@@ -424,5 +430,60 @@ function HojaBoletos({ boletos, mesKey, onCerrar }: { boletos: BoletoRifa[]; mes
       </AccionesModal>
       {createPortal(<div className="reporte-impresion" aria-hidden="true">{contenido}</div>, document.body)}
     </MarcoModal>
+  );
+}
+
+const pts = (n: number) => n.toLocaleString('es-MX');
+
+/** Boletos del mes en curso: van hasta hoy (solo lectura, sin folios). */
+function BoletosMesEnCurso({ mesKey, personas, miembros, cargando }: { mesKey: string; personas: PersonaRifa[]; miembros: Miembro[]; cargando: boolean }) {
+  const [texto, setTexto] = useState('');
+  const [soloConBoleto, setSoloConBoleto] = useState(false);
+  const filas = useMemo(() => boletosMesEnCurso(personas, miembros, mesKey), [personas, miembros, mesKey]);
+  const vistas = filtrarMesEnCurso(filas, texto, soloConBoleto);
+  const r = resumenMesEnCurso(filas);
+  const mes = nombreMes(mesKey);
+  return (
+    <section className="rifa-en-curso" aria-label={`Boletos de ${mes} hasta hoy`}>
+      <h2>Boletos de {mes} — van hasta hoy</h2>
+      <p className="muted small">Todavía no son finales: se cierran el último día del mes. Sorteo: {fechaSorteo(mesKey)}.</p>
+      {cargando ? <p className="muted small">Cargando puntos del árbol…</p> : !filas.length ? (
+        <p className="muted small">Nadie tiene puntos este mes todavía.</p>
+      ) : (
+        <>
+          <div className="rifa-en-curso-resumen" role="status">
+            <div className="dato"><strong>{r.conBoleto}</strong><span>{r.conBoleto === 1 ? 'persona ya tiene boleto' : 'personas ya tienen boleto'}</span></div>
+            <div className="dato"><strong>{r.boletos}</strong><span>{r.boletos === 1 ? 'boleto en total' : 'boletos en total'}</span></div>
+            <div className="dato"><strong>{r.cerca}</strong><span>{r.cerca === 1 ? 'está' : 'están'} a menos de {pts(CERCA_DE_BOLETO)} puntos de su siguiente boleto</span></div>
+          </div>
+          <div className="rifa-en-curso-filtros">
+            <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder="Buscar por nombre" aria-label="Buscar por nombre" data-sin-confirmar />
+            <div className="segmentado" role="group" aria-label="Quiénes se ven">
+              <button type="button" className={soloConBoleto ? 'nav-boton' : 'nav-boton activo'} aria-pressed={!soloConBoleto} onClick={() => setSoloConBoleto(false)}>Todas con puntos</button>
+              <button type="button" className={soloConBoleto ? 'nav-boton activo' : 'nav-boton'} aria-pressed={soloConBoleto} onClick={() => setSoloConBoleto(true)}>Solo las que ya tienen boleto</button>
+            </div>
+            <button type="button" className="btn" onClick={() => descargarXlsx(hojaExcelMesEnCurso(vistas), `Boletos_hasta_hoy_${mes.split(' ')[0].toLowerCase()}_${mesKey.slice(0, 4)}.xlsx`)} disabled={!vistas.length}>Descargar Excel</button>
+          </div>
+          {!vistas.length ? <p className="muted small">Nadie coincide con la búsqueda.</p> : (
+            <div className="tabla-desplazable">
+              <table className="tabla rifa-en-curso-tabla">
+                <thead><tr><th>Nombre</th><th className="num">Puntos del mes</th><th className="num">Boletos que lleva</th><th className="num">Le faltan</th><th>Avance</th></tr></thead>
+                <tbody>
+                  {vistas.map(f => (
+                    <tr key={f.personaId}>
+                      <td>{f.nombre}</td>
+                      <td className="num">{pts(f.puntos)}</td>
+                      <td className="num"><strong>{f.boletos}</strong></td>
+                      <td className="num">{pts(f.faltan)}</td>
+                      <td><div className="barra-progreso" role="img" aria-label={`${pts(f.puntos)} de ${pts(f.meta)} puntos para ${f.boletos ? 'otro boleto' : 'su primer boleto'}`}><div style={{ width: `${Math.min(100, (f.puntos / f.meta) * 100)}%` }} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
