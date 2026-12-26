@@ -30,6 +30,8 @@ import {
   quitarRenglon, textoTotales, totalesLista, type RenglonLista
 } from '../ubicaciones/listaEscaneo';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { BotonLeerFoto } from '../escaner/LeerCodigoFoto';
+import { BotonBuscarPorFoto } from './BuscarPorFoto';
 import { sonar } from '../caja/sonidos';
 import { cargarMiniatura } from '../pagina/fotosProducto';
 
@@ -750,6 +752,11 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
           <input ref={campo} type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
+        </div>
+        {/* Mismo camino que un código escaneado: el código leído de la foto, o el producto elegido por su foto. */}
+        <div className="escaner-foto-botones">
+          <BotonLeerFoto onCodigo={t => escanear(t)} />
+          <BotonBuscarPorFoto productos={productos} etiqueta="Buscar por foto de la pieza" onElegir={elegir} />
         </div>
         {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : aviso.startsWith('Código sin registrar') ? 'aviso-sin-alta small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
         {resultados.length > 0 && (

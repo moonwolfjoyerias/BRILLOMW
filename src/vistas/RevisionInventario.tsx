@@ -18,6 +18,8 @@ import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
 import { BotonCamara } from '../escaner/EscanerQR';
+import { BotonLeerFoto } from '../escaner/LeerCodigoFoto';
+import { BotonBuscarPorFoto } from './BuscarPorFoto';
 import { cargarMiniatura } from '../pagina/fotosProducto';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
@@ -339,6 +341,13 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         />
         <button className="btn primario" type="submit" disabled={cargando || !texto.trim() || estado === 'terminada'}>Agregar</button>
       </form>
+      {!cargando && estado !== 'terminada' && (
+        // Mismo camino que un código escaneado: el código leído de la foto, o el producto elegido por su foto.
+        <div className="escaner-foto-botones">
+          <BotonLeerFoto onCodigo={t => tomarCodigo(resolverCodigoConteo(productos, t))} />
+          <BotonBuscarPorFoto productos={productos} etiqueta="Buscar por foto de la pieza" onElegir={p => tomarCodigo(elegidaParaConteo({ producto: p, varianteId: null }))} />
+        </div>
+      )}
       <p className={`revision-aviso ${aviso?.tipo ?? ''}`} role="status" aria-live="polite">
         {aviso?.texto ?? `Contando en: ${nombreEspacio}`}{pendientes > 0 ? ' · Guardando…' : ''}
       </p>

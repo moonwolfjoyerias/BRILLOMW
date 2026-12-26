@@ -45,16 +45,16 @@ async function cargarIndice(): Promise<number> {
 }
 
 /** Botón con ícono de cámara + ventana de búsqueda. */
-export function BotonBuscarPorFoto({ productos, onElegir, className = 'btn' }: { productos: Producto[]; onElegir: (p: Producto) => void; className?: string }) {
+export function BotonBuscarPorFoto({ productos, onElegir, className = 'btn', etiqueta }: { productos: Producto[]; onElegir: (p: Producto) => void; className?: string; /** Texto visible (si no, solo el ícono). */ etiqueta?: string }) {
   const [abierto, setAbierto] = useState(false);
   return (
     <>
-      <button type="button" className={`${className} boton-camara boton-foto`} onClick={() => setAbierto(true)} aria-label="Buscar por foto" title="Buscar por foto">
+      <button type="button" className={`${className} boton-camara boton-foto${etiqueta ? ' con-texto' : ''}`} onClick={() => setAbierto(true)} aria-label={etiqueta ?? 'Buscar por foto'} title={etiqueta ?? 'Buscar por foto'}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.4-2h6.2L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" />
           <circle cx="12" cy="13" r="3.5" />
         </svg>
-        <span className="solo-lector">Buscar por foto</span>
+        {etiqueta ? <span>{etiqueta}</span> : <span className="solo-lector">Buscar por foto</span>}
       </button>
       {abierto && <BuscarPorFoto productos={productos} onCerrar={() => setAbierto(false)} onElegir={p => { setAbierto(false); onElegir(p); }} />}
     </>
