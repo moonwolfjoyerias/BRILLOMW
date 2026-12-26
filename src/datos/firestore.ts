@@ -353,6 +353,7 @@ export function registroBorrado(rutas: string[], a: Actor | null, db: F.Firestor
     datos: {
       id,
       usuarioId: a.usuario,
+      authUid: s.uid,
       usuarioNombre: a.nombre,
       rol: 'staff',
       modulo: coleccion,
