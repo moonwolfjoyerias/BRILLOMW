@@ -3,14 +3,19 @@
 // actualizan juntos, y la existencia se lee del producto real.
 import { useEffect, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDocs, onSnapshot, query, runTransaction, where, type Firestore } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore } from '../datos/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
   COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
   type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
-import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, normalizarDeMas, type UbicadaDeMas } from './deMas';
-import { moverStock } from '../stock/acciones';
+import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
+import { MOTIVO_TALLA_ENCONTRADA, destinoTalla, esTallaNueva, variantesConTallaNueva } from '../pagina/tallaNueva';
+import { leerCodigoTalla, mismaTalla } from '../pagina/codigoTalla';
+import { nuevoIdVariante } from '../pagina/edicion';
+import { etiquetaVariante, normalizarProducto } from '../pagina/producto';
+import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
+import { anotarMovimiento, moverStock } from '../stock/acciones';
 
 class ErrorUbicacion extends Error {}
 const ref = (db: Firestore) => doc(db, COL_PLANO, DOC_PLANO);
@@ -382,6 +387,130 @@ export async function descartarDeMas(db: Firestore, id: string, motivo: string, 
       tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: Math.max(0, (plano.conteo[d.espacioId] ?? 0) - d.cantidad) }, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
       tx.update(refD, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: ahora.toISOString(), motivo: motivo.trim() });
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_ubicadas_de_mas', conOrigen(`Ubicadas de más: ${d.cantidad} × ${d.nombre} se quitaron de ${d.lugar} (la existencia no cambia). Motivo: ${motivo.trim()}. Las ubicó ${d.por}.`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+// ---------- Tallas por revisar en Vitrinas (Parte 3) ----------
+
+/**
+ * "Otra talla o medida" (o un código con una talla que el producto no tiene) en
+ * Vitrinas → Agregar: no hay variante todavía, así que NO se ubica; queda como
+ * renglón "talla por revisar" en Ubicadas de más (la misma talla en el mismo
+ * espacio suma al mismo renglón). Si la talla ya existe, se ubica normal.
+ */
+export async function ubicarTallaNueva(
+  db: Firestore, d: { productoId: string; talla: string; cantidad: number; espacioId: string; nombre: string; codigo?: string },
+  perfil: PerfilUsuario, equipo: string
+): Promise<string | null> {
+  if (!Number.isInteger(d.cantidad) || d.cantidad < 1) return 'Escribe cuántas piezas (1 o más).';
+  try {
+    const sp0 = await getDoc(doc(db, 'productos', d.productoId));
+    if (!sp0.exists()) return 'Ese artículo ya no existe en el inventario.';
+    const dest = destinoTalla(normalizarProducto(d.productoId, sp0.data()), d.talla);
+    if (!dest) return 'Escribe la talla o medida.';
+    if (!dest.nueva) return moverPiezas(db, { productoId: d.productoId, varianteId: dest.varianteId, de: null, a: d.espacioId, cantidad: d.cantidad, nombre: d.nombre }, perfil, equipo);
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, idDeMasTalla(d.productoId, dest.varianteId, d.espacioId));
+      const [sd, sp] = [await tx.get(refD), await tx.get(ref(db))];
+      const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
+      const x = plano ? buscarEspacio(plano, d.espacioId) : null;
+      if (!x) throw new ErrorUbicacion('Ese lugar ya no existe.');
+      const ahora = new Date();
+      const previo = sd.exists() ? normalizarDeMas(sd.id, sd.data()) : null;
+      const sigue = previo?.estado === 'pendiente';
+      const renglon: Omit<UbicadaDeMas, 'id'> = {
+        productoId: d.productoId, varianteId: dest.varianteId, nombre: d.nombre, cantidad: (sigue ? previo!.cantidad : 0) + d.cantidad,
+        espacioId: d.espacioId, lugar: rutaEspacio(x.mueble, x.espacio), por: sigue ? previo!.por : perfil.nombre, en: sigue ? previo!.en : ahora.toISOString(), estado: 'pendiente',
+        tallaNueva: sigue && previo!.tallaNueva ? previo!.tallaNueva : { texto: dest.talla, por: perfil.nombre, en: ahora.toISOString() },
+        ...(d.codigo ? { codigo: d.codigo } : {})
+      } as Omit<UbicadaDeMas, 'id'>;
+      tx.set(refD, renglon);
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_talla_nueva', conOrigen(`${d.cantidad} × ${d.nombre} talla ${dest.talla} en ${renglon.lugar}: talla por revisar (el producto no la tiene)`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+export type ResolverTallaVitrina = { tipo: 'crear' } | { tipo: 'existente'; varianteId: string } | { tipo: 'descartar'; motivo: string };
+
+/**
+ * Administración resuelve una talla por revisar de Vitrinas (una transacción):
+ * - crear: variante nueva con su talla y existencia = las piezas (movimiento
+ *   "Talla encontrada en revisión") y quedan ubicadas en ese espacio.
+ * - existente: quedan ubicadas en esa variante (lo que pase de su existencia
+ *   queda como "ubicadas de más" normal).
+ * - descartar: con motivo (nunca se ubicaron).
+ */
+export async function resolverTallaVitrina(db: Firestore, id: string, accion: ResolverTallaVitrina, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración resuelve tallas por revisar.';
+  if (accion.tipo === 'descartar' && !accion.motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, id);
+      const sd = await tx.get(refD);
+      if (!sd.exists()) throw new ErrorUbicacion('Ese renglón ya no existe.');
+      const d = normalizarDeMas(id, sd.data());
+      if (d.estado !== 'pendiente' || !d.tallaNueva || !esTallaNueva(d.varianteId)) throw new ErrorUbicacion('Ese renglón ya se resolvió.');
+      const talla = d.tallaNueva.texto;
+      const ahora = new Date();
+      const en = ahora.toISOString();
+      if (accion.tipo === 'descartar') {
+        tx.update(refD, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: en, motivo: accion.motivo.trim() });
+        const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_talla_vitrina', conOrigen(`Talla por revisar ${talla} de ${d.nombre} (${d.cantidad} pza en ${d.lugar}) descartada. Motivo: ${accion.motivo.trim()}. La ubicó ${d.por}.`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+        return;
+      }
+      const varianteId = accion.tipo === 'crear' ? nuevoIdVariante() : accion.varianteId;
+      const refProd = doc(db, 'productos', d.productoId);
+      const refU = doc(db, COL_UBICACION, idUbicacion(d.productoId, varianteId));
+      const [sp, su, spl] = [await tx.get(refProd), await tx.get(refU), await tx.get(ref(db))];
+      const partes = accion.tipo === 'crear' ? await partesResumenTx(tx, db) : null;
+      if (!sp.exists()) throw new ErrorUbicacion('Ese artículo ya no existe en el inventario.');
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      if (!buscarEspacio(plano, d.espacioId)) throw new ErrorUbicacion(`${d.lugar} ya no existe: no se puede ubicar ahí.`);
+      const datos = sp.data() as Record<string, unknown>;
+      const producto = normalizarProducto(d.productoId, datos);
+      const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: d.productoId, varianteId, lugares: {}, espacios: [] };
+      // ---- solo escrituras a partir de aquí
+      let etiqueta: string;
+      let exceso = 0;
+      if (accion.tipo === 'crear') {
+        const codigoDoc = String((sd.data() as Record<string, unknown>).codigo ?? '');
+        const ct = leerCodigoTalla(codigoDoc);
+        const variantes = variantesConTallaNueva(producto, Array.isArray(datos.variantes) ? (datos.variantes as Record<string, unknown>[]) : [], talla, d.cantidad, varianteId, ct && mismaTalla(ct.talla, talla) ? ct.codigo : '');
+        if ('error' in variantes) throw new ErrorUbicacion(variantes.error);
+        const cambio = { variantes, disponible: true, ultimaAccion: { tipo: 'Existencia modificada', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · talla encontrada al ubicar` } };
+        tx.update(refProd, cambio);
+        escribirEnResumen(tx, db, partes!, d.productoId, { ...datos, ...cambio });
+        anotarMovimiento(tx, db, { productoId: d.productoId, varianteId, producto: { ...datos, ...cambio }, tipo: 'entrada', cantidad: d.cantidad, antes: 0, despues: d.cantidad, motivo: MOTIVO_TALLA_ENCONTRADA, nota: `Ubicadas en ${d.lugar}`, por: perfil.nombre }, ahora);
+        etiqueta = etiquetaVariante({ color: '', talla });
+      } else {
+        const v = producto.variantes.find(x => x.id === varianteId);
+        if (!v) throw new ErrorUbicacion('Elige una talla que exista en el producto.');
+        etiqueta = etiquetaVariante(v);
+        exceso = excesoAlUbicar(Math.max(0, Number(v.stock) || 0), totalUbicado(u), d.cantidad);
+      }
+      const lugares = { ...u.lugares, [d.espacioId]: (Number(u.lugares?.[d.espacioId]) || 0) + d.cantidad };
+      tx.set(refU, { ...u, productoId: d.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: (plano.conteo[d.espacioId] ?? 0) + d.cantidad }, actualizadoEn: en, actualizadoPor: perfil.nombre });
+      if (exceso > 0) {
+        const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente' };
+        tx.set(doc(collection(db, COL_DE_MAS)), deMas);
+      }
+      tx.update(refD, { estado: accion.tipo === 'crear' ? 'sumada' : 'pasada', resueltaPor: perfil.nombre, resueltaEn: en, varianteFinal: varianteId });
+      const texto = accion.tipo === 'crear'
+        ? `Talla ${talla} creada en ${d.nombre} con existencia ${d.cantidad} (${MOTIVO_TALLA_ENCONTRADA}); quedan ubicadas en ${d.lugar}. Las ubicó ${d.por}.`
+        : `Talla por revisar ${talla} de ${d.nombre} (${d.cantidad} pza) pasó a la talla ${etiqueta} en ${d.lugar}${exceso ? ` (${exceso} ubicadas de más)` : ''}. Las ubicó ${d.por}.`;
+      const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'crear' ? 'crear_talla_vitrina' : 'pasar_talla_vitrina', conOrigen(texto, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;
