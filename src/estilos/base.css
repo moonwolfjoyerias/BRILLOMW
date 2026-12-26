@@ -2831,3 +2831,25 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .espacio-fuera-fila input, .espacio-fuera-fila select { min-height: 44px; min-width: 0; }
 .revision-mueble .revision-fuera { font-size: .72rem; font-weight: 600; color: var(--mw-purple, #5E1A8A); }
 .fuera-del-local .mueble-extra .muted { color: var(--text-muted, #6b6270); }
+
+/* Esquina de la caja: muebles bajos de madera y la repisa de bustos (en el dibujo del local). */
+.iso-bajo { stroke: rgba(15, 8, 28, 0.55); stroke-width: 2; }
+.iso-bajo.caja.izq { fill: #8a5a35; } .iso-bajo.caja.der { fill: #6e4426; }
+.iso-bajo-tapa.caja { fill: #b07a4c; stroke: rgba(15, 8, 28, 0.55); stroke-width: 2; }
+.iso-bajo.repisa.izq { fill: #8f8f96; } .iso-bajo.repisa.der { fill: #75757c; }
+.iso-bajo-tapa.repisa { fill: #b9b9c0; stroke: rgba(15, 8, 28, 0.55); stroke-width: 2; }
+.iso-bustos path { fill: #111; stroke: rgba(255, 255, 255, 0.25); stroke-width: 1.5; pointer-events: none; }
+
+/* Busto: silueta negra sobre base gris (dentro del mueble). */
+.espacio.busto .espacio-cosa { min-height: 96px; border-radius: 10px; background: #c9c9cf url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 80'%3E%3Crect x='6' y='70' width='48' height='8' rx='2' fill='%23777'/%3E%3Cpath d='M8 70 C8 52 18 46 24 43 C18 39 16 32 16 26 C16 15 22 8 30 8 C38 8 44 15 44 26 C44 32 42 39 36 43 C42 46 52 52 52 70 Z' fill='%23111'/%3E%3C/svg%3E") center / auto 84% no-repeat; border: 2px solid #9a9aa2; }
+.espacio.busto.lleno .espacio-cosa { border-color: var(--mw-gold, #CB924F); }
+.espacio.busto .espacio-fondo { align-items: flex-end; justify-content: center; }
+.mueble-int.grupos { display: grid; gap: 16px; padding: 14px; border-radius: 14px; background: var(--escena-fondo, #1f1b2d); }
+.grupo-mueble { display: grid; gap: 8px; }
+.grupo-titulo { margin: 0; color: var(--esc-texto, #f4eefb); font-size: 1.02rem; }
+.grupo-fila { display: grid; gap: 8px; }
+.grupo-fila.de-bustos { gap: 6px; }
+.grupo-mueble .espacio .espacio-rotulo strong { color: var(--esc-texto, #f4eefb); }
+.aviso-esquina { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; padding: 10px 14px; border: 1px solid var(--mw-border); border-radius: 12px; background: var(--fondo-suave); }
+.espacio-fuera-fila.con-grupo { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+@media (max-width: 700px) { .espacio-fuera-fila.con-grupo { grid-template-columns: minmax(0, 1fr) auto; } }

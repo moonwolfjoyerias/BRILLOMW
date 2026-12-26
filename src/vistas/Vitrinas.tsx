@@ -16,7 +16,7 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
 import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
-  NOMBRE_LADO, TIPOS_FUERA, conLados, esFueraDelLocal, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
+  NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
 import { borrarLugarFuera, editarPlano, guardarLugarFuera, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
@@ -85,6 +85,12 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
               const id = nuevoId('v');
               return { ...p, muebles: [...p.muebles, { id, nombre: `Vitrina ${n}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(id) }] };
             }, 'vitrina nueva')} />
+          {esAdmin && !tieneEsquinaCaja(plano) && (
+            <div className="aviso-esquina">
+              <span className="small">Este plano todavía no tiene la Esquina de la caja (repisa de bustos y los muebles junto y bajo la caja).</span>
+              <button className="btn primario mini" onClick={() => void editarP(agregarEsquinaCaja, 'se agregó la Esquina de la caja')}>Agregar Esquina de la caja</button>
+            </div>
+          )}
           <FueraDelLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} esAdmin={esAdmin} onEditar={setLugarFuera} />
         </div>
       ) : (
@@ -96,13 +102,13 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
               ))}
             </div>
           )}
-          {esFueraDelLocal(mueble) && (
+          {seEditaComoLugar(mueble) && (
             <div className="fuera-cabeza">
-              <span className="chip">Fuera del local</span>
-              {esAdmin && <button className="btn mini" onClick={() => setLugarFuera(mueble.id)}>Editar lugar y espacios</button>}
+              {esFueraDelLocal(mueble) && <span className="chip">Fuera del local</span>}
+              {esAdmin && <button className="btn mini" onClick={() => setLugarFuera(mueble.id)}>{esEsquinaCaja(mueble) ? 'Editar espacios' : 'Editar lugar y espacios'}</button>}
             </div>
           )}
-          <InteriorMueble lado={ladoVisto ?? undefined} plano={plano} mueble={mueble} editar={editar && !esFueraDelLocal(mueble)} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
+          <InteriorMueble lado={ladoVisto ?? undefined} plano={plano} mueble={mueble} editar={editar && !seEditaComoLugar(mueble)} seleccionado={espacioId} resaltar={resaltar?.espacios ?? null}
             onElegir={id => setEspacioId(id === espacioId ? null : id)} onEditar={editarP} perfil={perfil}
             onBorrado={() => { setMuebleId(null); setEspacioId(null); }} porId={porId} />
           {ubic && (
@@ -178,7 +184,9 @@ function FueraDelLocal({ plano, eligiendo, resaltar, onAbrir, esAdmin, onEditar 
 /** Crear o cambiar un lugar fuera del local: nombre y espacios. Solo se quita un espacio vacío. */
 function EditorLugarFuera({ plano, perfil, lugar, onCerrar, onQuitado }: { plano: Plano; perfil: PerfilUsuario; lugar: Mueble | null; onCerrar: () => void; onQuitado: () => void }) {
   const [nombre, setNombre] = useState(lugar?.nombre ?? '');
-  const [espacios, setEspacios] = useState<EspacioFuera[]>(lugar ? lugar.espacios.map(e => ({ id: e.id, nombre: e.nombre, tipo: TIPOS_FUERA.includes(e.tipo) ? e.tipo : 'caja' })) : [{ nombre: 'Caja 1', tipo: 'caja' }]);
+  const tipos = lugar ? tiposPermitidos(lugar) : TIPOS_FUERA;
+  const esquina = !!lugar && esEsquinaCaja(lugar);
+  const [espacios, setEspacios] = useState<EspacioFuera[]>(lugar ? lugar.espacios.map(e => ({ id: e.id, nombre: e.nombre, tipo: tipos.includes(e.tipo) ? e.tipo : tipos[0], ...(e.grupo ? { grupo: e.grupo } : {}) })) : [{ nombre: 'Caja 1', tipo: 'caja' }]);
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const piezasDe = (id?: string) => (id ? plano.conteo[id] ?? 0 : 0);
@@ -191,28 +199,33 @@ function EditorLugarFuera({ plano, perfil, lugar, onCerrar, onQuitado }: { plano
   };
   return (
     <MarcoModal titulo={lugar ? `Editar ${lugar.nombre}` : 'Agregar lugar fuera del local'} onCerrar={onCerrar} clase="modal-lugar-fuera" sinConfirmarGuardar>
-      <p className="muted small">Un lugar fuera del local (ej. Oficina) es parte de la misma existencia: solo dice dónde está la pieza. No cambia existencias ni lo que vende la caja.</p>
+      <p className="muted small">{esquina ? 'Espacios de la Esquina de la caja. Solo dicen dónde está la pieza: no cambian existencias ni lo que vende la caja.' : 'Un lugar fuera del local (ej. Oficina) es parte de la misma existencia: solo dice dónde está la pieza. No cambia existencias ni lo que vende la caja.'}</p>
       <label className="campo"><span>Nombre del lugar</span><input value={nombre} onChange={e => setNombre(e.target.value)} placeholder="Ej. Oficina" /></label>
       <h3>Espacios</h3>
       <ul className="lista-espacios-fuera">
         {espacios.map((e, i) => {
           const n = piezasDe(e.id);
           return (
-            <li key={e.id ?? `nuevo-${i}`} className="espacio-fuera-fila">
+            <li key={e.id ?? `nuevo-${i}`} className={`espacio-fuera-fila${esquina ? ' con-grupo' : ''}`}>
               <input value={e.nombre} onChange={x => cambiar(i, { nombre: x.target.value })} aria-label={`Nombre del espacio ${i + 1}`} placeholder="Ej. Caja 1, Estante A" />
               <select value={e.tipo} onChange={x => cambiar(i, { tipo: x.target.value as TipoEspacio })} aria-label={`Tipo del espacio ${i + 1}`}>
-                {TIPOS_FUERA.map(t => <option key={t} value={t}>{NOMBRE_TIPO[t]}</option>)}
+                {tipos.map(t => <option key={t} value={t}>{NOMBRE_TIPO[t]}</option>)}
               </select>
+              {esquina && (
+                <select value={e.grupo ?? GRUPOS_ESQUINA[1]} onChange={x => cambiar(i, { grupo: x.target.value })} aria-label={`Grupo del espacio ${i + 1}`} disabled={!!e.id}>
+                  {GRUPOS_ESQUINA.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+              )}
               {n > 0 ? <span className="muted small" title="Muévelas a otro lugar para poder quitarlo">{pz(n)}</span>
                 : <button type="button" className="btn mini peligro" onClick={() => setEspacios(l => l.filter((_, k) => k !== i))} aria-label={`Quitar ${e.nombre || 'espacio'}`}>Quitar</button>}
             </li>
           );
         })}
       </ul>
-      <button type="button" className="btn mini" onClick={() => setEspacios(l => [...l, { nombre: `Caja ${l.length + 1}`, tipo: 'caja' }])}>+ Agregar espacio</button>
+      <button type="button" className="btn mini" onClick={() => setEspacios(l => [...l, esquina ? { nombre: `Compartimento ${l.length + 1}`, tipo: 'compartimento', grupo: GRUPOS_ESQUINA[1] } : { nombre: `Caja ${l.length + 1}`, tipo: 'caja' }])}>+ Agregar espacio</button>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
-        {lugar && <button type="button" className="btn peligro" disabled={enviando} onClick={async () => {
+        {lugar && !esquina && <button type="button" className="btn peligro" disabled={enviando} onClick={async () => {
           if (!window.confirm(`¿Quitar ${lugar.nombre}? Solo se puede si todos sus espacios están vacíos.`)) return;
           setEnviando(true);
           const e = await borrarLugarFuera(db, lugar.id, perfil, equipoActual(), plano);
@@ -330,6 +343,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
     );
   };
   const piezas = piezasEnMueble(plano, mueble);
+  const conGrupos = mueble.espacios.some(e => e.grupo);
   return (
     <section className="interior" aria-label={mueble.nombre}>
       <div className="interior-cabeza">
@@ -343,6 +357,20 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
         <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
       </div>
 
+      {conGrupos ? (
+        <div className="mueble-int grupos">
+          {gruposDe(mueble).map(g => (
+            <section key={g.grupo} className="grupo-mueble" aria-label={g.grupo || 'Otros espacios'}>
+              <h3 className="grupo-titulo">{g.grupo || 'Otros espacios'} <span className="muted small">· {pz(g.espacios.reduce((s, e) => s + (plano.conteo[e.id] ?? 0), 0))}</span></h3>
+              {filasDe({ ...mueble, espacios: g.espacios }).map(f => (
+                <div key={f.fila} className={`grupo-fila${f.espacios.every(e => e.tipo === 'busto') ? ' de-bustos' : ''}`} style={{ gridTemplateColumns: `repeat(${f.espacios.length}, minmax(0, 1fr))` }}>
+                  {f.espacios.map(boton)}
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+      ) : (
       <div className={`mueble-int ${mueble.tipo}${ladoVisto ? ` lado-${ladoVisto}` : ''}`}>
         {(filas.some(f => f.fila === FILA_ARRIBA) || editar) && (
           <div className="fila-arriba">
@@ -363,6 +391,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
           </div>
         )}
       </div>
+      )}
       {!seleccionado && <p className="muted small centro">Toca una charola, el vidrio de un piso, una caja o un espacio para ver sus artículos.</p>}
       {borrar && (
         <Reasignar plano={plano} titulo={`Quitar ${mueble.nombre}`} quitar={mueble.espacios.map(e => e.id)} perfil={perfil}
@@ -420,7 +449,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
   const n = plano.conteo[espacio.id] ?? 0;
   const listo = (msg: string) => { setDestello(msg); setTimeout(() => setDestello(null), 2600); };
   // Lugar fuera del local: solo Admin cambia sus espacios, y solo se quita uno vacío.
-  const fuera = esFueraDelLocal(mueble);
+  const fuera = seEditaComoLugar(mueble);
   const puedeEditarDatos = !fuera || perfil.rol === 'admin';
   const conPiezas = n > 0 || (piezas?.length ?? 0) > 0;
 
@@ -486,7 +515,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
             ? <span className="muted small">Para quitar {espacio.nombre}, primero mueve sus piezas a otro lugar.</span>
             : <button className="btn mini peligro" onClick={() => {
               if (!window.confirm(`¿Quitar ${espacio.nombre} de ${mueble.nombre}?`)) return;
-              void guardarLugarFuera(db, { id: mueble.id, nombre: mueble.nombre, espacios: mueble.espacios.filter(x => x.id !== espacio.id).map(x => ({ id: x.id, nombre: x.nombre, tipo: x.tipo })) }, perfil, equipoActual(), plano)
+              void guardarLugarFuera(db, { id: mueble.id, nombre: mueble.nombre, espacios: mueble.espacios.filter(x => x.id !== espacio.id).map(x => ({ id: x.id, nombre: x.nombre, tipo: x.tipo, ...(x.grupo ? { grupo: x.grupo } : {}) })) }, perfil, equipoActual(), plano)
                 .then(e => { if (e) listo(e); else onBorrado(); });
             }}>Quitar este espacio</button>)}
       </div>
