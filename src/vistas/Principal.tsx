@@ -34,6 +34,7 @@ const BotonRegresarInventario = lazy(() => import('./RegresarInventario').then(m
 const BotonImportarAronium = lazy(() => import('./ImportarAronium').then(m => ({ default: m.BotonImportarAronium })));
 const TarjetasRegalo = lazy(() => import('./TarjetasRegalo').then(m => ({ default: m.TarjetasRegalo })));
 const Configuracion = lazy(() => import('./Configuracion').then(m => ({ default: m.Configuracion })));
+const AlertasSeguridad = lazy(() => import('./AlertasSeguridad').then(m => ({ default: m.AlertasSeguridad })));
 const Catalogo = lazy(() => import('./Catalogo').then(m => ({ default: m.Catalogo })));
 const Productos = lazy(() => import('./Productos').then(m => ({ default: m.Productos })));
 const Documentos = lazy(() => import('./Documentos').then(m => ({ default: m.Documentos })));
@@ -56,7 +57,7 @@ const PlanMW = lazy(() => import('./Arbol').then(m => ({ default: m.PlanMW })));
 const Estadisticas = lazy(() => import('./Estadisticas').then(m => ({ default: m.Estadisticas })));
 const Pedidos = lazy(() => import('./Pagados').then(m => ({ default: m.Pedidos })));
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador' | 'avisarPiezas';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador' | 'avisarPiezas' | 'alertasSeguridad';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -128,6 +129,7 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
           ? [
               { id: 'configuracion' as const, nombre: 'Configuración' },
               { id: 'usuarios' as const, nombre: 'Cuentas y seguridad' },
+              { id: 'alertasSeguridad' as const, nombre: 'Alertas de seguridad' },
               { id: 'tiposPago' as const, nombre: 'Tipos de pago' }
             ]
           : [])
@@ -329,6 +331,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
             {vista === 'documentos' && <Documentos perfil={perfil} />}
             {vista === 'tiposPago' && <TiposPago perfil={perfil} />}
             {vista === 'configuracion' && perfil.rol === 'admin' && <Configuracion perfil={perfil} />}
+            {vista === 'alertasSeguridad' && perfil.rol === 'admin' && <AlertasSeguridad perfil={perfil} />}
             {vista === 'usuarios' && <Usuarios perfil={perfil} />}
             {vista === 'promociones' && <Promociones perfil={perfil} />}
             {vista === 'apartados' && <Pedidos perfil={perfil} />}

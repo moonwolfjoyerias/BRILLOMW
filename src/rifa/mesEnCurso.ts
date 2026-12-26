@@ -16,8 +16,8 @@ export interface FilaMesEnCurso {
   meta: number;
 }
 
-/** Puntos que le faltan para el siguiente boleto (3,000 si no tiene; si ya tiene, 3,000 + boletos × 1,000 − total). */
-export const faltanParaBoleto = (total: number) => metaBoleto(total) - total;
+/** Puntos que le faltan para el siguiente boleto (meta si no tiene; si ya tiene, meta + boletos × monto extra − total). */
+export const faltanParaBoleto = (total: number, mk?: string) => metaBoleto(total, mk) - total;
 
 /** Una fila por e/l activa (no baja), que esté en el árbol y tenga puntos este mes. Más boletos primero; empate: le faltan menos. */
 export function boletosMesEnCurso(personas: PersonaRifa[], miembros: Miembro[], mesKey: string): FilaMesEnCurso[] {
@@ -29,7 +29,7 @@ export function boletosMesEnCurso(personas: PersonaRifa[], miembros: Miembro[], 
       const pts = puntosPeriodo(enArbol.miembro, mesKey);
       const total = pts.p1 + pts.p2;
       if (!(total > 0)) return [];
-      return [{ personaId: p.id, nombre: p.nombre, puntos: total, boletos: boletosPorPuntos(total), faltan: faltanParaBoleto(total), meta: metaBoleto(total) }];
+      return [{ personaId: p.id, nombre: p.nombre, puntos: total, boletos: boletosPorPuntos(total, mesKey), faltan: faltanParaBoleto(total, mesKey), meta: metaBoleto(total, mesKey) }];
     })
     .sort((a, b) => b.boletos - a.boletos || a.faltan - b.faltan || a.nombre.localeCompare(b.nombre));
 }

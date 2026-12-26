@@ -340,8 +340,8 @@ export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { persona
   const m = enArbol?.miembro;
   const p = m ? puntosPeriodo(m, mk) : null;
   const total = p ? p.p1 + p.p2 : 0;
-  const boletos = boletosPorPuntos(total);
-  const metaBoleto = metaDeBoleto(total);
+  const boletos = boletosPorPuntos(total, mk);
+  const metaBoleto = metaDeBoleto(total, mk);
   const equipo = m ? subarbol(miembros, m.id).size - 1 : 0;
   const info = m && equipo > 0 ? rangoDelMes(miembros, m.id, mk) : null;
   const c = m && equipo > 0 ? comisionesDelMes(miembros, m.id, mk) : null;
