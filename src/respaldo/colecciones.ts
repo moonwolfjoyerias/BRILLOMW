@@ -55,6 +55,7 @@ export const COLECCIONES_DATOS: ColeccionRespaldo[] = [
   c('brilloRevisionesInventario', 'revisiones de inventario', { sub: ['conteos', 'ajustes'] }),
   c('brilloConfig', 'configuración de BRILLO'),
   c('brilloArbol', 'árbol de equipo', { soloDocs: ['arbol', 'meta'] }),
+  c('linksPieza', 'links para apartar piezas'),
   c('tarjetasRegalo', 'tarjetas de regalo'),
   c('tarjetasRegaloMovimientos', 'movimientos de tarjetas de regalo'),
   c('concesiones', 'concesiones'),

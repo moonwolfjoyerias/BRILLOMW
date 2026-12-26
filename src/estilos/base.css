@@ -2765,3 +2765,9 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
   .renglon-vitrina > .btn:last-child { grid-column: 2 / -1; justify-self: end; }
 }
 @media (prefers-reduced-motion: reduce) { .renglon-vitrina { transition: none; } }
+
+/* "Link para apartar" (Productos → Inventario e incompletos). */
+.link-apartar-caja { display: grid; gap: 8px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--mw-border); border-radius: 10px; background: var(--fondo-suave); }
+.link-apartar-fila { display: flex; gap: 8px; min-width: 0; }
+.link-apartar-fila input { flex: 1; min-width: 0; min-height: 44px; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.link-apartar-caja > .btn.peligro { justify-self: start; }

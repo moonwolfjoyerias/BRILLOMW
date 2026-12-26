@@ -18,7 +18,24 @@ import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 
 type Estado = { tipo: 'preparando' } | { tipo: 'sinFoto' } | { tipo: 'lista'; blob: Blob; url: string; nombre: string } | { tipo: 'error' };
 
-export function CompartirPieza({ producto, perfil, onCerrar }: { producto: Producto; perfil: PerfilUsuario; onCerrar: () => void }) {
+/** Texto que acompaña la foto al mandar el link para apartar. */
+export const textoLinkApartar = (p: Pick<Producto, 'nombre'>, url: string) => `${p.nombre || 'Pieza MW'} ✨ Apártala aquí (solo por este link): ${url}`;
+
+/** Foto + texto con el link (celular); si no se puede compartir así, copia el texto y descarga la foto. */
+async function compartirConLink(blob: Blob, nombre: string, texto: string) {
+  const archivo = new File([blob], nombre, { type: 'image/jpeg' });
+  if (enCelular() && navigator.canShare?.({ files: [archivo], text: texto })) {
+    try { await navigator.share({ files: [archivo], text: texto }); return; } catch (e) { if ((e as Error)?.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(texto); } catch { /* sin portapapeles */ }
+  descargarImagen(blob, nombre);
+}
+
+/**
+ * `link`: "Link para apartar" (pieza fuera del catálogo). Muestra el link con
+ * Copiar y "Mandar por WhatsApp" (foto + texto + link) y "Apagar link".
+ */
+export function CompartirPieza({ producto, perfil, onCerrar, link }: { producto: Producto; perfil: PerfilUsuario; onCerrar: () => void; link?: { url: string | null; error?: string | null; onApagar: () => Promise<string | null> } }) {
   // Con la foto recién agregada, la imagen se arma con ella (sin volver a leerla).
   const [p, setP] = useState(producto);
   const variantes = p.variantes.length ? p.variantes : [null];
@@ -78,9 +95,28 @@ export function CompartirPieza({ producto, perfil, onCerrar }: { producto: Produ
   }
 
   const ocupado = leyendo || enviando;
+  const [copiado, setCopiado] = useState(false);
+  const [apagado, setApagado] = useState(false);
+  const texto = link?.url ? textoLinkApartar(p, link.url) : '';
   return (
-    <MarcoModal titulo="Compartir por WhatsApp" onCerrar={onCerrar} enviando={enviando}>
+    <MarcoModal titulo={link ? 'Link para apartar' : 'Compartir por WhatsApp'} onCerrar={onCerrar} enviando={enviando}>
       <p className="muted"><strong>{p.nombre || 'Sin nombre'}</strong>{p.codigo ? ` · ${p.codigo}` : ''}</p>
+      {link && (
+        <div className="link-apartar-caja">
+          {link.error ? <p className="error" role="alert">{link.error}</p> : !link.url ? <p className="muted small">Preparando el link…</p> : apagado ? (
+            <p className="aviso-ok small" role="status">Link apagado: ya no deja apartar esta pieza.</p>
+          ) : (
+            <>
+              <p className="small"><span className="chip ok">Link activo</span> Solo con este link se puede apartar (la pieza sigue sin salir en el catálogo).</p>
+              <div className="link-apartar-fila">
+                <input readOnly value={link.url} aria-label="Link para apartar" onFocus={e => e.currentTarget.select()} data-sin-confirmar />
+                <button type="button" className="btn" onClick={() => { void navigator.clipboard?.writeText(link.url!).then(() => setCopiado(true), () => setCopiado(false)); }}>{copiado ? 'Copiado' : 'Copiar'}</button>
+              </div>
+              <button type="button" className="btn mini peligro" onClick={() => { if (!window.confirm('¿Apagar el link? Ya no se podrá apartar la pieza con él.')) return; void link.onApagar().then(err => { if (err) setError(err); else setApagado(true); }); }}>Apagar link</button>
+            </>
+          )}
+        </div>
+      )}
       {variantes.length > 1 && estado.tipo !== 'sinFoto' && (
         <>
           <p className="muted small">Elige la variante:</p>
@@ -115,9 +151,15 @@ export function CompartirPieza({ producto, perfil, onCerrar }: { producto: Produ
         <>
           <AccionesModal>
             {celular && <button type="button" className="btn" disabled={!img} onClick={() => img && descargarImagen(img.blob, img.nombre)}>Descargar</button>}
-            <button type="button" className="btn primario" disabled={!img} onClick={() => img && void compartirImagen(img.blob, img.nombre)}>
-              {celular ? 'Compartir por WhatsApp' : 'Descargar imagen'}
-            </button>
+            {link ? (
+              <button type="button" className="btn primario" disabled={!img || !link.url || apagado} onClick={() => img && link.url && void compartirConLink(img.blob, img.nombre, texto)}>
+                Mandar por WhatsApp
+              </button>
+            ) : (
+              <button type="button" className="btn primario" disabled={!img} onClick={() => img && void compartirImagen(img.blob, img.nombre)}>
+                {celular ? 'Compartir por WhatsApp' : 'Descargar imagen'}
+              </button>
+            )}
           </AccionesModal>
           {!celular && <p className="muted small">En la computadora se descarga la imagen: arrástrala al chat de WhatsApp Web.</p>}
         </>
