@@ -10,7 +10,7 @@
 //   producto, su foto y su existencia salen del inventario de siempre.
 //   Lo que no está en ningún espacio es "sin ubicar".
 
-export type TipoEspacio = 'charola' | 'caja' | 'compartimento' | 'zona' | 'vidrio';
+export type TipoEspacio = 'charola' | 'caja' | 'compartimento' | 'zona' | 'vidrio' | 'busto';
 /** Fila del espacio: -1 = parte de arriba, 0.. = repisas, 99 = cajas de abajo. */
 export const FILA_ARRIBA = -1;
 export const FILA_ABAJO = 99;
@@ -24,6 +24,8 @@ export interface Espacio {
   fila: number;
   /** Lado del mueble (Mueble Morado: izquierdo y derecho; la parte de arriba es de los dos). */
   lado?: Lado;
+  /** Grupo dentro del mueble (Esquina de la caja: Repisa de bustos, Mueble junto a la caja, Mueble bajo la caja). */
+  grupo?: string;
 }
 
 export type Lado = 'izq' | 'der';
@@ -33,7 +35,7 @@ export const NOMBRE_LADO: Record<Lado, string> = { izq: 'Lado izquierdo', der: '
 export type LugarMueble =
   | 'izq-1' | 'izq-2' | 'izq-3' | 'izq-4'
   | 'der-1' | 'der-2' | 'der-3' | 'der-4'
-  | 'arriba-izq' | 'arriba-der' | 'centro' | 'extra';
+  | 'arriba-izq' | 'arriba-der' | 'centro' | 'caja' | 'extra';
 
 export interface Mueble {
   id: string;
@@ -73,7 +75,7 @@ export const idUbicacion = (productoId: string, varianteId: string) => `${produc
 
 export const nuevoId = (prefijo: string) => `${prefijo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-export const NOMBRE_TIPO: Record<TipoEspacio, string> = { charola: 'Charola', caja: 'Caja', compartimento: 'Compartimento', zona: 'Zona', vidrio: 'Vidrio del piso' };
+export const NOMBRE_TIPO: Record<TipoEspacio, string> = { charola: 'Charola', caja: 'Caja', compartimento: 'Compartimento', zona: 'Zona', vidrio: 'Vidrio del piso', busto: 'Busto' };
 
 /** Etiquetas sugeridas (se puede escribir cualquier otra). */
 export const ETIQUETAS_SUGERIDAS = ['Anillos', 'Aretes', 'Cadenas', 'Dijes', 'Pulseras', 'Exhibidor', 'Bolsas de regalo', 'Cajas de regalo', 'Apartados', 'Garantías', 'Otro'];
@@ -123,7 +125,55 @@ export function interiorMuebleMorado(prefijo: string): Espacio[] {
   return [arriba, ...comp];
 }
 
-/** El local como el diagrama: 10 vitrinas alrededor y el Mueble Morado al centro. */
+// ---------- Esquina de la caja (dentro del local, junto a la entrada) ----------
+
+export const ID_ESQUINA_CAJA = 'caja';
+export const GRUPO_BUSTOS = 'Repisa de bustos';
+export const GRUPO_JUNTO = 'Mueble junto a la caja';
+export const GRUPO_BAJO = 'Mueble bajo la caja';
+export const GRUPOS_ESQUINA = [GRUPO_BUSTOS, GRUPO_JUNTO, GRUPO_BAJO];
+/** Tipos de espacio que se pueden poner en la Esquina de la caja. */
+export const TIPOS_ESQUINA: TipoEspacio[] = ['busto', 'compartimento', 'zona', 'caja'];
+
+/** 2 columnas × 4 repisas: Repisa 1 izq / Repisa 1 der … Repisa 4 der. */
+function compartimentos2x4(prefijo: string, grupo: string): Espacio[] {
+  const r: Espacio[] = [];
+  for (let f = 0; f < 4; f++) for (const lado of ['izq', 'der'] as const) {
+    r.push({ id: `${prefijo}${f + 1}${lado === 'izq' ? 'i' : 'd'}`, nombre: `Repisa ${f + 1} ${lado}`, tipo: 'compartimento', fila: f, grupo });
+  }
+  return r;
+}
+
+/** Esquina de la caja: Repisa de bustos (7, arriba), Mueble junto a la caja (Superficie + 2×4) y Mueble bajo la caja (2×4). */
+export function esquinaCaja(): Mueble {
+  const id = ID_ESQUINA_CAJA;
+  const bustos: Espacio[] = [1, 2, 3, 4, 5, 6, 7].map(n => ({ id: `${id}-b${n}`, nombre: `Busto ${n}`, tipo: 'busto', fila: FILA_ARRIBA, grupo: GRUPO_BUSTOS }));
+  const superficie: Espacio = { id: `${id}-sup`, nombre: 'Superficie', tipo: 'zona', fila: FILA_ARRIBA, grupo: GRUPO_JUNTO };
+  return { id, nombre: 'Esquina de la caja', tipo: 'mueble', lugar: 'caja', espacios: [...bustos, superficie, ...compartimentos2x4(`${id}-j`, GRUPO_JUNTO), ...compartimentos2x4(`${id}-u`, GRUPO_BAJO)] };
+}
+
+export const tieneEsquinaCaja = (p: Pick<Plano, 'muebles'>) => p.muebles.some(m => m.lugar === 'caja');
+
+/** Agrega la Esquina de la caja a un plano ya guardado (una sola vez; no toca lo demás ni el conteo). Pura. */
+export function agregarEsquinaCaja(p: Plano): Plano | string {
+  if (tieneEsquinaCaja(p)) return 'La Esquina de la caja ya está en el plano.';
+  const nueva = esquinaCaja();
+  if (p.muebles.some(m => m.id === nueva.id)) return 'Ya hay otro mueble con el id de la Esquina de la caja.';
+  return { ...p, muebles: [...p.muebles, nueva] };
+}
+
+/** Grupos de un mueble en orden (los espacios sin grupo, al final). */
+export function gruposDe(m: Mueble): { grupo: string; espacios: Espacio[] }[] {
+  const orden: string[] = [];
+  m.espacios.forEach(e => { const g = e.grupo ?? ''; if (!orden.includes(g)) orden.push(g); });
+  return orden.map(grupo => ({ grupo, espacios: m.espacios.filter(e => (e.grupo ?? '') === grupo) }));
+}
+
+/**
+ * El local como el diagrama: 10 vitrinas alrededor y el Mueble Morado al centro.
+ * La Esquina de la caja se agrega con "Agregar Esquina de la caja" (agregarEsquinaCaja),
+ * igual en un plano nuevo que en uno ya guardado.
+ */
 export function planoInicial(): Plano {
   // Vitrinas 1–4 a la izquierda de abajo hacia arriba, 5–6 arriba y 7–10 a la derecha de arriba hacia abajo.
   const lugares: LugarMueble[] = ['izq-4', 'izq-3', 'izq-2', 'izq-1', 'arriba-izq', 'arriba-der', 'der-1', 'der-2', 'der-3', 'der-4'];
@@ -142,9 +192,10 @@ export function normalizarPlano(crudo: unknown): Plano | null {
     lugar: (String(m.lugar ?? 'extra') as LugarMueble),
     ...(m.fueraDelLocal === true ? { fueraDelLocal: true as const } : {}),
     espacios: (Array.isArray(m.espacios) ? (m.espacios as Record<string, unknown>[]) : []).map(e => ({
-      id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona', 'vidrio'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
+      id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona', 'vidrio', 'busto'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
       ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0,
-      ...(e.lado === 'izq' || e.lado === 'der' ? { lado: e.lado as Lado } : {})
+      ...(e.lado === 'izq' || e.lado === 'der' ? { lado: e.lado as Lado } : {}),
+      ...(e.grupo ? { grupo: String(e.grupo) } : {})
     }))
   }));
   const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
@@ -154,9 +205,13 @@ export function normalizarPlano(crudo: unknown): Plano | null {
 // ---------- Lugares fuera del local (Oficina, Bodega…) ----------
 
 export const esFueraDelLocal = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>) => m.lugar === 'extra' && m.fueraDelLocal === true;
+export const esEsquinaCaja = (m: Pick<Mueble, 'lugar'>) => m.lugar === 'caja';
+/** Muebles que Admin edita con el editor de espacios (renombrar, agregar, quitar solo vacíos). */
+export const seEditaComoLugar = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>) => esFueraDelLocal(m) || esEsquinaCaja(m);
+export const tiposPermitidos = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>): TipoEspacio[] => (esEsquinaCaja(m) ? TIPOS_ESQUINA : TIPOS_FUERA);
 /** Tipos de espacio para un lugar fuera del local. */
 export const TIPOS_FUERA: TipoEspacio[] = ['caja', 'zona', 'compartimento'];
-export interface EspacioFuera { id?: string; nombre: string; tipo: TipoEspacio }
+export interface EspacioFuera { id?: string; nombre: string; tipo: TipoEspacio; /** Solo en la Esquina de la caja. */ grupo?: string }
 export interface DatosLugarFuera { id?: string; nombre: string; espacios: EspacioFuera[] }
 
 /**
@@ -171,20 +226,38 @@ export function aplicarLugarFuera(p: Plano, d: DatosLugarFuera, conPiezas: Set<s
   const espacios = d.espacios.map(e => ({ ...e, nombre: e.nombre.trim() }));
   if (!espacios.length) return 'Agrega al menos un espacio (ej. Caja 1).';
   if (espacios.some(e => !e.nombre)) return 'Cada espacio necesita un nombre.';
-  if (espacios.some(e => !TIPOS_FUERA.includes(e.tipo))) return 'El tipo de espacio debe ser caja, zona o compartimento.';
-  const nombres = espacios.map(e => e.nombre.toLowerCase());
+  const actualM = d.id ? p.muebles.find(m => m.id === d.id) : undefined;
+  const permitidos = actualM ? tiposPermitidos(actualM) : TIPOS_FUERA;
+  if (espacios.some(e => !permitidos.includes(e.tipo))) {
+    const nombres = permitidos.map(t => NOMBRE_TIPO[t].toLowerCase());
+    return `El tipo de espacio debe ser ${nombres.slice(0, -1).join(', ')} o ${nombres[nombres.length - 1]}.`;
+  }
+  // Sin repetir dentro del mismo grupo (en la Esquina, "Repisa 1 izq" está en los dos muebles).
+  const nombres = espacios.map(e => `${e.grupo ?? ''}|${e.nombre.toLowerCase()}`);
   const repetido = nombres.find((n, i) => nombres.indexOf(n) !== i);
   if (repetido) return `Hay dos espacios que se llaman ${espacios[nombres.indexOf(repetido)].nombre}.`;
   const actual = d.id ? p.muebles.find(m => m.id === d.id) : undefined;
-  if (d.id && (!actual || !esFueraDelLocal(actual))) return 'Ese lugar ya no existe.';
+  if (d.id && (!actual || !seEditaComoLugar(actual))) return 'Ese lugar ya no existe.';
   if (actual) {
     const quedan = new Set(espacios.filter(e => e.id).map(e => e.id));
     const conCosas = actual.espacios.filter(e => !quedan.has(e.id) && ((p.conteo[e.id] ?? 0) > 0 || conPiezas.has(e.id)));
     if (conCosas.length) return `No se puede quitar ${conCosas.map(e => e.nombre).join(', ')}: tiene piezas. Muévelas a otro lugar primero.`;
   }
-  const lista: Espacio[] = espacios.map(e => {
+  const esquina = !!actual && esEsquinaCaja(actual);
+  const lista: Espacio[] = [];
+  espacios.forEach(e => {
     const previo = e.id ? actual?.espacios.find(x => x.id === e.id) : undefined;
-    return previo ? { ...previo, nombre: e.nombre, tipo: e.tipo } : { id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila: 0 };
+    if (previo) { lista.push({ ...previo, nombre: e.nombre, tipo: e.tipo, ...(esquina && e.grupo ? { grupo: e.grupo } : {}) }); return; }
+    if (!esquina) { lista.push({ id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila: 0 }); return; }
+    // Esquina de la caja: bustos y zonas arriba; compartimentos de 2 en 2 por repisa.
+    const grupo = e.grupo && GRUPOS_ESQUINA.includes(e.grupo) ? e.grupo : GRUPO_JUNTO;
+    let fila = FILA_ARRIBA;
+    if (e.tipo === 'compartimento' || e.tipo === 'caja') {
+      const filas = lista.filter(x => x.grupo === grupo && x.fila !== FILA_ARRIBA).map(x => x.fila);
+      const ultima = filas.length ? Math.max(...filas) : -1;
+      fila = ultima >= 0 && lista.filter(x => x.grupo === grupo && x.fila === ultima).length < 2 ? ultima : ultima + 1;
+    }
+    lista.push({ id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila, grupo });
   });
   if (actual) return { ...p, muebles: p.muebles.map(m => (m.id === actual.id ? { ...m, nombre, espacios: lista } : m)) };
   const mueble: Mueble = { id: nuevoIdLugar(), nombre, tipo: 'mueble', lugar: 'extra', fueraDelLocal: true, espacios: lista };
@@ -194,7 +267,7 @@ export function aplicarLugarFuera(p: Plano, d: DatosLugarFuera, conPiezas: Set<s
 /** Quita un lugar fuera del local completo (solo si todos sus espacios están vacíos). Pura. */
 export function quitarLugarFuera(p: Plano, id: string, conPiezas: Set<string> = new Set()): Plano | string {
   const m = p.muebles.find(x => x.id === id);
-  if (!m || !esFueraDelLocal(m)) return 'Ese lugar ya no existe.';
+  if (!m || !esFueraDelLocal(m)) return 'Ese lugar ya no existe.'; // la Esquina de la caja no se quita
   const conCosas = m.espacios.filter(e => (p.conteo[e.id] ?? 0) > 0 || conPiezas.has(e.id));
   if (conCosas.length) return `No se puede quitar ${m.nombre}: ${conCosas.map(e => e.nombre).join(', ')} tiene piezas. Muévelas a otro lugar primero.`;
   return { ...p, muebles: p.muebles.filter(x => x.id !== id) };

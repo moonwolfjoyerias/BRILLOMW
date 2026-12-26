@@ -59,7 +59,7 @@ export async function guardarLugarFuera(db: Firestore, d: DatosLugarFuera, perfi
   const quitados = antes ? antes.espacios.filter(e => !d.espacios.some(x => x.id === e.id)).map(e => e.id) : [];
   try {
     const conPiezas = quitados.length ? await espaciosConPiezas(db, quitados) : new Set<string>();
-    const desc = antes ? `lugar fuera del local ${antes.nombre}${antes.nombre !== d.nombre.trim() ? ` → ${d.nombre.trim()}` : ''}: ${d.espacios.map(e => e.nombre.trim()).join(', ')}` : `lugar fuera del local nuevo: ${d.nombre.trim()} (${d.espacios.map(e => e.nombre.trim()).join(', ')})`;
+    const desc = antes ? `${antes.lugar === 'caja' ? 'espacios de' : 'lugar fuera del local'} ${antes.nombre}${antes.nombre !== d.nombre.trim() ? ` → ${d.nombre.trim()}` : ''}: ${d.espacios.map(e => e.nombre.trim()).join(', ')}` : `lugar fuera del local nuevo: ${d.nombre.trim()} (${d.espacios.map(e => e.nombre.trim()).join(', ')})`;
     return await editarPlano(db, p => aplicarLugarFuera(p, d, conPiezas), perfil, equipo, desc);
   } catch (e) {
     return mensaje(e);

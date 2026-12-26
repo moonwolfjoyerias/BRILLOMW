@@ -10,7 +10,7 @@ import { actorSinPreguntar, conIdentidad } from '../datos/identidad';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
-import { FILA_ABAJO, FILA_ARRIBA, esFueraDelLocal, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
+import { FILA_ABAJO, FILA_ARRIBA, esFueraDelLocal, filasDe, gruposDe, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
 import { ElegirRepetido } from './ElegirRepetido';
 import type { CoincidenciaCodigo } from '../pagina/producto';
@@ -65,6 +65,8 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
 
 /** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo. */
 function filasConNombre(m: Mueble) {
+  // Esquina de la caja: por grupo (Repisa de bustos, Mueble junto a la caja, Mueble bajo la caja).
+  if (m.espacios.some(e => e.grupo)) return gruposDe(m).map((g, i) => ({ fila: i, espacios: g.espacios, nombre: g.grupo || 'Otros' }));
   let piso = 0;
   return filasDe(m).map(f => ({ ...f, nombre: f.fila === FILA_ARRIBA ? 'Arriba' : f.fila === FILA_ABAJO ? 'Abajo' : `Piso ${++piso}` }));
 }
