@@ -162,8 +162,24 @@ export function repisaBustos(): Mueble {
 /** true si el plano ya tiene la Esquina de la caja Y la Repisa de bustos. */
 export const tieneEsquinaCaja = (p: Pick<Plano, 'muebles'>) => p.muebles.some(m => m.lugar === 'caja') && p.muebles.some(m => m.lugar === 'bustos');
 
-/** Agrega a un plano ya guardado la Esquina de la caja y la Repisa de bustos que falten (cada una una sola vez; no toca lo demás ni el conteo). Pura. */
+/** Grupo con el que la primera versión guardaba los bustos dentro de la Esquina de la caja. */
+const GRUPO_BUSTOS_ANTES = 'Repisa de bustos';
+
+/**
+ * Agrega a un plano ya guardado la Esquina de la caja y la Repisa de bustos que falten
+ * (cada una una sola vez; no toca lo demás ni el conteo). Pura.
+ * Si la Esquina guardada aún trae los bustos adentro (primera versión), esos espacios pasan
+ * tal cual (mismo id, mismas piezas) a la Repisa de bustos.
+ */
 export function agregarEsquinaCaja(p: Plano): Plano | string {
+  const esquina = p.muebles.find(m => m.lugar === 'caja');
+  const viejos = esquina?.espacios.filter(e => e.grupo === GRUPO_BUSTOS_ANTES) ?? [];
+  if (esquina && viejos.length && !p.muebles.some(m => m.lugar === 'bustos')) {
+    if (p.muebles.some(m => m.id === ID_REPISA_BUSTOS)) return 'Ya hay otro mueble con el id de Repisa de bustos.';
+    const repisa: Mueble = { ...repisaBustos(), espacios: viejos.map(({ grupo: _g, ...e }) => e) };
+    const muebles = p.muebles.map(m => (m.id === esquina.id ? { ...m, espacios: m.espacios.filter(e => e.grupo !== GRUPO_BUSTOS_ANTES) } : m));
+    return { ...p, muebles: [...muebles, repisa] };
+  }
   const faltan = [esquinaCaja(), repisaBustos()].filter(n => !p.muebles.some(m => m.lugar === n.lugar));
   if (!faltan.length) return 'La Esquina de la caja y la Repisa de bustos ya están en el plano.';
   const choca = faltan.find(n => p.muebles.some(m => m.id === n.id));

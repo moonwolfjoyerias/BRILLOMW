@@ -51,6 +51,22 @@ describe('Esquina de la caja y Repisa de bustos', () => {
     expect(r.muebles[r.muebles.length - 1].id).toBe('bustos');
   });
 
+  it('plano guardado con la primera versión (bustos dentro de la Esquina): pasan a la Repisa de bustos con su mismo id y sus piezas', () => {
+    const vieja = esquinaCaja();
+    const bustosViejos = [1, 2, 3, 4, 5, 6, 7].map(n => ({ id: `caja-b${n}`, nombre: `Busto ${n}`, tipo: 'busto' as const, fila: FILA_ARRIBA, grupo: 'Repisa de bustos' }));
+    const guardado: Plano = { ...planoInicial(), muebles: [...planoInicial().muebles, { ...vieja, espacios: [...bustosViejos, ...vieja.espacios] }], conteo: { 'caja-b3': 2, 'caja-u2i': 1, 'v1-ch1': 4 } };
+    expect(tieneEsquinaCaja(guardado)).toBe(false);
+    const p = agregarEsquinaCaja(guardado) as Plano;
+    expect(p.conteo).toEqual(guardado.conteo);
+    expect(p.muebles.find(m => m.lugar === 'caja')).toEqual(vieja);
+    const b = p.muebles.find(m => m.lugar === 'bustos')!;
+    expect([b.id, b.nombre]).toEqual(['bustos', 'Repisa de bustos']);
+    expect(b.espacios.map(e => [e.id, e.nombre, e.grupo])).toEqual([1, 2, 3, 4, 5, 6, 7].map(n => [`caja-b${n}`, `Busto ${n}`, undefined]));
+    expect(ruta(p, 'caja-b3')).toBe('Repisa de bustos › Busto 3');
+    expect(tieneEsquinaCaja(p)).toBe(true);
+    expect(agregarEsquinaCaja(p)).toMatch(/ya están/);
+  });
+
   it('Admin renombra, agrega y quita espacios (solo vacíos) en cada uno; no se quitan completos', () => {
     const p = agregarEsquinaCaja(planoInicial()) as Plano;
     const b = p.muebles.find(x => x.lugar === 'bustos')!;
