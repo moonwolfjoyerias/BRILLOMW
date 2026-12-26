@@ -2911,3 +2911,7 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .rifa-en-curso-filtros .nav-boton, .rifa-en-curso-filtros .btn { min-height: 44px; }
 .rifa-en-curso-tabla td:last-child { min-width: 120px; }
 .rifa-en-curso-tabla .barra-progreso { margin: 0; }
+
+/* Rifa del mes en pestañas: en tablet, si no caben, se deslizan de lado. */
+.pestanas-rifa { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; margin: 4px 0 16px; padding-bottom: 4px; }
+.pestanas-rifa .nav-boton { flex: none; min-height: 44px; white-space: nowrap; }
