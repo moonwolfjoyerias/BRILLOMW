@@ -5,7 +5,7 @@
 // "Solo tienda", que las emprendedoras no ven).
 import { Miniatura } from './Miniatura';
 import { puede } from '../sesion/permisos';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -22,6 +22,7 @@ import { ProductoForm } from './ProductoForm';
 import { HistorialModal } from './Stock';
 import { CompartirPieza } from './CompartirPieza';
 import { MandarLinkApartar } from './MandarLinkApartar';
+import { apagarLinksDe, crearOReutilizarLink, urlLinkPieza, useLinksActivos } from '../pagina/linksPieza';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { BotonBuscarPorFoto } from './BuscarPorFoto';
@@ -49,6 +50,8 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
   const [historial, setHistorial] = useState<Producto | null>(null);
   const [compartir, setCompartir] = useState<Producto | null>(null);
   const [mandarLink, setMandarLink] = useState<Producto | null>(null);
+  const [linkDe, setLinkDe] = useState<Producto | null>(null);
+  const linksActivos = useLinksActivos(db);
   const [aviso, setAviso] = useState<string | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
   const [porEliminar, setPorEliminar] = useState<Producto | null>(null);
@@ -188,6 +191,13 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
                       {puede(perfil, 'editarProductos') && <button className="btn mini" onClick={() => setEditando(p.id)}>Editar</button>}
                       <button className="btn mini" onClick={() => setHistorial(p)}>Historial</button>
                       <button className="btn mini" onClick={() => setCompartir(p)}>Compartir</button>
+                      {vista === 'inventario' && <button className="btn mini" onClick={() => setLinkDe(p)}>Link para apartar</button>}
+                      {vista === 'inventario' && linksActivos.has(p.id) && (
+                        <>
+                          <span className="chip ok" title="Se puede apartar con su link">Link activo</span>
+                          <button className="btn mini peligro" onClick={() => { if (window.confirm(`¿Apagar el link de ${p.nombre}? Ya no se podrá apartar con él.`)) void apagarLinksDe(db, p.id, perfil); }}>Apagar link</button>
+                        </>
+                      )}
                       {puedeAvisarPiezas(perfil.rol) && p.mostrarEnCatalogo && <button className="btn mini" onClick={() => setMandarLink(p)}>Mandar link para apartar</button>}
                       {puede(perfil, 'editarProductos') && <button className="btn mini peligro" onClick={() => { setErrorEliminar(null); setPorEliminar(p); }}>Eliminar</button>}
                     </div></td>
@@ -213,6 +223,7 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
       {historial && <HistorialModal producto={historial} onCerrar={() => setHistorial(null)} />}
       {compartir && <CompartirPieza producto={compartir} perfil={perfil} onCerrar={() => setCompartir(null)} />}
       {mandarLink && <MandarLinkApartar producto={mandarLink} onCerrar={() => setMandarLink(null)} />}
+      {linkDe && <LinkParaApartar producto={linkDe} perfil={perfil} onCerrar={() => setLinkDe(null)} />}
       {porEliminar && (
         <MarcoModal titulo="Eliminar producto" onCerrar={() => setPorEliminar(null)} enviando={eliminando}>
           <p>
@@ -228,4 +239,17 @@ export function Productos({ perfil, embebido = false, vistaInicial = 'catalogo' 
       )}
     </section>
   );
+}
+
+/** "Link para apartar": crea (o reutiliza) el link activo y abre Compartir con él (pide foto si no tiene). */
+function LinkParaApartar({ producto, perfil, onCerrar }: { producto: Producto; perfil: PerfilUsuario; onCerrar: () => void }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    void crearOReutilizarLink(db, producto.id, perfil).then(r => { if (!vivo) return; if (r.ok) setToken(r.token); else setError(r.error); });
+    return () => { vivo = false; };
+  }, [producto.id, perfil]);
+  return <CompartirPieza producto={producto} perfil={perfil} onCerrar={onCerrar}
+    link={{ url: token ? urlLinkPieza(token) : null, error, onApagar: () => (token ? apagarLinksDe(db, producto.id, perfil) : Promise.resolve('Todavía no hay link.')) }} />;
 }
