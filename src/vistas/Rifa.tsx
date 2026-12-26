@@ -45,6 +45,12 @@ const TEXTO_MODO: Record<ModoRifa, string> = {
 
 const fecha = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
+export type PestanaRifa = 'mes' | 'actual' | 'pasado';
+/** Última pestaña elegida (vive mientras no se recargue la página). */
+let ultimaPestanaRifa: PestanaRifa = 'mes';
+/** Cambia la pestaña recordada (la usa la pantalla al elegir; también las pruebas). */
+export const recordarPestanaRifa = (k: PestanaRifa) => { ultimaPestanaRifa = k; };
+
 export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embebido?: boolean }) {
   const mesActual = mesKeyDe();
   const mesPasado = mesAnterior(mesActual);
@@ -56,6 +62,9 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
   const [error, setError] = useState<string | null>(null);
   const [imprimir, setImprimir] = useState(false);
   const [editarPremio, setEditarPremio] = useState(false);
+  // Pestaña: abre en "Este mes" y se recuerda mientras no se recargue la página (no se guarda en Firebase).
+  const [pestana, setPestana] = useState<PestanaRifa>(() => ultimaPestanaRifa);
+  const elegirPestana = (k: PestanaRifa) => { recordarPestanaRifa(k); setPestana(k); };
 
   const arbol = useArbol();
   // Boletos ganados el mes pasado: del árbol de equipo (la verdad) para
@@ -113,145 +122,162 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
       {aviso && <p className="aviso-ok" role="status">{aviso}</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
-      <h2>{nombreMes(mesActual)}</h2>
-      <p className="muted small">Elige cómo participan este mes las Emprendedoras y Líderes.</p>
-      <div className="chips-eleccion" role="group" aria-label="Modo de la rifa">
-        {(Object.keys(MODOS_RIFA) as ModoRifa[]).map(m => (
-          <button key={m} type="button" className={`chip-elegir${actual.modo === m ? ' activo' : ''}`} onClick={() => void cambiarModo(m)}>
-            {TEXTO_MODO[m]}
-          </button>
+      <div className="pestanas pestanas-rifa" role="tablist" aria-label="Rifa del mes">
+        {([['mes', 'Este mes'], ['actual', `Boletos de ${nombreMes(mesActual)}`], ['pasado', `Boletos de ${nombreMes(mesPasado)}`]] as [PestanaRifa, string][]).map(([k, t]) => (
+          <button key={k} type="button" role="tab" id={`rifa-pestana-${k}`} aria-selected={pestana === k} aria-controls={`rifa-panel-${k}`}
+            className={pestana === k ? 'nav-boton activo' : 'nav-boton'} onClick={() => elegirPestana(k)}>{t}</button>
         ))}
       </div>
 
-      {actual.modo === 'votacion' && (
-        <>
-          <div className="encabezado-seccion con-accion">
-            <h3>Opciones para votar</h3>
-            <button className="btn primario" onClick={() => setOpcion(null)}>+ Agregar opción</button>
+      {pestana === 'mes' && (
+        <div role="tabpanel" id="rifa-panel-mes" aria-labelledby="rifa-pestana-mes">
+          <h2>{nombreMes(mesActual)}</h2>
+          <p className="muted small">Elige cómo participan este mes las Emprendedoras y Líderes.</p>
+          <div className="chips-eleccion" role="group" aria-label="Modo de la rifa">
+            {(Object.keys(MODOS_RIFA) as ModoRifa[]).map(m => (
+              <button key={m} type="button" className={`chip-elegir${actual.modo === m ? ' activo' : ''}`} onClick={() => void cambiarModo(m)}>
+                {TEXTO_MODO[m]}
+              </button>
+            ))}
           </div>
-          {!actual.opciones.length ? (
-            <p className="muted small">Todavía no agregas ninguna opción.</p>
-          ) : (
-            <ul className="rejilla opciones-rifa">
-              {conteo.map(({ opcion: o, votos: vs }) => (
-                <li key={o.id} className="opcion-rifa">
-                  {fotoMostrable(o.fotoUrl) ? <img src={o.fotoUrl} alt={o.nombre} /> : <div className="foto foto-vacia">Sin foto</div>}
-                  <strong>{o.nombre}</strong>
-                  {o.descripcion && <span className="muted small">{o.descripcion}</span>}
-                  <span className="chip">{vs.length} {vs.length === 1 ? 'voto' : 'votos'}</span>
-                  <AccionesModal>
-                    <button className="btn mini" onClick={() => setOpcion(o)}>Editar</button>
-                    <button className="btn mini peligro" onClick={() => setBorrar(o)}>Eliminar</button>
-                  </AccionesModal>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
 
-      {actual.modo === 'premio' && (
-        <>
-          <div className="encabezado-seccion con-accion">
-            <h3>Qué se rifa este mes</h3>
-            <button className="btn primario" onClick={() => setEditarPremio(true)}>{actual.premio ? 'Cambiar premio' : '+ Subir premio'}</button>
-          </div>
-          {actual.premio ? (
-            <div className="premio-rifa">
-              {fotoMostrable(actual.premio.fotoUrl) ? <img src={actual.premio.fotoUrl} alt={actual.premio.nombre} /> : <div className="foto foto-vacia">Sin foto</div>}
-              <div>
-                <strong>{actual.premio.nombre}</strong>
-                {actual.premio.descripcion && <p className="muted small">{actual.premio.descripcion}</p>}
-                <p className="muted small">Las Emprendedoras y Líderes lo ven en su Mi cuenta de la página.</p>
+          {actual.modo === 'votacion' && (
+            <>
+              <div className="encabezado-seccion con-accion">
+                <h3>Opciones para votar</h3>
+                <button className="btn primario" onClick={() => setOpcion(null)}>+ Agregar opción</button>
               </div>
-            </div>
-          ) : (
-            <p className="muted small">Todavía no subes el premio: mientras tanto, a las e/l les aparece "Muy pronto sabrás qué se rifa este mes".</p>
+              {!actual.opciones.length ? (
+                <p className="muted small">Todavía no agregas ninguna opción.</p>
+              ) : (
+                <ul className="rejilla opciones-rifa">
+                  {conteo.map(({ opcion: o, votos: vs }) => (
+                    <li key={o.id} className="opcion-rifa">
+                      {fotoMostrable(o.fotoUrl) ? <img src={o.fotoUrl} alt={o.nombre} /> : <div className="foto foto-vacia">Sin foto</div>}
+                      <strong>{o.nombre}</strong>
+                      {o.descripcion && <span className="muted small">{o.descripcion}</span>}
+                      <span className="chip">{vs.length} {vs.length === 1 ? 'voto' : 'votos'}</span>
+                      <AccionesModal>
+                        <button className="btn mini" onClick={() => setOpcion(o)}>Editar</button>
+                        <button className="btn mini peligro" onClick={() => setBorrar(o)}>Eliminar</button>
+                      </AccionesModal>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
-        </>
-      )}
 
-      {actual.modo !== 'premio' && <h3>
-        {!actual.modo ? 'Resultados' : actual.modo === 'solicitud' ? `Solicitudes recibidas (${solicitudes.length})` : `Votos recibidos (${totalVotos})`}
-      </h3>}
-      {!actual.modo && <p className="muted small">Elige un modo arriba para empezar a recibir participación este mes.</p>}
-      {actual.modo === 'solicitud' &&
-        (solicitudes.length ? (
-          <ul className="lista-filas">
-            {[...solicitudes].sort((a, b) => (b.actualizadoEn ?? b.fecha ?? '').localeCompare(a.actualizadoEn ?? a.fecha ?? '')).map(s => (
-              <li key={s.personaId} className="fila-solicitud-rifa">
-                <div>
-                  <strong>{s.personaNombre}</strong> <span className="muted small">{fecha(s.actualizadoEn ?? s.fecha)}</span>
-                  <p>{s.texto}</p>
+          {actual.modo === 'premio' && (
+            <>
+              <div className="encabezado-seccion con-accion">
+                <h3>Qué se rifa este mes</h3>
+                <button className="btn primario" onClick={() => setEditarPremio(true)}>{actual.premio ? 'Cambiar premio' : '+ Subir premio'}</button>
+              </div>
+              {actual.premio ? (
+                <div className="premio-rifa">
+                  {fotoMostrable(actual.premio.fotoUrl) ? <img src={actual.premio.fotoUrl} alt={actual.premio.nombre} /> : <div className="foto foto-vacia">Sin foto</div>}
+                  <div>
+                    <strong>{actual.premio.nombre}</strong>
+                    {actual.premio.descripcion && <p className="muted small">{actual.premio.descripcion}</p>}
+                    <p className="muted small">Las Emprendedoras y Líderes lo ven en su Mi cuenta de la página.</p>
+                  </div>
                 </div>
-                {s.fotoUrl && fotoMostrable(s.fotoUrl) && <img src={s.fotoUrl} alt={`Foto de ${s.personaNombre}`} />}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted small">Todavía nadie ha enviado su solicitud este mes.</p>
-        ))}
-      {actual.modo === 'votacion' &&
-        (actual.opciones.length ? (
-          <ul className="lista-filas">
-            {conteo.map(({ opcion: o, votos: vs }) => (
-              <li key={o.id}>
-                <details>
-                  <summary>
-                    <strong>{o.nombre}</strong> — {vs.length} {vs.length === 1 ? 'voto' : 'votos'}
-                  </summary>
-                  {vs.length ? (
-                    <ul className="lista-simple">
-                      {vs.map(v => <li key={v.personaId}>{v.personaNombre} <span className="muted small">{fecha(v.actualizadoEn ?? v.fecha)}</span></li>)}
-                    </ul>
-                  ) : (
-                    <p className="muted small">Nadie ha votado esta opción todavía.</p>
-                  )}
-                </details>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted small">Agrega opciones arriba para que puedan votar.</p>
-        ))}
+              ) : (
+                <p className="muted small">Todavía no subes el premio: mientras tanto, a las e/l les aparece "Muy pronto sabrás qué se rifa este mes".</p>
+              )}
+            </>
+          )}
 
-      <BoletosMesEnCurso mesKey={mesActual} cargando={personas.estado !== 'listo' || arbol.estado === 'cargando'}
-        personas={personas.estado === 'listo' ? personas.personas.map(p => ({ id: p.id, usuario: p.usuario, nombre: nombreCompletoPersona(p), estado: p.estado })) : []}
-        miembros={arbol.estado === 'listo' ? arbol.miembros : []} />
-
-      <h2>Boletos de {nombreMes(mesPasado)}</h2>
-      <p className="muted small">Sorteo oficial: {fechaSorteo(mesPasado)}. Son los boletos que se ganaron ese mes con los puntos del árbol de equipo (1 al llegar a 3,000 y 1 más por cada 1,000).</p>
-      {!resumen.length ? (
-        <p className="muted small">{ganados && ganados.length ? 'Asignando folios…' : 'Nadie ganó boletos el mes pasado.'}</p>
-      ) : (
-        <>
-          <div className="tabla-desplazable">
-            <table className="tabla">
-              <thead><tr><th>Persona</th><th className="num">Boletos</th><th>Folios</th></tr></thead>
-              <tbody>
-                {resumen.map(r => (
-                  <tr key={r.personaId}>
-                    <td>{r.personaNombre}</td>
-                    <td className="num">{r.boletos.length}</td>
-                    <td className="mono">{r.boletos.map(b => b.folio).join(', ')}</td>
-                  </tr>
+          {actual.modo !== 'premio' && <h3>
+            {!actual.modo ? 'Resultados' : actual.modo === 'solicitud' ? `Solicitudes recibidas (${solicitudes.length})` : `Votos recibidos (${totalVotos})`}
+          </h3>}
+          {!actual.modo && <p className="muted small">Elige un modo arriba para empezar a recibir participación este mes.</p>}
+          {actual.modo === 'solicitud' &&
+            (solicitudes.length ? (
+              <ul className="lista-filas">
+                {[...solicitudes].sort((a, b) => (b.actualizadoEn ?? b.fecha ?? '').localeCompare(a.actualizadoEn ?? a.fecha ?? '')).map(s => (
+                  <li key={s.personaId} className="fila-solicitud-rifa">
+                    <div>
+                      <strong>{s.personaNombre}</strong> <span className="muted small">{fecha(s.actualizadoEn ?? s.fecha)}</span>
+                      <p>{s.texto}</p>
+                    </div>
+                    {s.fotoUrl && fotoMostrable(s.fotoUrl) && <img src={s.fotoUrl} alt={`Foto de ${s.personaNombre}`} />}
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-          <AccionesModal>
-            <button
-              className="btn"
-              disabled={!ganados}
-              onClick={() => {
-                const mesNombre = nombreMes(mesPasado).split(' ')[0].toLowerCase();
-                descargarXlsx(hojaExcelBoletos(boletos), `Boletos_rifa_${mesNombre}_${mesPasado.slice(0, 4)}.xlsx`);
-              }}
-            >Descargar lista (Excel)</button>
-            <button className="btn" onClick={() => setImprimir(true)}>Imprimir boletos ({boletos.length})</button>
-          </AccionesModal>
-          <Ganadora mesKey={mesPasado} anterior={anterior} resumen={resumen} perfil={perfil} onListo={avisar} />
-        </>
+              </ul>
+            ) : (
+              <p className="muted small">Todavía nadie ha enviado su solicitud este mes.</p>
+            ))}
+          {actual.modo === 'votacion' &&
+            (actual.opciones.length ? (
+              <ul className="lista-filas">
+                {conteo.map(({ opcion: o, votos: vs }) => (
+                  <li key={o.id}>
+                    <details>
+                      <summary>
+                        <strong>{o.nombre}</strong> — {vs.length} {vs.length === 1 ? 'voto' : 'votos'}
+                      </summary>
+                      {vs.length ? (
+                        <ul className="lista-simple">
+                          {vs.map(v => <li key={v.personaId}>{v.personaNombre} <span className="muted small">{fecha(v.actualizadoEn ?? v.fecha)}</span></li>)}
+                        </ul>
+                      ) : (
+                        <p className="muted small">Nadie ha votado esta opción todavía.</p>
+                      )}
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small">Agrega opciones arriba para que puedan votar.</p>
+            ))}
+        </div>
+      )}
+      {pestana === 'actual' && (
+        <div role="tabpanel" id="rifa-panel-actual" aria-labelledby="rifa-pestana-actual">
+          <BoletosMesEnCurso mesKey={mesActual} cargando={personas.estado !== 'listo' || arbol.estado === 'cargando'}
+            personas={personas.estado === 'listo' ? personas.personas.map(p => ({ id: p.id, usuario: p.usuario, nombre: nombreCompletoPersona(p), estado: p.estado })) : []}
+            miembros={arbol.estado === 'listo' ? arbol.miembros : []} />
+        </div>
+      )}
+      {pestana === 'pasado' && (
+        <div role="tabpanel" id="rifa-panel-pasado" aria-labelledby="rifa-pestana-pasado">
+          <h2>Boletos de {nombreMes(mesPasado)}</h2>
+          <p className="muted small">Sorteo oficial: {fechaSorteo(mesPasado)}. Son los boletos que se ganaron ese mes con los puntos del árbol de equipo (1 al llegar a 3,000 y 1 más por cada 1,000).</p>
+          {!resumen.length ? (
+            <p className="muted small">{ganados && ganados.length ? 'Asignando folios…' : 'Nadie ganó boletos el mes pasado.'}</p>
+          ) : (
+            <>
+              <div className="tabla-desplazable">
+                <table className="tabla">
+                  <thead><tr><th>Persona</th><th className="num">Boletos</th><th>Folios</th></tr></thead>
+                  <tbody>
+                    {resumen.map(r => (
+                      <tr key={r.personaId}>
+                        <td>{r.personaNombre}</td>
+                        <td className="num">{r.boletos.length}</td>
+                        <td className="mono">{r.boletos.map(b => b.folio).join(', ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <AccionesModal>
+                <button
+                  className="btn"
+                  disabled={!ganados}
+                  onClick={() => {
+                    const mesNombre = nombreMes(mesPasado).split(' ')[0].toLowerCase();
+                    descargarXlsx(hojaExcelBoletos(boletos), `Boletos_rifa_${mesNombre}_${mesPasado.slice(0, 4)}.xlsx`);
+                  }}
+                >Descargar lista (Excel)</button>
+                <button className="btn" onClick={() => setImprimir(true)}>Imprimir boletos ({boletos.length})</button>
+              </AccionesModal>
+              <Ganadora mesKey={mesPasado} anterior={anterior} resumen={resumen} perfil={perfil} onListo={avisar} />
+            </>
+          )}
+        </div>
       )}
 
       {opcion !== undefined && <EditarOpcion mesKey={mesActual} opcion={opcion} perfil={perfil} onCerrar={ok => { setOpcion(undefined); if (ok) avisar(ok); }} />}
