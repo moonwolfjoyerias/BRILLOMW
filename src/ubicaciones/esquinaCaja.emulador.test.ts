@@ -9,7 +9,7 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { editarPlano, moverPiezas, ubicacionesDeProducto } from './acciones';
-import { COL_PLANO, COL_UBICACION, DOC_PLANO, agregarEsquinaCaja, buscarEspacio, idUbicacion, normalizarPlano, planoInicial } from './modelo';
+import { COL_PLANO, COL_UBICACION, DOC_PLANO, agregarEsquinaCaja, buscarEspacio, idUbicacion, normalizarPlano, planoInicial, rutaEspacio } from './modelo';
 import { iniciarRevision, registrarConteo, terminarMueble } from '../revision/acciones';
 import { normalizarRevision } from '../revision/modelo';
 
@@ -68,40 +68,46 @@ describe.skipIf(!correr)('Esquina de la caja (emulador, reglas del portal)', () 
     revId = rev.id;
     const antes = await leerPlano(db);
     const adminDb = como('claude-uid-admin');
-    expect(await editarPlano(adminDb, agregarEsquinaCaja, admin, 'claude_prueba', 'se agregó la Esquina de la caja')).toBeNull();
+    expect(await editarPlano(adminDb, agregarEsquinaCaja, admin, 'claude_prueba', 'se agregaron la Esquina de la caja y la Repisa de bustos')).toBeNull();
     const despues = await leerPlano(adminDb);
     expect(despues.muebles.slice(0, antes.muebles.length)).toEqual(antes.muebles);
     expect(despues.conteo).toEqual(antes.conteo);
-    expect(despues.muebles.find(m => m.lugar === 'caja')!.espacios).toHaveLength(7 + 9 + 8);
+    expect(despues.muebles.find(m => m.lugar === 'caja')!.espacios).toHaveLength(9 + 8);
+    expect(despues.muebles.find(m => m.lugar === 'bustos')!.espacios).toHaveLength(7);
     expect(await lugares(adminDb, COLLAR)).toEqual({ 'v1-ch1': 2 });
     // Otra vez: no se duplica.
-    expect(await editarPlano(adminDb, agregarEsquinaCaja, admin, 'claude_prueba', 'otra vez')).toMatch(/ya está/);
+    expect(await editarPlano(adminDb, agregarEsquinaCaja, admin, 'claude_prueba', 'otra vez')).toMatch(/ya están/);
   });
 
-  it('se ubican piezas en Busto 1 y en un compartimento; "¿Dónde está?" las encuentra', async () => {
+  it('se ubican piezas en Busto 1 y en un compartimento del mueble bajo la caja; "¿Dónde está?" las encuentra', async () => {
     const db = como('claude-uid-staff');
-    expect(await moverPiezas(db, { productoId: COLLAR.productoId, varianteId: 'u', de: 'v1-ch1', a: 'caja-b1', cantidad: 1, nombre: COLLAR.nombre }, staff, 'claude_prueba')).toBeNull();
-    expect(await moverPiezas(db, { productoId: ARETES.productoId, varianteId: 'u', de: null, a: 'caja-j2d', cantidad: 3, nombre: ARETES.nombre }, staff, 'claude_prueba')).toBeNull();
+    expect(await moverPiezas(db, { productoId: COLLAR.productoId, varianteId: 'u', de: 'v1-ch1', a: 'bustos-b1', cantidad: 1, nombre: COLLAR.nombre }, staff, 'claude_prueba')).toBeNull();
+    expect(await moverPiezas(db, { productoId: ARETES.productoId, varianteId: 'u', de: null, a: 'caja-u2i', cantidad: 3, nombre: ARETES.nombre }, staff, 'claude_prueba')).toBeNull();
     const plano = await leerPlano(db);
-    const donde = async (id: string) => (await ubicacionesDeProducto(db, id)).flatMap(u => Object.entries(u.lugares).map(([e, n]) => { const x = buscarEspacio(plano, e)!; return `${x.mueble.nombre} › ${x.espacio.nombre}: ${n}`; })).sort();
-    expect(await donde(COLLAR.productoId)).toEqual(['Esquina de la caja › Busto 1: 1', 'Vitrina 1 › Charola 1: 1']);
-    expect(await donde(ARETES.productoId)).toEqual(['Esquina de la caja › Repisa 2 der: 3']);
-    expect([plano.conteo['caja-b1'], plano.conteo['caja-j2d']]).toEqual([1, 3]);
+    const donde = async (id: string) => (await ubicacionesDeProducto(db, id)).flatMap(u => Object.entries(u.lugares).map(([e, n]) => { const x = buscarEspacio(plano, e)!; return `${rutaEspacio(x.mueble, x.espacio)}: ${n}`; })).sort();
+    expect(await donde(COLLAR.productoId)).toEqual(['Repisa de bustos › Busto 1: 1', 'Vitrina 1 › Charola 1: 1']);
+    expect(await donde(ARETES.productoId)).toEqual(['Esquina de la caja › Mueble bajo la caja › Repisa 2 izq: 3']);
+    expect([plano.conteo['bustos-b1'], plano.conteo['caja-u2i']]).toEqual([1, 3]);
     expect([await stock(db, COLLAR.productoId), await stock(db, ARETES.productoId)]).toEqual([6, 6]);
   });
 
-  it('se cuenta en la revisión que ya estaba abierta y "Terminar" deja lo contado', async () => {
+  it('se cuenta en la revisión que ya estaba abierta; cada mueble tiene su propio "Terminar"', async () => {
     const db = como('claude-uid-staff');
     const plano = await leerPlano(db);
+    const bustos = plano.muebles.find(m => m.lugar === 'bustos')!;
     const esquina = plano.muebles.find(m => m.lugar === 'caja')!;
-    for (let i = 0; i < 2; i++) expect((await registrarConteo(db, revId, COLLAR, 'caja-b3', { sumar: 1 }, esquina.id, staff)).error).toBeNull();
-    expect((await registrarConteo(db, revId, ARETES, 'caja-j2d', { fijar: 3 }, esquina.id, staff)).error).toBeNull();
+    for (let i = 0; i < 2; i++) expect((await registrarConteo(db, revId, COLLAR, 'bustos-b3', { sumar: 1 }, bustos.id, staff)).error).toBeNull();
+    expect((await registrarConteo(db, revId, ARETES, 'caja-u2i', { fijar: 3 }, esquina.id, staff)).error).toBeNull();
+    // Se termina la repisa: la esquina sigue abierta.
+    expect(await terminarMueble(db, revId, bustos, staff, 'claude_prueba')).toBeNull();
+    const leer = async () => normalizarRevision(revId, (await getDoc(doc(db, 'brilloRevisionesInventario', revId))).data()!)!;
+    expect((await leer()).muebles[bustos.id]?.estado).toBe('terminada');
+    expect((await leer()).muebles[esquina.id]?.estado).not.toBe('terminada');
+    // Lo contado reemplaza lo de la repisa (Busto 1 ya no tenía nada contado); la vitrina no se toca.
+    expect(await lugares(db, COLLAR)).toEqual({ 'v1-ch1': 1, 'bustos-b3': 2 });
     expect(await terminarMueble(db, revId, esquina, staff, 'claude_prueba')).toBeNull();
-    const r = normalizarRevision(revId, (await getDoc(doc(db, 'brilloRevisionesInventario', revId))).data()!);
-    expect(r!.muebles[esquina.id]?.estado).toBe('terminada');
-    // Lo contado reemplaza lo de la esquina (Busto 1 ya no tenía nada contado); la vitrina no se toca.
-    expect(await lugares(db, COLLAR)).toEqual({ 'v1-ch1': 1, 'caja-b3': 2 });
-    expect(await lugares(db, ARETES)).toEqual({ 'caja-j2d': 3 });
+    expect((await leer()).muebles[esquina.id]?.estado).toBe('terminada');
+    expect(await lugares(db, ARETES)).toEqual({ 'caja-u2i': 3 });
     expect(await stock(db, COLLAR.productoId)).toBe(6);
   });
 });

@@ -2,7 +2,7 @@
 // con base morada y el Mueble Morado al centro (dos lados). Todo en SVG,
 // calculado a partir de la planta (las mismas proporciones del diagrama).
 import type { LugarMueble, Mueble, Plano } from '../ubicaciones/modelo';
-import { GRUPO_BUSTOS, piezasEnMueble } from '../ubicaciones/modelo';
+import { piezasEnMueble } from '../ubicaciones/modelo';
 
 type P2 = [number, number];
 type Lugar = Exclude<LugarMueble, 'extra'>;
@@ -22,16 +22,15 @@ const PLANTA: Record<Lugar, P2[][]> = {
   // Mueble Morado: dos lados con la misma altura.
   centro: [[[557, 940], [660, 940], [660, 1665], [557, 1665]], [[660, 940], [763, 940], [763, 1665], [660, 1665]]],
   // Esquina de la caja (junto a la entrada): una L debajo de la Vitrina 10 (sin taparla) que
-  // sigue hacia la izquierda hasta la mitad del local, y la Repisa de bustos a lo largo de la entrada.
+  // sigue hacia la izquierda hasta la mitad del local.
   caja: [
     [[980, 1765], [1185, 1765], [1185, 1925], [980, 1925]],
-    [[660, 1805], [980, 1805], [980, 1925], [660, 1925]],
-    [[135, 2060], [1185, 2060], [1185, 2160], [135, 2160]]
-  ]
+    [[660, 1805], [980, 1805], [980, 1925], [660, 1925]]
+  ],
+  // Repisa de bustos: franja a lo largo de la entrada, de lado a lado.
+  bustos: [[[135, 2060], [1185, 2060], [1185, 2160], [135, 2160]]]
 };
-/** La L de la esquina (los dos muebles de compartimentos) y la franja de bustos. */
-const L_CAJA = PLANTA.caja.slice(0, 2);
-const FRANJA_BUSTOS = PLANTA.caja[2];
+const FRANJA_BUSTOS = PLANTA.bustos[0];
 const ALTO_CAJA = 80;
 const ALTO_REPISA = 40;
 export const LUGARES = Object.keys(PLANTA) as Lugar[];
@@ -125,16 +124,17 @@ function Bustos({ n }: { n: number }) {
 
 const LADOS = [{ lado: 'izq' as const, texto: 'Izq.', nombre: 'lado izquierdo' }, { lado: 'der' as const, texto: 'Der.', nombre: 'lado derecho' }];
 
-const piezasBustos = (p: Plano, m: Mueble) => m.espacios.filter(e => e.grupo === GRUPO_BUSTOS).reduce((s, e) => s + (p.conteo[e.id] ?? 0), 0);
-const piezasSinBustos = (p: Plano, m: Mueble) => piezasEnMueble(p, m) - piezasBustos(p, m);
+/** Muebles bajos junto a la entrada, con su letrero propio (no son huecos para vitrina). */
+const BAJOS: Record<string, P2> = { caja: [830, 1760], bustos: [330, 1830] };
+const esBajo = (m: Pick<Mueble, 'lugar'>) => m.lugar in BAJOS;
 
 export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgregar }: {
   plano: Plano; eligiendo: string | null; resaltar: Set<string> | null; onAbrir: (id: string, lado?: 'izq' | 'der') => void; editar: boolean; onAgregar: (lugar: LugarMueble) => void;
 }) {
   const enPlano = plano.muebles.filter(m => esLugar(m.lugar));
   const ocupados = new Set(enPlano.map(m => m.lugar));
-  // La esquina de la caja no es un hueco para vitrina.
-  const libres = LUGARES.filter(l => !ocupados.has(l) && l !== 'caja');
+  // La esquina de la caja y la repisa de bustos no son huecos para vitrina.
+  const libres = LUGARES.filter(l => !ocupados.has(l) && !(l in BAJOS));
   // De atrás hacia adelante (el fondo se pinta primero).
   const fondo = (m: { lugar: string }) => Math.max(...PLANTA[m.lugar as Lugar].flat().map(p => p[1]));
   const orden = [...enPlano].sort((a, b) => fondo(a) - fondo(b));
@@ -164,17 +164,15 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
       {orden.map(m => {
         const plantas = PLANTA[m.lugar as Lugar];
         const clase = (clave: string) => ['iso-mueble', eligiendo === clave && 'eligiendo', resaltar?.has(clave) && 'resaltado', resaltar && !resaltar.has(clave) && 'atenuado'].filter(Boolean).join(' ');
-        if (m.lugar === 'caja') {
-          // Dos partes que se tocan: la L (compartimentos) y la franja de bustos; las dos abren la esquina.
-          return [
-            <g key={`${m.id}-l`} className={clase(m.id)} role="button" tabIndex={0} aria-label={`${m.nombre}, ${piezasSinBustos(plano, m)} piezas`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
-              <Bajo plantas={L_CAJA} alto={ALTO_CAJA} clase="caja" />
-            </g>,
-            <g key={`${m.id}-b`} className={clase(m.id)} role="button" tabIndex={0} aria-label={`Repisa de bustos, ${piezasBustos(plano, m)} piezas`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
-              <Bajo plantas={[FRANJA_BUSTOS]} alto={ALTO_REPISA} clase="repisa" />
-              <Bustos n={Math.max(1, m.espacios.filter(e => e.grupo === GRUPO_BUSTOS).length)} />
+        if (esBajo(m)) {
+          // Esquina de la caja (la L) y Repisa de bustos (la franja): cada una se toca y se abre por su lado.
+          return (
+            <g key={m.id} className={clase(m.id)} role="button" tabIndex={0} aria-label={`${m.nombre}, ${piezasEnMueble(plano, m)} piezas`} onClick={() => onAbrir(m.id)} onKeyDown={teclas(m.id)}>
+              {m.lugar === 'caja'
+                ? <Bajo plantas={plantas} alto={ALTO_CAJA} clase="caja" />
+                : <><Bajo plantas={plantas} alto={ALTO_REPISA} clase="repisa" /><Bustos n={Math.max(1, m.espacios.filter(e => e.tipo === 'busto').length)} /></>}
             </g>
-          ];
+          );
         }
         if (m.lugar === 'centro') {
           // Dos lados: cada mitad abre su lado (la parte de arriba es de los dos).
@@ -193,7 +191,7 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
       })}
 
       {/* Letreros encima de todo */}
-      {orden.filter(m => m.lugar === 'caja').flatMap(m => {
+      {orden.filter(esBajo).map(m => {
         const letrero = (clave: string, nombre: string, n: number, c: P2, z: number) => {
           const [x, y] = iso(c[0], c[1], z);
           const ancho = Math.max(nombre.length * 24 + 48, 170);
@@ -205,13 +203,10 @@ export function PlanoIso({ plano, eligiendo, resaltar, onAbrir, editar, onAgrega
             </g>
           );
         };
-        return [
-          letrero(`l-${m.id}`, m.nombre, piezasSinBustos(plano, m), [830, 1760], 0),
-          // La repisa: su letrero va en el piso libre de la izquierda, justo arriba de la franja (sin tapar los bustos).
-          letrero(`lb-${m.id}`, 'Repisa de bustos', piezasBustos(plano, m), [330, 1830], 0)
-        ];
+        // La repisa: su letrero va en el piso libre de la izquierda, justo arriba de la franja (sin tapar los bustos).
+        return letrero(`l-${m.id}`, m.nombre, piezasEnMueble(plano, m), BAJOS[m.lugar], 0);
       })}
-      {orden.filter(m => m.lugar !== 'caja').map(m => {
+      {orden.filter(m => !esBajo(m)).map(m => {
         const c = centroDe(PLANTA[m.lugar as Lugar]);
         const [x, y] = iso(c[0], c[1], ALTO + 34);
         const n = piezasEnMueble(plano, m);

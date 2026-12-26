@@ -65,7 +65,7 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
 
 /** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo. */
 function filasConNombre(m: Mueble) {
-  // Esquina de la caja: por grupo (Repisa de bustos, Mueble junto a la caja, Mueble bajo la caja).
+  // Esquina de la caja: por grupo (Mueble junto a la caja, Mueble bajo la caja).
   if (m.espacios.some(e => e.grupo)) return gruposDe(m).map((g, i) => ({ fila: i, espacios: g.espacios, nombre: g.grupo || 'Otros' }));
   let piso = 0;
   return filasDe(m).map(f => ({ ...f, nombre: f.fila === FILA_ARRIBA ? 'Arriba' : f.fila === FILA_ABAJO ? 'Abajo' : `Piso ${++piso}` }));

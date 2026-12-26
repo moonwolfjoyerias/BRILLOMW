@@ -8,8 +8,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
   COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
-  type DatosLugarFuera, type Plano, type UbicacionPieza
-} from './modelo';
+  type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio } from './modelo';
 
 class ErrorUbicacion extends Error {}
 const ref = (db: Firestore) => doc(db, COL_PLANO, DOC_PLANO);
@@ -59,7 +58,7 @@ export async function guardarLugarFuera(db: Firestore, d: DatosLugarFuera, perfi
   const quitados = antes ? antes.espacios.filter(e => !d.espacios.some(x => x.id === e.id)).map(e => e.id) : [];
   try {
     const conPiezas = quitados.length ? await espaciosConPiezas(db, quitados) : new Set<string>();
-    const desc = antes ? `${antes.lugar === 'caja' ? 'espacios de' : 'lugar fuera del local'} ${antes.nombre}${antes.nombre !== d.nombre.trim() ? ` → ${d.nombre.trim()}` : ''}: ${d.espacios.map(e => e.nombre.trim()).join(', ')}` : `lugar fuera del local nuevo: ${d.nombre.trim()} (${d.espacios.map(e => e.nombre.trim()).join(', ')})`;
+    const desc = antes ? `${(antes.lugar === 'caja' || antes.lugar === 'bustos') ? 'espacios de' : 'lugar fuera del local'} ${antes.nombre}${antes.nombre !== d.nombre.trim() ? ` → ${d.nombre.trim()}` : ''}: ${d.espacios.map(e => e.nombre.trim()).join(', ')}` : `lugar fuera del local nuevo: ${d.nombre.trim()} (${d.espacios.map(e => e.nombre.trim()).join(', ')})`;
     return await editarPlano(db, p => aplicarLugarFuera(p, d, conPiezas), perfil, equipo, desc);
   } catch (e) {
     return mensaje(e);
@@ -161,7 +160,7 @@ export async function moverPiezas(
       const nombreDe = (id: string | null) => {
         if (!id) return 'sin ubicar';
         const x = buscarEspacio(plano, id)!;
-        return `${x.mueble.nombre} › ${x.espacio.nombre}`;
+        return rutaEspacio(x.mueble, x.espacio);
       };
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_piezas', conOrigen(`${d.cantidad} × ${d.nombre}: ${nombreDe(d.de)} → ${nombreDe(d.a)}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
@@ -210,7 +209,7 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
       });
       tx.set(ref(db), { ...plano, conteo, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
       const dest = destino ? buscarEspacio(plano, destino) : null;
-      const reg = nuevoRegistroActividad(perfil, 'inventario', 'reasignar_ubicacion', conOrigen(`${movidas} pieza(s) pasaron a ${dest ? `${dest.mueble.nombre} › ${dest.espacio.nombre}` : 'sin ubicar'} antes de quitar un espacio`, equipo), equipo);
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'reasignar_ubicacion', conOrigen(`${movidas} pieza(s) pasaron a ${dest ? rutaEspacio(dest.mueble, dest.espacio) : 'sin ubicar'} antes de quitar un espacio`, equipo), equipo);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;

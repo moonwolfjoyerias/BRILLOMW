@@ -24,7 +24,7 @@ export interface Espacio {
   fila: number;
   /** Lado del mueble (Mueble Morado: izquierdo y derecho; la parte de arriba es de los dos). */
   lado?: Lado;
-  /** Grupo dentro del mueble (Esquina de la caja: Repisa de bustos, Mueble junto a la caja, Mueble bajo la caja). */
+  /** Grupo dentro del mueble (Esquina de la caja: Mueble junto a la caja, Mueble bajo la caja). */
   grupo?: string;
 }
 
@@ -35,7 +35,7 @@ export const NOMBRE_LADO: Record<Lado, string> = { izq: 'Lado izquierdo', der: '
 export type LugarMueble =
   | 'izq-1' | 'izq-2' | 'izq-3' | 'izq-4'
   | 'der-1' | 'der-2' | 'der-3' | 'der-4'
-  | 'arriba-izq' | 'arriba-der' | 'centro' | 'caja' | 'extra';
+  | 'arriba-izq' | 'arriba-der' | 'centro' | 'caja' | 'bustos' | 'extra';
 
 export interface Mueble {
   id: string;
@@ -125,15 +125,17 @@ export function interiorMuebleMorado(prefijo: string): Espacio[] {
   return [arriba, ...comp];
 }
 
-// ---------- Esquina de la caja (dentro del local, junto a la entrada) ----------
+// ---------- Esquina de la caja y Repisa de bustos (dentro del local, junto a la entrada) ----------
 
 export const ID_ESQUINA_CAJA = 'caja';
-export const GRUPO_BUSTOS = 'Repisa de bustos';
+export const ID_REPISA_BUSTOS = 'bustos';
 export const GRUPO_JUNTO = 'Mueble junto a la caja';
 export const GRUPO_BAJO = 'Mueble bajo la caja';
-export const GRUPOS_ESQUINA = [GRUPO_BUSTOS, GRUPO_JUNTO, GRUPO_BAJO];
+export const GRUPOS_ESQUINA = [GRUPO_JUNTO, GRUPO_BAJO];
 /** Tipos de espacio que se pueden poner en la Esquina de la caja. */
-export const TIPOS_ESQUINA: TipoEspacio[] = ['busto', 'compartimento', 'zona', 'caja'];
+export const TIPOS_ESQUINA: TipoEspacio[] = ['compartimento', 'zona', 'caja'];
+/** Tipos de espacio que se pueden poner en la Repisa de bustos. */
+export const TIPOS_BUSTOS: TipoEspacio[] = ['busto', 'zona'];
 
 /** 2 columnas × 4 repisas: Repisa 1 izq / Repisa 1 der … Repisa 4 der. */
 function compartimentos2x4(prefijo: string, grupo: string): Espacio[] {
@@ -144,23 +146,49 @@ function compartimentos2x4(prefijo: string, grupo: string): Espacio[] {
   return r;
 }
 
-/** Esquina de la caja: Repisa de bustos (7, arriba), Mueble junto a la caja (Superficie + 2×4) y Mueble bajo la caja (2×4). */
+/** Esquina de la caja: Mueble junto a la caja (Superficie + 2×4) y Mueble bajo la caja (2×4). */
 export function esquinaCaja(): Mueble {
   const id = ID_ESQUINA_CAJA;
-  const bustos: Espacio[] = [1, 2, 3, 4, 5, 6, 7].map(n => ({ id: `${id}-b${n}`, nombre: `Busto ${n}`, tipo: 'busto', fila: FILA_ARRIBA, grupo: GRUPO_BUSTOS }));
   const superficie: Espacio = { id: `${id}-sup`, nombre: 'Superficie', tipo: 'zona', fila: FILA_ARRIBA, grupo: GRUPO_JUNTO };
-  return { id, nombre: 'Esquina de la caja', tipo: 'mueble', lugar: 'caja', espacios: [...bustos, superficie, ...compartimentos2x4(`${id}-j`, GRUPO_JUNTO), ...compartimentos2x4(`${id}-u`, GRUPO_BAJO)] };
+  return { id, nombre: 'Esquina de la caja', tipo: 'mueble', lugar: 'caja', espacios: [superficie, ...compartimentos2x4(`${id}-j`, GRUPO_JUNTO), ...compartimentos2x4(`${id}-u`, GRUPO_BAJO)] };
 }
 
-export const tieneEsquinaCaja = (p: Pick<Plano, 'muebles'>) => p.muebles.some(m => m.lugar === 'caja');
+/** Repisa de bustos (a lo largo de la entrada): Busto 1 a 7, de izquierda a derecha. */
+export function repisaBustos(): Mueble {
+  const id = ID_REPISA_BUSTOS;
+  return { id, nombre: 'Repisa de bustos', tipo: 'mueble', lugar: 'bustos', espacios: [1, 2, 3, 4, 5, 6, 7].map(n => ({ id: `${id}-b${n}`, nombre: `Busto ${n}`, tipo: 'busto', fila: FILA_ARRIBA })) };
+}
 
-/** Agrega la Esquina de la caja a un plano ya guardado (una sola vez; no toca lo demás ni el conteo). Pura. */
+/** true si el plano ya tiene la Esquina de la caja Y la Repisa de bustos. */
+export const tieneEsquinaCaja = (p: Pick<Plano, 'muebles'>) => p.muebles.some(m => m.lugar === 'caja') && p.muebles.some(m => m.lugar === 'bustos');
+
+/** Grupo con el que la primera versión guardaba los bustos dentro de la Esquina de la caja. */
+const GRUPO_BUSTOS_ANTES = 'Repisa de bustos';
+
+/**
+ * Agrega a un plano ya guardado la Esquina de la caja y la Repisa de bustos que falten
+ * (cada una una sola vez; no toca lo demás ni el conteo). Pura.
+ * Si la Esquina guardada aún trae los bustos adentro (primera versión), esos espacios pasan
+ * tal cual (mismo id, mismas piezas) a la Repisa de bustos.
+ */
 export function agregarEsquinaCaja(p: Plano): Plano | string {
-  if (tieneEsquinaCaja(p)) return 'La Esquina de la caja ya está en el plano.';
-  const nueva = esquinaCaja();
-  if (p.muebles.some(m => m.id === nueva.id)) return 'Ya hay otro mueble con el id de la Esquina de la caja.';
-  return { ...p, muebles: [...p.muebles, nueva] };
+  const esquina = p.muebles.find(m => m.lugar === 'caja');
+  const viejos = esquina?.espacios.filter(e => e.grupo === GRUPO_BUSTOS_ANTES) ?? [];
+  if (esquina && viejos.length && !p.muebles.some(m => m.lugar === 'bustos')) {
+    if (p.muebles.some(m => m.id === ID_REPISA_BUSTOS)) return 'Ya hay otro mueble con el id de Repisa de bustos.';
+    const repisa: Mueble = { ...repisaBustos(), espacios: viejos.map(({ grupo: _g, ...e }) => e) };
+    const muebles = p.muebles.map(m => (m.id === esquina.id ? { ...m, espacios: m.espacios.filter(e => e.grupo !== GRUPO_BUSTOS_ANTES) } : m));
+    return { ...p, muebles: [...muebles, repisa] };
+  }
+  const faltan = [esquinaCaja(), repisaBustos()].filter(n => !p.muebles.some(m => m.lugar === n.lugar));
+  if (!faltan.length) return 'La Esquina de la caja y la Repisa de bustos ya están en el plano.';
+  const choca = faltan.find(n => p.muebles.some(m => m.id === n.id));
+  if (choca) return `Ya hay otro mueble con el id de ${choca.nombre}.`;
+  return { ...p, muebles: [...p.muebles, ...faltan] };
 }
+
+/** Cómo se nombra un espacio en "¿Dónde está?": "Repisa de bustos › Busto 3", "Esquina de la caja › Mueble bajo la caja › Repisa 2 izq". */
+export const rutaEspacio = (m: Pick<Mueble, 'nombre'>, e: Pick<Espacio, 'nombre' | 'grupo'>) => `${m.nombre} › ${e.grupo ? `${e.grupo} › ` : ''}${e.nombre}`;
 
 /** Grupos de un mueble en orden (los espacios sin grupo, al final). */
 export function gruposDe(m: Mueble): { grupo: string; espacios: Espacio[] }[] {
@@ -171,7 +199,7 @@ export function gruposDe(m: Mueble): { grupo: string; espacios: Espacio[] }[] {
 
 /**
  * El local como el diagrama: 10 vitrinas alrededor y el Mueble Morado al centro.
- * La Esquina de la caja se agrega con "Agregar Esquina de la caja" (agregarEsquinaCaja),
+ * La Esquina de la caja y la Repisa de bustos se agregan con el botón de Admin (agregarEsquinaCaja),
  * igual en un plano nuevo que en uno ya guardado.
  */
 export function planoInicial(): Plano {
@@ -205,10 +233,11 @@ export function normalizarPlano(crudo: unknown): Plano | null {
 // ---------- Lugares fuera del local (Oficina, Bodega…) ----------
 
 export const esFueraDelLocal = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>) => m.lugar === 'extra' && m.fueraDelLocal === true;
-export const esEsquinaCaja = (m: Pick<Mueble, 'lugar'>) => m.lugar === 'caja';
+/** Esquina de la caja o Repisa de bustos (muebles del local que Admin edita como lugar). */
+export const esEsquinaCaja = (m: Pick<Mueble, 'lugar'>) => m.lugar === 'caja' || m.lugar === 'bustos';
 /** Muebles que Admin edita con el editor de espacios (renombrar, agregar, quitar solo vacíos). */
 export const seEditaComoLugar = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>) => esFueraDelLocal(m) || esEsquinaCaja(m);
-export const tiposPermitidos = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>): TipoEspacio[] => (esEsquinaCaja(m) ? TIPOS_ESQUINA : TIPOS_FUERA);
+export const tiposPermitidos = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>): TipoEspacio[] => (m.lugar === 'caja' ? TIPOS_ESQUINA : m.lugar === 'bustos' ? TIPOS_BUSTOS : TIPOS_FUERA);
 /** Tipos de espacio para un lugar fuera del local. */
 export const TIPOS_FUERA: TipoEspacio[] = ['caja', 'zona', 'compartimento'];
 export interface EspacioFuera { id?: string; nombre: string; tipo: TipoEspacio; /** Solo en la Esquina de la caja. */ grupo?: string }
@@ -249,15 +278,15 @@ export function aplicarLugarFuera(p: Plano, d: DatosLugarFuera, conPiezas: Set<s
     const previo = e.id ? actual?.espacios.find(x => x.id === e.id) : undefined;
     if (previo) { lista.push({ ...previo, nombre: e.nombre, tipo: e.tipo, ...(esquina && e.grupo ? { grupo: e.grupo } : {}) }); return; }
     if (!esquina) { lista.push({ id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila: 0 }); return; }
-    // Esquina de la caja: bustos y zonas arriba; compartimentos de 2 en 2 por repisa.
-    const grupo = e.grupo && GRUPOS_ESQUINA.includes(e.grupo) ? e.grupo : GRUPO_JUNTO;
+    // Esquina de la caja (con grupo) o Repisa de bustos: bustos y zonas arriba; compartimentos de 2 en 2 por repisa.
+    const grupo = actual!.lugar !== 'caja' ? undefined : e.grupo && GRUPOS_ESQUINA.includes(e.grupo) ? e.grupo : GRUPO_JUNTO;
     let fila = FILA_ARRIBA;
     if (e.tipo === 'compartimento' || e.tipo === 'caja') {
       const filas = lista.filter(x => x.grupo === grupo && x.fila !== FILA_ARRIBA).map(x => x.fila);
       const ultima = filas.length ? Math.max(...filas) : -1;
       fila = ultima >= 0 && lista.filter(x => x.grupo === grupo && x.fila === ultima).length < 2 ? ultima : ultima + 1;
     }
-    lista.push({ id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila, grupo });
+    lista.push({ id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila, ...(grupo ? { grupo } : {}) });
   });
   if (actual) return { ...p, muebles: p.muebles.map(m => (m.id === actual.id ? { ...m, nombre, espacios: lista } : m)) };
   const mueble: Mueble = { id: nuevoIdLugar(), nombre, tipo: 'mueble', lugar: 'extra', fueraDelLocal: true, espacios: lista };
