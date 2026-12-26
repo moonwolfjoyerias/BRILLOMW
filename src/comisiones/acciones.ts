@@ -10,7 +10,7 @@ import { nuevoAviso } from '../pagina/avisos';
 import type { Aronium, SubPeriodo } from '../planmw/modelo';
 import { mesLabel } from '../planmw/modelo';
 import { COL_SALDO_MOVIMIENTOS, COL_SALDOS } from '../venta/cambios';
-import { claveAjuste, clavePago, claveRangoManual, type Ajuste, type Bono, type DatosComisiones, type Pago, type VersionConfig } from './modelo';
+import { claveAjuste, clavePago, claveRangoManual, periodosDePago, textoPeriodoPago, type Ajuste, type Bono, type DatosComisiones, type Pago, type PeriodoPago, type VersionConfig } from './modelo';
 
 export const COL = {
   ajustes: 'comisionesAjustes',
@@ -160,7 +160,7 @@ export function registrarPago(
   db: Firestore,
   liderId: string,
   periodoKey: string,
-  sub: SubPeriodo,
+  sub: PeriodoPago,
   enDinero: number,
   perfil: PerfilUsuario,
   equipo: string,
@@ -174,6 +174,8 @@ export function registrarPago(
     const saldo = Number.isFinite(aSaldo) && aSaldo > 0 ? r2(aSaldo) : 0;
     const monto = r2(dinero + saldo);
     if (!(monto > 0)) throw new ErrorComision('Escribe el monto pagado.');
+    // El periodo lo decide el mes de las comisiones: quincenas hasta 2026-12, mes completo desde 2027-01.
+    if (!periodosDePago(periodoKey).includes(sub)) throw new ErrorComision(sub === 'mes' ? 'Ese mes se paga por quincenas (Periodo 1 y Periodo 2).' : 'Desde enero 2027 se paga un solo periodo por mes (mes completo).');
     const ahora = new Date();
     const fecha = ahora.toISOString();
     const ref = doc(db, COL.pagos, clavePago(liderId, periodoKey, sub));
@@ -181,7 +183,7 @@ export function registrarPago(
     if (actual.exists() && actual.data().estado === 'pagada') throw new ErrorComision('Ese periodo ya estaba registrado como pagado.');
     const saldoRef = saldo > 0 ? doc(db, COL_SALDOS, liderId) : null;
     const saldoSnap = saldoRef ? await tx.get(saldoRef) : null;
-    const periodo = `${periodoKey}-${sub}`;
+    const periodo = textoPeriodoPago(periodoKey, sub);
     tx.set(ref, { estado: 'pagada', fechaPago: fecha, registradoPor: perfil.nombre, montoPagado: monto, montoDinero: dinero, montoSaldo: saldo, periodo });
     if (saldoRef) {
       const antes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
@@ -193,12 +195,12 @@ export function registrarPago(
     const partes = [dinero > 0 ? `$${dinero.toFixed(2)} en dinero` : '', saldo > 0 ? `$${saldo.toFixed(2)} a saldo a favor` : ''].filter(Boolean).join(' y ');
     const r = actividad(perfil, equipo, 'registrar_pago', `Pago de comisión registrado (${periodo}) por $${monto.toFixed(2)}: ${partes}`, ahora);
     tx.set(doc(db, 'auditoria', r.id), r);
-    const cuando = `${mesLabel(periodoKey)} (${sub === 'p1' ? 'Periodo 1' : 'Periodo 2'})`;
+    const cuando = sub === 'mes' ? `del mes de ${mesLabel(periodoKey)}` : `del periodo ${mesLabel(periodoKey)} (${sub === 'p1' ? 'Periodo 1' : 'Periodo 2'})`;
     const texto = saldo > 0 && dinero > 0
-      ? `Se pagó tu comisión del periodo ${cuando}: $${dinero.toFixed(2)} MXN en dinero y $${saldo.toFixed(2)} MXN se guardaron como saldo a favor.`
+      ? `Se pagó tu comisión ${cuando}: $${dinero.toFixed(2)} MXN en dinero y $${saldo.toFixed(2)} MXN se guardaron como saldo a favor.`
       : saldo > 0
-        ? `Tu comisión del periodo ${cuando} ($${saldo.toFixed(2)} MXN) se guardó como saldo a favor para tu próxima compra.`
-        : `Se pagó tu comisión del periodo ${cuando}: $${dinero.toFixed(2)} MXN.`;
+        ? `Tu comisión ${cuando} ($${saldo.toFixed(2)} MXN) se guardó como saldo a favor para tu próxima compra.`
+        : `Se pagó tu comisión ${cuando}: $${dinero.toFixed(2)} MXN.`;
     const n = nuevoAviso({ texto, link: 'cuenta', paraId: liderId, rolDestino: 'emprendedora_lider', origen: 'admin' }, ahora);
     tx.set(doc(db, 'notificaciones', n.id), n);
   });

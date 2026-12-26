@@ -6,6 +6,7 @@ import { AccionesModal, MarcoModal } from './Modal';
 import { excelComisiones, excelEquipo } from '../arbol/excel';
 import {
   comisionesDelMes,
+  esMesMensual,
   etiquetaMes,
   mesAnterior,
   mesSiguiente,
@@ -42,7 +43,7 @@ const ESTADO_LINEA: Record<EstadoPersonaLinea, string> = {
   sin_actividad: 'Sin actividad'
 };
 
-function LineaAuditoria({ l, i, miembros, mk, topeLinea }: { l: ReturnType<typeof rangoDelMes>['lines'][number]; i: number; miembros: Miembro[]; mk: string; topeLinea: number }) {
+function LineaAuditoria({ l, i, miembros, mk, topeLinea, mensual = false }: { l: ReturnType<typeof rangoDelMes>['lines'][number]; i: number; miembros: Miembro[]; mk: string; topeLinea: number; mensual?: boolean }) {
   const [abierta, setAbierta] = useState(false);
   const personas = personasDeLinea(miembros, l.id, mk);
   const cabeza = personas[0];
@@ -57,11 +58,11 @@ function LineaAuditoria({ l, i, miembros, mk, topeLinea }: { l: ReturnType<typeo
           <button type="button" className="btn-desplegar" aria-label={abierta ? 'Ocultar personas' : 'Ver personas'}>{abierta ? '▾' : '▸'}</button>{' '}
           <strong>{l.nombre}</strong>{i === 0 && <span className="muted small"> (más fuerte)</span>}
           {cabeza && <span className={`chip-estado estado-${cabeza.estado}`}>{ESTADO_LINEA[cabeza.estado]}</span>}
-          <div className="muted small">Activas: {act} · Calificadas P1: {c1} · P2: {c2}</div>
+          <div className="muted small">{mensual ? `Activas: ${act} · Calificadas (mes): ${c1}` : `Activas: ${act} · Calificadas P1: ${c1} · P2: ${c2}`}</div>
         </td>
         <td className="num">{l.personas}</td>
-        <td className="num">{pts(l.p1)}</td>
-        <td className="num">{pts(l.p2)}</td>
+        {!mensual && <td className="num">{pts(l.p1)}</td>}
+        {!mensual && <td className="num">{pts(l.p2)}</td>}
         <td className="num"><strong>{pts(l.total)}</strong></td>
         <td className="num">{pts(i === 0 ? propia + l.totalSinLider * topeLinea : l.total)}{i === 0 && <div className="muted small">100% compra propia ({pts(propia)}) + {Math.round(topeLinea * 100)}% equipo ({pts(l.totalSinLider)})</div>}</td>
       </tr>
@@ -69,12 +70,12 @@ function LineaAuditoria({ l, i, miembros, mk, topeLinea }: { l: ReturnType<typeo
         <tr key={x.id} className={`fila-persona-linea estado-${x.estado}`}>
           <td style={{ paddingLeft: `${12 + x.nivel * 14}px` }}>
             {x.nombre}{x.codigo ? <span className="muted small"> · {x.codigo}</span> : null}
-            <span className={`chip-estado estado-${x.estado}`}>{x.estado === 'calificada_un_periodo' ? `Calificada ${x.calificadaP1 ? 'P1' : 'P2'}` : ESTADO_LINEA[x.estado]}</span>
+            <span className={`chip-estado estado-${x.estado}`}>{mensual && x.estado === 'calificada' ? 'Calificada (mes)' : x.estado === 'calificada_un_periodo' ? `Calificada ${x.calificadaP1 ? 'P1' : 'P2'}` : ESTADO_LINEA[x.estado]}</span>
           </td>
           <td className="num muted small">nivel {x.nivel}</td>
-          <td className={`num ${x.calificadaP1 ? 'pt-calificada' : ''}`}>{pts(x.p1)}</td>
-          <td className={`num ${x.calificadaP2 ? 'pt-calificada' : ''}`}>{pts(x.p2)}</td>
-          <td className={`num ${x.activa ? 'pt-activa' : ''}`}>{pts(x.p1 + x.p2)}</td>
+          {!mensual && <td className={`num ${x.calificadaP1 ? 'pt-calificada' : ''}`}>{pts(x.p1)}</td>}
+          {!mensual && <td className={`num ${x.calificadaP2 ? 'pt-calificada' : ''}`}>{pts(x.p2)}</td>}
+          <td className={`num ${mensual ? (x.calificadaP1 ? 'pt-calificada' : x.activa ? 'pt-activa' : '') : x.activa ? 'pt-activa' : ''}`}>{pts(x.p1 + x.p2)}</td>
           <td />
         </tr>
       ))}
@@ -103,10 +104,21 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
       </div>
 
       <div className="auditoria-resumen">
-        <div className="auditoria-rango"><span className="muted small">Rango recalificado este mes</span><strong>{info.rango.label}</strong><span className="muted small">{info.consolidaEn ? `consolida en P${info.consolidaEn}` : 'no consolida'} · histórico: {historico.label}</span></div>
-        <div className="auditoria-rango"><span className="muted small">Comisión de {etiquetaMes(mk)} (neto sin IVA)</span><strong>{mxn(vig.total)}</strong><span className="muted small">Rango vigente: {vig.rangoInfo.rango.label}{vig.esManual ? ' (manual)' : ` (recalificado en ${etiquetaMes(mesAnterior(mk))})`}</span></div>
+        <div className="auditoria-rango"><span className="muted small">Rango recalificado este mes</span><strong>{info.rango.label}</strong><span className="muted small">{info.mensual ? (info.consolidaEn ? 'alcanza la producción en el mes' : 'no alcanza la producción en el mes') : info.consolidaEn ? `consolida en P${info.consolidaEn}` : 'no consolida'} · histórico: {historico.label}</span></div>
+        <div className="auditoria-rango"><span className="muted small">Comisión de {etiquetaMes(mk)} (neto sin IVA)</span><strong>{mxn(vig.total)}</strong><span className="muted small">Rango vigente: {vig.rangoInfo.rango.label}{vig.esManual ? ' (manual)' : ` (recalificado en ${etiquetaMes(mesAnterior(mk))})`}{vig.sinAcompanamiento ? ` · No hizo acompañamiento: ${vig.sinAcompanamiento.motivo}` : ''}</span></div>
       </div>
 
+      {info.mensual ? (
+      <div className="arbol-datos auditoria-datos">
+        <Dato t="Producción del mes">{pts(info.produccion)} pts</Dato>
+        <Dato t="Puntos válidos para rango">{pts(info.validaMes)} pts</Dato>
+        <Dato t={`Activas del mes (≥${pts(R.activaMes)} pts en el mes)`}>{info.activas} / {metaSiguiente(info, 'activas')}</Dato>
+        <Dato t={`Calificadas del mes (≥${pts(R.calificadaMes)} pts en el mes)`}>{info.calificadas} / {metaSiguiente(info, 'calificadas')}</Dato>
+        <Dato t="Compra personal del mes">{mxn(info.compraMes)}</Dato>
+        <Dato t="Línea más fuerte (solo su equipo)">{info.lineaMasFuerte ? `${pts(info.lineaMasFuerte.totalSinLider)} pts · ${info.lineaMasFuerte.nombre}` : '—'}</Dato>
+        <Dato t={`Niveles que puede cobrar (desde ${etiquetaMes(sig)})`}>{nivelesQueCobra(info.rango.key, sig)} · {tasasTexto(info.rango.key, sig)}</Dato>
+      </div>
+      ) : (
       <div className="arbol-datos auditoria-datos">
         <Dato t="Producción P1">{pts(info.produccionP1)} pts</Dato>
         <Dato t="Producción P2">{pts(info.produccionP2)} pts</Dato>
@@ -119,20 +131,21 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
         <Dato t="Línea más fuerte (solo su equipo)">{info.lineaMasFuerte ? `${pts(info.lineaMasFuerte.totalSinLider)} pts · ${info.lineaMasFuerte.nombre}` : '—'}</Dato>
         <Dato t={`Niveles que puede cobrar (desde ${etiquetaMes(sig)})`}>{nivelesQueCobra(info.rango.key, sig)} · {tasasTexto(info.rango.key, sig)}</Dato>
       </div>
+      )}
       <p className="muted small">El rango recalificado en {etiquetaMes(mk)} se aplica a las comisiones de {etiquetaMes(sig)}. Las comisiones de {etiquetaMes(mk)} se pagan con el rango vigente de este mes.</p>
 
       <h3>Prueba de rangos (de mayor a menor)</h3>
       <div className="tabla-desplazable">
         <table className="tabla tabla-auditoria">
-          <thead><tr><th>Rango</th><th>Producción válida</th><th>Activas (al mes)</th><th>Calificadas (cada periodo)</th><th>Compra personal</th><th>Resultado</th></tr></thead>
+          <thead><tr><th>Rango</th><th>Producción válida</th><th>Activas (al mes)</th><th>{info.mensual ? 'Calificadas (al mes)' : 'Calificadas (cada periodo)'}</th><th>{info.mensual ? 'Compra personal (mes)' : 'Compra personal'}</th><th>Resultado</th></tr></thead>
           <tbody>
             {info.evaluaciones.map(e => (
               <tr key={e.rango.key} className={e.rango.key === info.rango.key ? 'fila-ganadora' : ''}>
                 <td><strong>{e.rango.label}</strong></td>
-                <td><Ok si={e.okProduccion} /> {pts(e.validaMes)} / {pts(e.rango.produccion)}{e.consolidaEn && <div className="muted small">consolida en P{e.consolidaEn}</div>}</td>
-                <td><Ok si={e.okActivas} /> {info.activas} / {e.rango.activas}<div className="muted small">P1: {info.activasP1} · P2: {info.activasP2}</div></td>
-                <td><Ok si={e.okCalificadas} /> {info.calificadas} / {e.rango.calificadas}<div className="muted small">P1: {info.calificadasP1} · P2: {info.calificadasP2}</div></td>
-                <td><Ok si={e.okCompra} /> {mxn(e.valorCompra)} / {mxn(e.rango.compraLider)}<div className="muted small">{e.soloUnPeriodo ? 'el mayor de P1 o P2' : 'el menor de P1 y P2'}</div></td>
+                <td><Ok si={e.okProduccion} /> {pts(e.validaMes)} / {pts(e.rango.produccion)}{!info.mensual && e.consolidaEn && <div className="muted small">consolida en P{e.consolidaEn}</div>}</td>
+                <td><Ok si={e.okActivas} /> {info.activas} / {e.rango.activas}{!info.mensual && <div className="muted small">P1: {info.activasP1} · P2: {info.activasP2}</div>}</td>
+                <td><Ok si={e.okCalificadas} /> {info.calificadas} / {e.rango.calificadas}{!info.mensual && <div className="muted small">P1: {info.calificadasP1} · P2: {info.calificadasP2}</div>}</td>
+                <td><Ok si={e.okCompra} /> {mxn(e.valorCompra)} / {mxn(e.rango.compraLider)}<div className="muted small">{info.mensual ? 'compra del mes completo' : e.soloUnPeriodo ? 'el mayor de P1 o P2' : 'el menor de P1 y P2'}</div></td>
                 <td>{e.rango.key === info.rango.key ? <strong className="ra-ok">Recalifica</strong> : e.califica ? <span className="muted small">También cumple</span> : <span className="ra-no">No</span>}</td>
               </tr>
             ))}
@@ -142,17 +155,18 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
 
       <h3>Producción por líneas <span className="muted small">({info.lines.length} patrocinada(s) directa(s) · toca una línea para ver a todas sus personas)</span></h3>
       <ul className="leyenda-estados small">
+        {info.mensual ? <li><span className="chip-estado estado-calificada">Calificada (≥{pts(R.calificadaMes)} en el mes)</span></li> : <>
         <li><span className="chip-estado estado-calificada">Calificada P1 y P2</span></li>
-        <li><span className="chip-estado estado-calificada_un_periodo">Calificada en un periodo</span></li>
+        <li><span className="chip-estado estado-calificada_un_periodo">Calificada en un periodo</span></li></>}
         <li><span className="chip-estado estado-activa">Activa (≥{pts(R.activaMes)} en el mes)</span></li>
         <li><span className="chip-estado estado-sin_actividad">Sin actividad</span></li>
       </ul>
       {info.lines.length ? (
         <div className="tabla-desplazable">
           <table className="tabla tabla-lineas">
-            <thead><tr><th>Patrocinada directa</th><th className="num">Personas</th><th className="num">P1</th><th className="num">P2</th><th className="num">Producción</th><th className="num">Válidos para rango</th></tr></thead>
+            <thead><tr><th>Patrocinada directa</th><th className="num">Personas</th>{!info.mensual && <><th className="num">P1</th><th className="num">P2</th></>}<th className="num">{info.mensual ? 'Producción del mes' : 'Producción'}</th><th className="num">Válidos para rango</th></tr></thead>
             <tbody>
-              {info.lines.map((l, i) => <LineaAuditoria key={l.id} l={l} i={i} miembros={miembros} mk={mk} topeLinea={R.topeLinea} />)}
+              {info.lines.map((l, i) => <LineaAuditoria key={l.id} l={l} i={i} miembros={miembros} mk={mk} topeLinea={R.topeLinea} mensual={info.mensual} />)}
             </tbody>
           </table>
         </div>
@@ -177,7 +191,7 @@ export function ResumenLineas({ miembros, id, mk, onCerrar }: { miembros: Miembr
             {n.personas.map(x => (
               <li key={x.miembro.id}>
                 <span>{x.miembro.fullName}</span>
-                <span className="muted small">P1 <b>{pts(x.p1)}</b> · P2 <b>{pts(x.p2)}</b> · Total <b>{pts(x.p1 + x.p2)}</b></span>
+                <span className="muted small">{esMesMensual(mk) ? <>Mes <b>{pts(x.p1 + x.p2)}</b></> : <>P1 <b>{pts(x.p1)}</b> · P2 <b>{pts(x.p2)}</b> · Total <b>{pts(x.p1 + x.p2)}</b></>}</span>
               </li>
             ))}
           </ul>
@@ -208,6 +222,27 @@ function BloquePeriodo({ n, p, rango }: { n: 1 | 2; p: ComisionPeriodo; rango: s
   );
 }
 
+/** Plan 2027: una sola comisión por mes. */
+function BloqueMes({ p, rango }: { p: ComisionPeriodo; rango: string }) {
+  return (
+    <>
+      <h3>Mes completo</h3>
+      {p.gated && <p className="error small">No cobra comisión este mes: su compra del mes fue {mxn(p.compraLiderPeriodo)}, no alcanzó el mínimo de {mxn(p.minRequerido)} que pide su rango ({rango}).</p>}
+      <div className="tabla-desplazable">
+        <table className="tabla">
+          <thead><tr><th>Línea</th><th className="num">Personas</th><th className="num">Puntos del mes</th><th className="num">Tasa</th><th className="num">Comisión neta</th></tr></thead>
+          <tbody>
+            {p.resumenLineas.map(r => <tr key={r.linea}><td>{r.linea}</td><td className="num">{r.personas}</td><td className="num">{pts(r.puntos)}</td><td className="num">{r.rate}%</td><td className="num">{mxn(r.comision)}</td></tr>)}
+            <tr><td colSpan={4}>Bruto</td><td className="num">{mxn(p.totalBruta)}</td></tr>
+            <tr><td colSpan={4}>IVA (16%)</td><td className="num">−{mxn(p.totalIva)}</td></tr>
+            <tr><td colSpan={4}><strong>Neto del mes</strong></td><td className="num"><strong>{mxn(p.totalComision)}</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 export function ComisionesLider({ miembros, id, mk, onCerrar }: { miembros: Miembro[]; id: string; mk: string; onCerrar: () => void }) {
   const d = comisionesDelMes(miembros, id, mk);
   if (!d) return null;
@@ -219,8 +254,17 @@ export function ComisionesLider({ miembros, id, mk, onCerrar }: { miembros: Miem
         <Dato t="Personas en el equipo">{d.equipo.length}</Dato>
         <Dato t="Tasas">{tasasTexto(d.rangoInfo.rango.key)}</Dato>
       </div>
-      <BloquePeriodo n={1} p={d.periodo1} rango={d.rangoInfo.rango.label} />
-      <BloquePeriodo n={2} p={d.periodo2} rango={d.rangoInfo.rango.label} />
+      {d.mensual ? (
+        <>
+          <BloqueMes p={d.mes!} rango={d.rangoInfo.rango.label} />
+          {d.sinAcompanamiento && <p className="error small">No hizo acompañamiento en {etiquetaMes(mk)}: su comisión de este mes es $0 (calculada {mxn(d.totalCalculado)}). Motivo: {d.sinAcompanamiento.motivo}</p>}
+        </>
+      ) : (
+        <>
+          <BloquePeriodo n={1} p={d.periodo1} rango={d.rangoInfo.rango.label} />
+          <BloquePeriodo n={2} p={d.periodo2} rango={d.rangoInfo.rango.label} />
+        </>
+      )}
       <p className="total-arbol">Total neto a pagar: <strong>{mxn(d.total)}</strong></p>
       <AccionesModal><button className="btn" onClick={() => excelComisiones(miembros, id, mk)}>Descargar Excel de comisiones</button></AccionesModal>
     </MarcoModal>

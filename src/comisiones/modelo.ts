@@ -5,6 +5,7 @@
 // del nivel según el rango aplicado ese mes (el del último mes ya cerrado,
 // o el manual que Admin fije solo para ese mes de pago).
 import { descendencia, rangoLabel, type PersonaAdmin } from '../personas/modelo';
+import { esMesMensual } from '../arbol/modelo';
 import { MESES, type LibroCompras, type Logro, type SubPeriodo, logrosDe } from '../planmw/modelo';
 
 /** Mismos porcentajes por nivel y rango que COMISIONES_PCT (js/lider-cuenta-ejemplo.js). */
@@ -78,7 +79,17 @@ export interface DatosComisiones {
 }
 
 export const claveAjuste = (liderId: string, personaId: string, periodoKey: string, sub: SubPeriodo) => `${liderId}__${personaId}__${periodoKey}__${sub}`;
-export const clavePago = (liderId: string, periodoKey: string, sub: SubPeriodo) => `${liderId}__${periodoKey}__${sub}`;
+/**
+ * Periodo de pago: 'p1'/'p2' hasta 2026-12; 'mes' desde 2027-01 (plan
+ * mensual: un solo pago por mes, cierre el último día, se paga el 5 del
+ * siguiente). Lo decide el MES de las comisiones, no la fecha de pago.
+ */
+export type PeriodoPago = SubPeriodo | 'mes';
+export const clavePago = (liderId: string, periodoKey: string, sub: PeriodoPago) => `${liderId}__${periodoKey}__${sub}`;
+/** Los periodos que se pagan de ese mes. */
+export const periodosDePago = (periodoKey: string): PeriodoPago[] => (esMesMensual(periodoKey) ? ['mes'] : ['p1', 'p2']);
+/** El texto `periodo` del pago: "2026-12-p2" (quincenal) o "2027-01" (mensual). */
+export const textoPeriodoPago = (periodoKey: string, sub: PeriodoPago) => (sub === 'mes' ? periodoKey : `${periodoKey}-${sub}`);
 export const claveRangoManual = (personaId: string, periodoKey: string) => `${personaId}__${periodoKey}`;
 
 /** Periodo 1 = días 1–15 (se paga el 20); Periodo 2 = 16–fin (se paga el 5 del mes siguiente). */
@@ -87,18 +98,25 @@ export const claveRangoManual = (personaId: string, periodoKey: string) => `${pe
  * Periodo 2 del mes anterior (se paga el 5); del 16 en adelante, el Periodo 1
  * del mes (se paga el 20).
  */
-export function periodoPorPagar(ahora = new Date()): { mk: string; sub: SubPeriodo } {
+export function periodoPorPagar(ahora = new Date()): { mk: string; sub: PeriodoPago } {
   const hoy = ahora.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
   const [a, m, d] = hoy.split('-').map(Number);
-  if (d >= 16) return { mk: `${a}-${String(m).padStart(2, '0')}`, sub: 'p1' };
+  const actual = `${a}-${String(m).padStart(2, '0')}`;
+  // Un mes mensual no tiene Periodo 1: lo último cerrado sigue siendo el mes anterior.
+  if (d >= 16 && !esMesMensual(actual)) return { mk: actual, sub: 'p1' };
   const pa = m === 1 ? a - 1 : a;
   const pm = m === 1 ? 12 : m - 1;
-  return { mk: `${pa}-${String(pm).padStart(2, '0')}`, sub: 'p2' };
+  const anterior = `${pa}-${String(pm).padStart(2, '0')}`;
+  return { mk: anterior, sub: esMesMensual(anterior) ? 'mes' : 'p2' };
 }
 
-export function infoSubPeriodo(periodoKey: string, sub: SubPeriodo) {
+export function infoSubPeriodo(periodoKey: string, sub: PeriodoPago) {
   const [a, m] = periodoKey.split('-').map(Number);
   const ultimo = new Date(a, m, 0).getDate();
+  if (sub === 'mes') {
+    const sig = m === 12 ? 1 : m + 1;
+    return { label: `Mes completo · 1–${ultimo}`, rango: `1–${ultimo} de ${MESES[m - 1]}`, fechaPago: `5 de ${MESES[sig - 1]} ${m === 12 ? a + 1 : a}` };
+  }
   if (sub === 'p1') return { label: 'Periodo 1 · 1–15', rango: `1–15 de ${MESES[m - 1]}`, fechaPago: `20 de ${MESES[m - 1]} ${a}` };
   const mp = m === 12 ? 1 : m + 1;
   return { label: `Periodo 2 · 16–${ultimo}`, rango: `16–${ultimo} de ${MESES[m - 1]}`, fechaPago: `5 de ${MESES[mp - 1]} ${m === 12 ? a + 1 : a}` };

@@ -17,8 +17,10 @@ import { sincronizarPuntos } from '../compras/sincronizar';
 import { excelEquipo, excelHistorialComisiones, excelHistorialRangos, excelPagoComisiones } from '../arbol/excel';
 import {
   comisionesDelMes,
+  esMesMensual,
   etiquetaMes,
   fijarPagado,
+  fijarSinAcompanamiento,
   fijarRangoManual,
   fijarRastreo,
   historialComisiones,
@@ -40,7 +42,7 @@ import { EditarArbol, ElegirPersona, type Guardar } from './ArbolEditar';
 import { PagoComprobante, RangosYLogros } from './PlanMWArbol';
 import { PlanConstanciaVista } from './PlanConstancia';
 import { useComisiones } from '../comisiones/acciones';
-import { clavePago, infoSubPeriodo, periodoPorPagar } from '../comisiones/modelo';
+import { clavePago, infoSubPeriodo, periodoPorPagar, type PeriodoPago } from '../comisiones/modelo';
 import type { SubPeriodo } from '../planmw/modelo';
 import { usePersonasAdmin } from '../personas/acciones';
 import type { PersonaAdmin } from '../personas/modelo';
@@ -137,7 +139,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
         </div>
       )}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} irABorrar={() => { setAbrirBorrar(true); setPestana('personas'); }} />}
-      {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} />}
+      {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} perfil={perfil} />}
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
@@ -217,7 +219,7 @@ export function VistaArbolCuentas({ miembros: todos, vista, mk, abrir, irABorrar
           {hs.length ? <button className="btn mini abrir-nodo" aria-label={abierto ? 'Cerrar equipo' : 'Abrir equipo'} onClick={() => alternar(m.id)}>{abierto ? '−' : '+'}</button> : <span className="abrir-nodo" />}
           <button className="nombre-nodo" onClick={() => setElegido(m.id)}>
             <strong>{m.fullName}</strong>
-            <span className="muted small">{m.clientCode || 'sin usuario'} · P1 {pts(p.p1)} · P2 {pts(p.p2)}{hs.length ? ` · ${hs.length} directa(s)` : ''}</span>
+            <span className="muted small">{m.clientCode || 'sin usuario'} · {esMesMensual(mk) ? `Mes ${pts(p.p1 + p.p2)}` : `P1 ${pts(p.p1)} · P2 ${pts(p.p2)}`}{hs.length ? ` · ${hs.length} directa(s)` : ''}</span>
           </button>
         </div>
         {abierto && hs.length > 0 && <ul>{hs.map(h => nodo(h, nivel + 1))}</ul>}
@@ -295,7 +297,7 @@ function FichaPersona({ miembros, m, nombre, usuario, liderVista, mk, abrir, ver
           {usuario || 'Sin usuario'}{m.clientCode && m.clientCode !== usuario ? ` · Membresía ${m.clientCode}` : ''} · Ticket {m.ticketNumber || '—'} · Líder: {liderVista ?? 'ninguno'}
           {m.joinedAt && ` · Se integró ${m.joinedAt}`}
         </div>
-        <div className="small">P1 <b>{pts(p.p1)}</b> · P2 <b>{pts(p.p2)}</b> · Total <b>{pts(p.p1 + p.p2)}</b> · Equipo: <b>{equipo}</b>{c && equipo > 0 ? <> · Rango vigente: <b>{c.rangoInfo.rango.label}</b> · Comisión: <b>{mxn(c.total)}</b></> : null}</div>
+        <div className="small">{esMesMensual(mk) ? <>Puntos del mes <b>{pts(p.p1 + p.p2)}</b></> : <>P1 <b>{pts(p.p1)}</b> · P2 <b>{pts(p.p2)}</b> · Total <b>{pts(p.p1 + p.p2)}</b></>} · Equipo: <b>{equipo}</b>{c && equipo > 0 ? <> · Rango vigente: <b>{c.rangoInfo.rango.label}</b> · Comisión: <b>{mxn(c.total)}</b></> : null}</div>
       </div>
       <div className="acciones izquierda">
         <button className="btn mini" onClick={() => abrir({ tipo: 'lineas', id: m.id })}>Resumen por línea</button>
@@ -312,7 +314,10 @@ function FichaPersona({ miembros, m, nombre, usuario, liderVista, mk, abrir, ver
 
 type VerPeriodo = SubPeriodo | 'mes';
 
-function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: Miembro[]; mk: string; sub: VerPeriodo; setSub: (s: VerPeriodo) => void; guardar: Guardar; abrir: (v: Ventana) => void }) {
+function Comisiones({ miembros, mk, sub: subElegido, setSub, guardar, abrir, perfil }: { miembros: Miembro[]; mk: string; sub: VerPeriodo; setSub: (s: VerPeriodo) => void; guardar: Guardar; abrir: (v: Ventana) => void; perfil: PerfilUsuario }) {
+  // Plan 2027: desde enero 2027 el mes es UN solo periodo (lo decide el mes, no la fecha de pago).
+  const mensual = esMesMensual(mk);
+  const sub: VerPeriodo = mensual ? 'mes' : subElegido;
   const [busca, setBusca] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
@@ -325,15 +330,31 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
 
   // Lo de cada líder en el periodo elegido.
   const monto = (c: Comision) => redondear2(sub === 'p1' ? c.periodo1.totalComision : sub === 'p2' ? c.periodo2.totalComision : c.total);
-  const pagoDe = (m: Miembro, s: SubPeriodo) => {
+  const pagoDe = (m: Miembro, s: PeriodoPago) => {
     const p = personaDe.get(m.id);
     return p && com.estado === 'listo' ? com.pagos[clavePago(p.id, mk, s)] : undefined;
   };
-  const pagado = (m: Miembro) => (sub === 'mes' ? !!m.commissionPaid?.[mk] : pagoDe(m, sub)?.estado === 'pagada');
+  const pagado = (m: Miembro) => (mensual ? pagoDe(m, 'mes')?.estado === 'pagada' : sub === 'mes' ? !!m.commissionPaid?.[mk] : pagoDe(m, sub)?.estado === 'pagada');
   const conMonto = filas.filter(f => monto(f.c) > 0);
   const total = filas.reduce((s, f) => s + monto(f.c), 0);
   const yaPagado = filas.filter(f => pagado(f.m)).reduce((s, f) => s + monto(f.c), 0);
-  const info = sub === 'mes' ? null : infoSubPeriodo(mk, sub);
+  const info = mensual ? infoSubPeriodo(mk, 'mes') : sub === 'mes' ? null : infoSubPeriodo(mk, sub);
+
+  // "No hizo acompañamiento" (solo meses mensuales): motivo obligatorio; queda en Actividad.
+  async function acompanamiento(m: Miembro, c: Comision, marcar: boolean) {
+    const p = pagoDe(m, 'mes');
+    if (p?.estado === 'pagada' && !window.confirm(`Ojo: la comisión de ${m.fullName} de ${etiquetaMes(mk)} ya se registró como PAGADA (${mxn(p.montoPagado ?? 0)}). ${marcar ? 'Marcarla en $0' : 'Quitar la marca'} no cambia el pago ya registrado. ¿Seguir?`)) return;
+    const motivo = window.prompt(marcar
+      ? `¿Por qué ${m.fullName} no hizo acompañamiento en ${etiquetaMes(mk)}? (obligatorio; su comisión del mes queda en $0, calculada ${mxn(c.totalCalculado)})`
+      : `¿Por qué se quita la marca de "No hizo acompañamiento" de ${m.fullName} en ${etiquetaMes(mk)}? (obligatorio)`);
+    if (motivo === null) return;
+    if (!motivo.trim()) { setError('Escribe el motivo: es obligatorio.'); return; }
+    const antes = c.sinAcompanamiento?.motivo ?? '';
+    await cambiar(m, 'acompanamiento', l => fijarSinAcompanamiento(l, m.id, mk, marcar ? motivo : null, perfil.nombre),
+      marcar
+        ? `Árbol: ${m.fullName} NO hizo acompañamiento en ${etiquetaMes(mk)}: comisión del mes $0 (calculada ${mxn(c.totalCalculado)}). Motivo: ${motivo.trim()}`
+        : `Árbol: se quitó "No hizo acompañamiento" de ${m.fullName} en ${etiquetaMes(mk)} (vuelve a cobrar ${mxn(c.totalCalculado)}). Motivo: ${motivo.trim()}. Marca anterior: ${antes}`);
+  }
 
   async function cambiar(m: Miembro, que: string, f: (l: Miembro[]) => string | null, desc: string) {
     setError(null);
@@ -346,7 +367,12 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
   return (
     <div className="comisiones-plan">
       <div className="periodo-comisiones" role="tablist" aria-label="Periodo">
-        {(['p1', 'p2', 'mes'] as VerPeriodo[]).map(k => (
+        {mensual ? (
+          <button role="tab" aria-selected className="nav-boton activo">
+            {info!.label}
+            <span className="muted small bloque">se paga el {info!.fechaPago}</span>
+          </button>
+        ) : (['p1', 'p2', 'mes'] as VerPeriodo[]).map(k => (
           <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? 'nav-boton activo' : 'nav-boton'} onClick={() => setSub(k)}>
             {k === 'mes' ? 'Mes completo' : infoSubPeriodo(mk, k).label}
             <span className="muted small bloque">{k === 'mes' ? etiquetaMes(mk) : `se paga el ${infoSubPeriodo(mk, k).fechaPago}`}</span>
@@ -362,26 +388,28 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
 
       <div className="filtros-estadisticas no-fija">
         <label className="campo"><span>Buscar líder</span><input type="search" value={busca} onChange={e => setBusca(e.target.value)} /></label>
-        <button className="btn" onClick={() => setError(excelPagoComisiones(miembros, mk, sub === 'mes' ? undefined : { sub, etiqueta: info!.label, estado: m => (pagado(m) ? 'Pagado' : 'Pendiente') }))}>Descargar Excel de pago</button>
+        <button className="btn" onClick={() => setError(excelPagoComisiones(miembros, mk, mensual ? { sub: 'mes', etiqueta: info!.label, estado: m => (pagado(m) ? 'Pagado' : 'Pendiente') } : sub === 'mes' ? undefined : { sub, etiqueta: info!.label, estado: m => (pagado(m) ? 'Pagado' : 'Pendiente') }))}>Descargar Excel de pago</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="muted small">
-        {info ? `${info.label} de ${etiquetaMes(mk)} · se paga el ${info.fechaPago}. ` : `${etiquetaMes(mk)} completo. `}
+        {mensual
+          ? `Plan mensual: ${etiquetaMes(mk)} se calcula y se paga completo (cierre el último día, se paga el ${info!.fechaPago}). Cobra quien compró en el mes lo mínimo de su rango (Plata y Oro $3,000; Diamante y Corona $6,000; sin rango $3,000). `
+          : info ? `${info.label} de ${etiquetaMes(mk)} · se paga el ${info.fechaPago}. ` : `${etiquetaMes(mk)} completo. `}
         Con el rango logrado en el mes anterior (o el capturado a mano). Montos netos, sin IVA.
-        {sub !== 'mes' && ' "Pagado" sale de los pagos registrados en "Pagar".'}
+        {(mensual || sub !== 'mes') && ' "Pagado" sale de los pagos registrados en "Pagar".'}
       </p>
       <div className="tabla-desplazable">
         <table className="tabla tabla-comisiones-arbol">
           <thead>
             <tr>
               <th>Líder</th><th>Rango que se paga</th>
-              {sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
+              {mensual ? <><th className="num">Comisión del mes</th><th>Acompañamiento</th><th>Pago</th></> : sub === 'mes' ? <><th className="num">Periodo 1</th><th className="num">Periodo 2</th><th className="num">Total</th><th>Pagado</th><th>Clave de rastreo</th></> : <><th className="num">Comisión</th><th>Pago</th></>}
               <th></th>
             </tr>
           </thead>
           <tbody>
             {vistas.map(({ m, c }) => {
-              const p = sub === 'mes' ? undefined : pagoDe(m, sub);
+              const p = mensual ? pagoDe(m, 'mes') : sub === 'mes' ? undefined : pagoDe(m, sub);
               const periodo = sub === 'p1' ? c.periodo1 : c.periodo2;
               return (
                 <tr key={m.id} className={monto(c) > 0 ? '' : 'fila-apagada'}>
@@ -395,7 +423,32 @@ function Comisiones({ miembros, mk, sub, setSub, guardar, abrir }: { miembros: M
                       {RANGOS.slice().reverse().map(r => <option key={r.key} value={r.key}>{r.label} (a mano)</option>)}
                     </select>
                   </td>
-                  {sub === 'mes' ? (
+                  {mensual ? (
+                    <>
+                      <td className="num">
+                        <strong>{mxn(c.total)}</strong>
+                        {c.mes!.gated && <div className="error small">sin compra mínima del mes ({mxn(c.mes!.compraLiderPeriodo)} de {mxn(c.mes!.minRequerido)})</div>}
+                        {c.sinAcompanamiento && <div className="muted small">calculada {mxn(c.totalCalculado)}</div>}
+                      </td>
+                      <td>
+                        {c.sinAcompanamiento ? (
+                          <>
+                            <span className="chip agotado">No hizo acompañamiento</span>
+                            <div className="muted small">Motivo: {c.sinAcompanamiento.motivo}</div>
+                            <button className="btn mini" disabled={guardando === m.id + 'acompanamiento'} onClick={() => void acompanamiento(m, c, false)}>Quitar marca</button>
+                          </>
+                        ) : (
+                          <button className="btn mini" disabled={guardando === m.id + 'acompanamiento'} onClick={() => void acompanamiento(m, c, true)}>No hizo acompañamiento</button>
+                        )}
+                      </td>
+                      <td>
+                        {p?.estado === 'pagada'
+                          ? <span className="chip ok">Pagada {p.fechaPago ? new Date(p.fechaPago).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : ''}</span>
+                          : !personaDe.get(m.id) && per.estado === 'listo' ? <span className="muted small">Sin vincular con la página</span>
+                            : c.total > 0 ? <span className="chip pendiente">Pendiente</span> : <span className="muted small">—</span>}
+                      </td>
+                    </>
+                  ) : sub === 'mes' ? (
                     <>
                       <td className="num">{mxn(c.periodo1.totalComision)}{c.periodo1.gated && <div className="error small">sin compra mínima</div>}</td>
                       <td className="num">{mxn(c.periodo2.totalComision)}{c.periodo2.gated && <div className="error small">sin compra mínima</div>}</td>
