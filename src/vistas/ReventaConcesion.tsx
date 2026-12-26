@@ -138,7 +138,7 @@ export function PasarAEmprendedora({ titularId, titularNombre, abono, asignado, 
       </dl>
       {pagada && (
         <p className="error small" role="alert">
-          Las comisiones de esa quincena ({periodo}) ya se registraron como pagadas. Esta compra cuenta en la fecha del abono y puede cambiar comisiones ya pagadas; revísalo en Comisiones.
+          Las comisiones de ese periodo ({periodo}) ya se registraron como pagadas. Esta compra cuenta en la fecha del abono y puede cambiar comisiones ya pagadas; revísalo en Comisiones.
         </p>
       )}
       {disponible <= 0.005 ? <p className="muted">Este abono ya está asignado completo.</p> : (

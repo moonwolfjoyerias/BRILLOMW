@@ -35,8 +35,10 @@ export interface CuentaResumen { id: string; nombre: string; telefono?: string; 
 
 export interface ComisionLineaResumen { linea: string; personas: number; puntos: number; tasa: number; bruta: number; iva: number; neta: number }
 export interface ComisionPeriodoResumen { porLinea: ComisionLineaResumen[]; bruta: number; iva: number; neta: number; sinCompraMinima: boolean; compraMinima: number }
-export interface MesResumen {
+/** Mes por quincenas (hasta 2026-12): igual que siempre. */
+export interface MesResumenQuincenal {
   mes: string;
+  modo?: undefined;
   p1: number;
   p2: number;
   /** El rango que Plan MW muestra para el mes (el que se paga): logrado el mes anterior o capturado a mano. */
@@ -49,12 +51,36 @@ export interface MesResumen {
   compraLider?: { p1: number; p2: number };
   comision?: { p1: ComisionPeriodoResumen; p2: ComisionPeriodoResumen; bruta: number; iva: number; neta: number };
 }
+/**
+ * Plan 2027 (desde 2027-01): el mes completo, SIN p1/p2. `puntos` = p1 + p2.
+ * produccion y compraLider son números del mes; comision trae un solo
+ * periodo (`mes`) y, si Admin marcó "No hizo acompañamiento", neta = 0 con
+ * el motivo en `sinAcompanamiento` (netaCalculada = lo que daría sin la marca).
+ */
+export interface MesResumenMensual {
+  mes: string;
+  modo: 'mensual';
+  puntos: number;
+  rango: { key: string; nombre: string; manual: boolean };
+  rangoLogrado?: { key: string; nombre: string };
+  activas?: number;
+  calificadas?: number;
+  produccion?: number;
+  compraLider?: number;
+  comision?: ComisionMensualResumen;
+}
+/** Comisión de un mes mensual: un solo periodo. p1/p2 NO existen en estos meses (tipo never). */
+export interface ComisionMensualResumen { mes: ComisionPeriodoResumen; bruta: number; iva: number; neta: number; netaCalculada: number; sinAcompanamiento?: { motivo: string }; p1: never; p2: never }
+export type MesResumen = MesResumenQuincenal | MesResumenMensual;
+export type MesIntegrante =
+  | { mes: string; modo?: undefined; p1: number; p2: number; activa: boolean; calificada: { p1: boolean; p2: boolean } }
+  | { mes: string; modo: 'mensual'; puntos: number; activa: boolean; calificada: boolean };
 export interface IntegranteResumen {
   nombre: string;
   linea: number;
   lider: string;
   telefono?: string;
-  meses: { mes: string; p1: number; p2: number; activa: boolean; calificada: { p1: boolean; p2: boolean } }[];
+  meses: MesIntegrante[];
 }
 /**
  * Una persona del pedazo de árbol, en el mismo formato que brilloArbol/arbol
@@ -153,9 +179,32 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
     const lider = m.leaderId ? porId.get(m.leaderId) : undefined;
     const cuentaLider = cuentaDe(lider);
 
-    const mesesPersona: MesResumen[] = meses.map(mk => {
+    const mesesPersona: MesResumen[] = meses.map((mk): MesResumen => {
       const pt = puntosPeriodo(m, mk);
       const c = comisionesDelMes(miembros, m.id, mk)!;
+      if (c.mensual) {
+        const baseM: MesResumenMensual = { mes: mk, modo: 'mensual', puntos: pt.p1 + pt.p2, rango: { key: c.rangoInfo.rango.key, nombre: c.rangoInfo.rango.label, manual: c.esManual } };
+        if (!tieneEquipo) return baseM;
+        const infoM = rangoDelMes(miembros, m.id, mk);
+        const pm = periodo(c.mes!);
+        const sinAcomp = !!c.sinAcompanamiento;
+        return {
+          ...baseM,
+          rangoLogrado: { key: infoM.rango.key, nombre: infoM.rango.label },
+          activas: infoM.activas,
+          calificadas: infoM.calificadas,
+          produccion: r2(infoM.produccion),
+          compraLider: infoM.compraMes,
+          comision: {
+            mes: pm,
+            bruta: sinAcomp ? 0 : pm.bruta,
+            iva: sinAcomp ? 0 : pm.iva,
+            neta: r2(c.total),
+            netaCalculada: r2(c.totalCalculado),
+            ...(c.sinAcompanamiento ? { sinAcompanamiento: { motivo: c.sinAcompanamiento.motivo } } : {})
+          } as ComisionMensualResumen
+        };
+      }
       const base: MesResumen = {
         mes: mk,
         p1: pt.p1,
@@ -212,9 +261,10 @@ export function armarResumenes(miembros: Miembro[], cuentas: Map<string, CuentaR
             nombre: cx?.nombre ?? SIN_CUENTA,
             linea,
             lider: cuentaDe(x.leaderId ? porId.get(x.leaderId) : undefined)?.nombre ?? SIN_CUENTA,
-            meses: meses.map(mk => {
+            meses: meses.map((mk): MesIntegrante => {
               const p = puntosPeriodo(x, mk);
               const R = reglas.get(mk)!;
+              if (R.mensual) return { mes: mk, modo: 'mensual', puntos: p.p1 + p.p2, activa: p.p1 + p.p2 >= R.activaMes, calificada: p.p1 + p.p2 >= R.calificadaMes };
               return { mes: mk, p1: p.p1, p2: p.p2, activa: p.p1 + p.p2 >= R.activaMes, calificada: { p1: p.p1 >= R.calificadaP1, p2: p.p2 >= R.calificadaP2 } };
             })
           };

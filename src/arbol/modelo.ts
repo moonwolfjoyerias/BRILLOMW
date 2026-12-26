@@ -18,6 +18,8 @@ export interface Miembro {
   manualRank?: Record<string, RangoKey>;
   commissionPaid?: Record<string, boolean>;
   commissionTracking?: Record<string, string>;
+  /** Plan 2027 (meses mensuales): Admin marcó "No hizo acompañamiento" → comisión $0 ese mes. */
+  sinAcompanamiento?: Record<string, MarcaAcompanamiento>;
   /** Persona del portal (personas/{id}) vinculada a mano por Administración. */
   portalPersonaId?: string | null;
   // Formato viejo (antes de pointsHistory).
@@ -26,6 +28,8 @@ export interface Miembro {
   pointsP2?: number | string | null;
   [otro: string]: unknown;
 }
+
+export interface MarcaAcompanamiento { motivo: string; por: string; en: string }
 
 export type RangoKey = 'sinRango' | 'plata' | 'oro' | 'diamante' | 'corona';
 
@@ -68,6 +72,13 @@ export const MIN_ACTIVA = 500;
 export const MIN_CALIFICADA = 1500;
 export const IVA = 0.16;
 
+// ---------- Plan 2027: un solo periodo por mes ----------
+/** Primer mes que se calcula por MES completo (sin P1/P2). Hasta 2026-12 todo sigue igual. */
+export const INICIO_MENSUAL = '2027-01';
+/** Valores del plan mensual (Configuración los puede cambiar con fecha). */
+export const MIN_CALIFICADA_MES = 3000;
+export const COMPRA_MES: Record<RangoKey, number> = { sinRango: 3000, plata: 3000, oro: 3000, diamante: 6000, corona: 6000 };
+
 // ---------- Reglas editables (Configuración de Admin) ----------
 // Admin las cambia en Configuración → Plan MW / Comisiones, con fecha de
 // inicio: cada mes se calcula con las reglas vigentes ese mes. Sin nada
@@ -84,6 +95,12 @@ export interface ReglasPlan {
   /** De mayor a menor: Corona, Diamante, Oro, Plata. */
   rangos: Rango[];
   tasas: Record<number, Record<RangoKey, number>>;
+  /** Plan 2027: el mes se calcula completo (sin P1/P2). Solo desde INICIO_MENSUAL. */
+  mensual: boolean;
+  /** Mensual: puntos mínimos en el mes para contar como calificada. */
+  calificadaMes: number;
+  /** Mensual: compra personal del mes para calificar al rango y para cobrar (sinRango: solo para cobrar). */
+  compraMes: Record<RangoKey, number>;
 }
 
 type LectorNumero = (tipo: string, parametro: string, porOmision: number, fecha?: string) => number;
@@ -104,7 +121,14 @@ export function reglasPlan(mk?: string): ReglasPlan {
     tasas[nivel] = {} as Record<RangoKey, number>;
     for (const k of Object.keys(CLAVE_RANGO_CFG) as RangoKey[]) tasas[nivel][k] = n('comision', `nivel${nivel}_${CLAVE_RANGO_CFG[k]}`, TABLA_TASAS[nivel][k]);
   }
+  // El modo lo decide el MES de los puntos/comisiones (nunca la fecha de pago).
+  const mensual = !!mk && mk >= INICIO_MENSUAL;
+  const compraMes = {} as Record<RangoKey, number>;
+  for (const k of Object.keys(CLAVE_RANGO_CFG) as RangoKey[]) compraMes[k] = mensual ? n('rango', `${k === 'sinRango' ? 'sin_rango' : k}_compra_mes`, COMPRA_MES[k]) : COMPRA_MES[k];
   return {
+    mensual,
+    calificadaMes: mensual ? n('plan', 'calificada_min_mes', MIN_CALIFICADA_MES) : MIN_CALIFICADA_MES,
+    compraMes,
     activaMes: n('plan', 'activa_min_mes', MIN_ACTIVA),
     calificadaP1: n('plan', 'calificada_min_p1', MIN_CALIFICADA),
     calificadaP2: n('plan', 'calificada_min_p2', MIN_CALIFICADA),
@@ -113,7 +137,8 @@ export function reglasPlan(mk?: string): ReglasPlan {
       ...r,
       activas: n('rango', `${r.key}_personas`, r.activas),
       produccion: n('rango', `${r.key}_produccion`, r.produccion),
-      compraLider: n('rango', `${r.key}_compra`, r.compraLider),
+      // Mensual: la compra del rango es la del mes completo (3,000 / 6,000).
+      compraLider: mensual ? compraMes[r.key] : n('rango', `${r.key}_compra`, r.compraLider),
       calificadas: n('rango', `${r.key}_calificado`, r.calificadas)
     })),
     tasas
@@ -270,7 +295,8 @@ export interface EvaluacionRango {
   rango: Rango;
   validaP1: number;
   validaMes: number;
-  consolidaEn: 1 | 2 | null;
+  /** Quincenal: en qué periodo se alcanzó la producción. Mensual: 'mes' (se alcanza en el mes). */
+  consolidaEn: 1 | 2 | 'mes' | null;
   soloUnPeriodo: boolean;
   valorCompra: number;
   okProduccion: boolean;
@@ -300,8 +326,12 @@ export interface InfoRango {
   validaMes: number;
   lineaMasFuerte: LineaRango | null;
   evaluaciones: EvaluacionRango[];
-  consolidaEn: 1 | 2 | null;
+  consolidaEn: 1 | 2 | 'mes' | null;
   rango: Rango;
+  /** Plan 2027: mes completo. calificadas = las de ≥calificadaMes en el mes (calificadasP1/P2 = el mismo número). */
+  mensual: boolean;
+  /** Compra propia del mes (P1 + P2). */
+  compraMes: number;
 }
 
 export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): InfoRango {
@@ -328,8 +358,13 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
         if (pt.p1 > 0) activasP1++;
         if (pt.p2 > 0) activasP2++;
       }
-      if (pt.p1 >= reglas.calificadaP1) calificadasP1++;
-      if (pt.p2 >= reglas.calificadaP2) calificadasP2++;
+      if (reglas.mensual) {
+        // Mensual: calificada con ≥calificadaMes sumando el mes (cuenta igual en "P1" y "P2").
+        if (pt.p1 + pt.p2 >= reglas.calificadaMes) { calificadasP1++; calificadasP2++; }
+      } else {
+        if (pt.p1 >= reglas.calificadaP1) calificadasP1++;
+        if (pt.p2 >= reglas.calificadaP2) calificadasP2++;
+      }
       (hijos.get(m.id) ?? []).forEach(c => pila.push(c));
     }
     const p1SinLider = p1 - propia.p1;
@@ -345,6 +380,15 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
   const validaMes = lines.reduce((s, l, i) => (i !== 0 ? s + l.total : s + (l.total - l.totalSinLider) + l.totalSinLider * reglas.topeLinea), 0);
 
   const evaluaciones = reglas.rangos.map((r): EvaluacionRango => {
+    if (reglas.mensual) {
+      // Mensual: producción del mes (regla del 50% igual), compra del mes completo.
+      const valorCompra = propia.p1 + propia.p2;
+      const okProduccion = validaMes >= r.produccion;
+      const okActivas = activas >= r.activas;
+      const okCalificadas = calificadasP1 >= r.calificadas;
+      const okCompra = valorCompra >= r.compraLider;
+      return { rango: r, validaP1, validaMes, consolidaEn: okProduccion ? 'mes' : null, soloUnPeriodo: false, valorCompra, okProduccion, okActivas, okCalificadas, okCompra, califica: okProduccion && okActivas && okCalificadas && okCompra };
+    }
     const consolidaEn = validaP1 >= r.produccion ? 1 : validaMes >= r.produccion ? 2 : null;
     const soloUnPeriodo = r.key === 'diamante' || r.key === 'corona';
     const valorCompra = soloUnPeriodo ? Math.max(propia.p1, propia.p2) : Math.min(propia.p1, propia.p2);
@@ -375,7 +419,9 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
     lineaMasFuerte: lines[0] ?? null,
     evaluaciones,
     consolidaEn: ganadora ? ganadora.consolidaEn : null,
-    rango: ganadora ? ganadora.rango : SIN_RANGO
+    rango: ganadora ? ganadora.rango : SIN_RANGO,
+    mensual: reglas.mensual,
+    compraMes: propia.p1 + propia.p2
   };
 }
 
@@ -433,13 +479,21 @@ export function equipoParaComisiones(miembros: Miembro[], liderId: string, mk: s
     .map(m => ({ id: m.id, nombre: m.fullName, linea: prof.get(m.id)!, ...puntosPeriodo(m, mk) }));
 }
 
-export function comisionesPeriodo(equipo: IntegranteEquipo[], campo: 'p1' | 'p2', rango: Rango, compraLider: number, mk?: string): ComisionPeriodo {
+/** Puntos de un integrante en el periodo: P1, P2 o el mes completo (plan 2027). */
+const puntosDe = (t: IntegranteEquipo, campo: 'p1' | 'p2' | 'mes') => (campo === 'mes' ? t.p1 + t.p2 : t[campo]);
+
+/**
+ * Comisión de un periodo. Quincenal (hasta 2026-12): campo 'p1' o 'p2' y el
+ * mínimo de siempre (minCompraPeriodo). Mensual (desde 2027-01): campo 'mes'
+ * y el mínimo del mes que se pasa en `minimo` (compraMes del rango).
+ */
+export function comisionesPeriodo(equipo: IntegranteEquipo[], campo: 'p1' | 'p2' | 'mes', rango: Rango, compraLider: number, mk?: string, minimo?: number): ComisionPeriodo {
   const TASAS = reglasPlan(mk).tasas;
-  const minRequerido = minCompraPeriodo(rango.key);
+  const minRequerido = minimo ?? minCompraPeriodo(rango.key);
   const gated = compraLider < minRequerido;
   const detalle = equipo.map(t => {
     const rate = gated ? 0 : t.linea && t.linea <= 5 ? TASAS[t.linea][rango.key] || 0 : 0;
-    const comisionBruta = (t[campo] * rate) / 100;
+    const comisionBruta = (puntosDe(t, campo) * rate) / 100;
     const comision = comisionBruta / (1 + IVA);
     return { ...t, rate, comisionBruta, iva: comisionBruta - comision, comision };
   });
@@ -448,7 +502,7 @@ export function comisionesPeriodo(equipo: IntegranteEquipo[], campo: 'p1' | 'p2'
     const k = t.linea && t.linea <= 5 ? String(t.linea) : '6+';
     const r = porLinea.get(k) ?? { linea: k, personas: 0, puntos: 0, comisionBruta: 0, comision: 0, rate: k === '6+' ? 0 : t.rate };
     r.personas++;
-    r.puntos += t[campo];
+    r.puntos += puntosDe(t, campo);
     r.comisionBruta += t.comisionBruta;
     r.comision += t.comision;
     porLinea.set(k, r);
@@ -470,11 +524,25 @@ export interface DatosComisiones {
   mesBase: string;
   rangoInfo: InfoRango;
   equipo: IntegranteEquipo[];
+  /** Quincenal: P1. Mensual: el MES completo (el único periodo). */
   periodo1: ComisionPeriodo;
+  /** Quincenal: P2. Mensual: vacío (en ceros); no se muestra. */
   periodo2: ComisionPeriodo;
   esManual: boolean;
+  /** Lo que se paga (mensual con "No hizo acompañamiento": 0). */
   total: number;
+  /** Plan 2027: un solo periodo por mes. */
+  mensual: boolean;
+  /** Mensual: el periodo del mes (el mismo objeto que periodo1). */
+  mes: ComisionPeriodo | null;
+  /** Mensual: Admin marcó "No hizo acompañamiento" este mes (comisión $0). */
+  sinAcompanamiento: MarcaAcompanamiento | null;
+  /** Lo que daría el cálculo sin la marca de acompañamiento. */
+  totalCalculado: number;
 }
+
+/** Periodo sin comisión (el "P2" de un mes mensual). */
+const periodoVacio = (minRequerido: number, compra: number): ComisionPeriodo => ({ detalle: [], totalBruta: 0, totalIva: 0, totalComision: 0, resumenLineas: [], gated: false, minRequerido, compraLiderPeriodo: compra });
 
 /**
  * Comisiones de un mes: el rango sale del mes anterior (o del capturado a
@@ -489,10 +557,23 @@ export function comisionesDelMes(miembros: Miembro[], liderId: string, mk: strin
   if (man) rangoInfo = { ...rangoInfo, rango: RANGO_POR_KEY[man] };
   const propia = puntosPeriodo(lider, mk);
   const equipo = equipoParaComisiones(miembros, liderId, mk);
+  const reglas = reglasPlan(mk);
+  if (reglas.mensual) {
+    // Plan 2027: una sola comisión por mes; cobra si su compra del mes llega al mínimo de su rango.
+    const compra = propia.p1 + propia.p2;
+    const mes = comisionesPeriodo(equipo, 'mes', rangoInfo.rango, compra, mk, reglas.compraMes[rangoInfo.rango.key]);
+    const marca = lider.sinAcompanamiento?.[mk] ?? null;
+    const sinAcompanamiento = marca && String(marca.motivo ?? '').trim() ? marca : null;
+    return { lider, mesBase, rangoInfo, equipo, periodo1: mes, periodo2: periodoVacio(mes.minRequerido, compra), esManual: !!man, total: sinAcompanamiento ? 0 : mes.totalComision, mensual: true, mes, sinAcompanamiento, totalCalculado: mes.totalComision };
+  }
   const periodo1 = comisionesPeriodo(equipo, 'p1', rangoInfo.rango, propia.p1, mk);
   const periodo2 = comisionesPeriodo(equipo, 'p2', rangoInfo.rango, propia.p2, mk);
-  return { lider, mesBase, rangoInfo, equipo, periodo1, periodo2, esManual: !!man, total: periodo1.totalComision + periodo2.totalComision };
+  const total = periodo1.totalComision + periodo2.totalComision;
+  return { lider, mesBase, rangoInfo, equipo, periodo1, periodo2, esManual: !!man, total, mensual: false, mes: null, sinAcompanamiento: null, totalCalculado: total };
 }
+
+/** ¿El mes se calcula completo (plan 2027)? Lo decide el mes, no la fecha de pago. */
+export const esMesMensual = (mk: string) => reglasPlan(mk).mensual;
 
 export const redondear2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -668,6 +749,26 @@ export function fijarRastreo(miembros: Miembro[], id: string, mk: string, clave:
   p.commissionTracking = { ...(p.commissionTracking ?? {}) };
   if (clave.trim()) p.commissionTracking[mk] = clave.trim();
   else delete p.commissionTracking[mk];
+  return null;
+}
+
+/**
+ * Plan 2027: "No hizo acompañamiento" de una líder en un mes mensual (su
+ * comisión de ese mes queda en $0). `motivo` vacío o null quita la marca.
+ * El registro en Actividad lo hace quien guarda el árbol.
+ */
+export function fijarSinAcompanamiento(miembros: Miembro[], id: string, mk: string, motivo: string | null, por: string, ahora = new Date()): string | null {
+  const p = miembros.find(m => m.id === id);
+  if (!p) return 'Esa persona ya no existe en el árbol.';
+  if (!esMesMensual(mk)) return 'El acompañamiento solo se marca en meses del plan mensual (desde enero 2027).';
+  const m = { ...(p.sinAcompanamiento ?? {}) };
+  if (motivo === null) delete m[mk];
+  else {
+    if (!motivo.trim()) return 'Escribe el motivo.';
+    m[mk] = { motivo: motivo.trim(), por, en: ahora.toISOString() };
+  }
+  if (Object.keys(m).length) p.sinAcompanamiento = m;
+  else delete p.sinAcompanamiento;
   return null;
 }
 
@@ -910,8 +1011,10 @@ export function personasDeLinea(miembros: Miembro[], directaId: string, mk: stri
     vistos.add(m.id);
     const pt = puntosPeriodo(m, mk);
     const activa = pt.p1 + pt.p2 >= R.activaMes;
-    const calificadaP1 = pt.p1 >= R.calificadaP1;
-    const calificadaP2 = pt.p2 >= R.calificadaP2;
+    // Mensual (plan 2027): calificada con ≥calificadaMes en el mes (las dos banderas iguales).
+    const calificadaMes = R.mensual && pt.p1 + pt.p2 >= R.calificadaMes;
+    const calificadaP1 = R.mensual ? calificadaMes : pt.p1 >= R.calificadaP1;
+    const calificadaP2 = R.mensual ? calificadaMes : pt.p2 >= R.calificadaP2;
     const estado: EstadoPersonaLinea = calificadaP1 && calificadaP2 ? 'calificada' : calificadaP1 || calificadaP2 ? 'calificada_un_periodo' : activa ? 'activa' : 'sin_actividad';
     out.push({ id: m.id, nombre: m.fullName, codigo: String(m.clientCode ?? ''), nivel, p1: pt.p1, p2: pt.p2, activa, calificadaP1, calificadaP2, estado });
     (hijos.get(m.id) ?? []).forEach(c => pila.push({ m: c, nivel: nivel + 1 }));

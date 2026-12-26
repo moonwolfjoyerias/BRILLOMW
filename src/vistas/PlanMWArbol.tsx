@@ -18,8 +18,8 @@ import { AccionesModal, MarcoModal, useEnvio } from './Modal';
 import { usePersonasAdmin } from '../personas/acciones';
 import { HITOS_CONSTANCIA, nombreCompletoPersona } from '../personas/modelo';
 import { pagarBono, registrarPago, useComisiones, useDestinoComision } from '../comisiones/acciones';
-import { clavePago, infoSubPeriodo, montoBonoRango } from '../comisiones/modelo';
-import { boletosPorPuntos, buscarPersonaEnArbol, comisionesDelMes, etiquetaMes, mesKey, puntosPeriodo, rangoDelMes, subarbol, type ComisionPeriodo, type Miembro } from '../arbol/modelo';
+import { clavePago, infoSubPeriodo, montoBonoRango, periodosDePago, type PeriodoPago } from '../comisiones/modelo';
+import { boletosPorPuntos, buscarPersonaEnArbol, comisionesDelMes, esMesMensual, etiquetaMes, mesKey, puntosPeriodo, rangoDelMes, subarbol, type ComisionPeriodo, type Miembro } from '../arbol/modelo';
 import { ascensoPrimeraVez, ascensosPorConfirmar, logrosDelMes, personasPorMiembro, proximosRangos, rangoSiguiente, requisitosPara } from '../arbol/planmw';
 import { confirmarAscenso } from '../planmw/acciones';
 import { rangoLabel } from '../personas/modelo';
@@ -120,7 +120,7 @@ export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria }: { miembr
 
 // ------------------------------------------------------------ Pago y comprobante
 
-type Sub = 'p1' | 'p2';
+type Sub = PeriodoPago;
 
 export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { miembros: Miembro[]; liderId: string; mk: string; perfil: PerfilUsuario; onCerrar: () => void }) {
   const per = usePersonasAdmin(db, true);
@@ -153,16 +153,16 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
           ) : (
             <p className="muted small">{nombreCompletoPersona(persona)} todavía no registró sus datos bancarios en su Mi cuenta.</p>
           )}
-          {com.estado === 'listo' && (['p1', 'p2'] as Sub[]).map(sub => (
-            <BloquePago key={sub} sub={sub} mk={mk} periodo={sub === 'p1' ? c.periodo1 : c.periodo2} personaId={persona.id} nombre={nombreCompletoPersona(persona)} pago={com.pagos[clavePago(persona.id, mk, sub)]} perfil={perfil} />
+          {com.estado === 'listo' && periodosDePago(mk).map(sub => (
+            <BloquePago key={sub} sub={sub} mk={mk} periodo={sub === 'mes' ? c.mes! : sub === 'p1' ? c.periodo1 : c.periodo2} personaId={persona.id} nombre={nombreCompletoPersona(persona)} pago={com.pagos[clavePago(persona.id, mk, sub)]} perfil={perfil} sinAcompanamiento={sub === 'mes' ? c.sinAcompanamiento?.motivo ?? null : null} />
           ))}
           {bono && <BloqueBono bono={bono} perfil={perfil} />}
         </>
       )}
       <h3>Comprobante</h3>
       <div className="acciones izquierda">
-        <button className="btn" onClick={() => setImprimir('p1')}>Periodo 1</button>
-        <button className="btn" onClick={() => setImprimir('p2')}>Periodo 2</button>
+        {!c.mensual && <button className="btn" onClick={() => setImprimir('p1')}>Periodo 1</button>}
+        {!c.mensual && <button className="btn" onClick={() => setImprimir('p2')}>Periodo 2</button>}
         <button className="btn" onClick={() => setImprimir('mes')}>Mes completo</button>
       </div>
       {imprimir && (
@@ -171,7 +171,8 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
           cuenta={persona?.usuario || c.lider.clientCode || '—'}
           rango={`${c.rangoInfo.rango.label}${c.esManual ? ' (manual)' : ''}`}
           mk={mk}
-          periodos={imprimir === 'mes' ? [['p1', c.periodo1], ['p2', c.periodo2]] : [[imprimir, imprimir === 'p1' ? c.periodo1 : c.periodo2]]}
+          periodos={c.mensual ? [['mes', c.mes!]] : imprimir === 'mes' ? [['p1', c.periodo1], ['p2', c.periodo2]] : [[imprimir, imprimir === 'p1' ? c.periodo1 : c.periodo2]]}
+          sinAcompanamiento={c.sinAcompanamiento?.motivo ?? null}
           pagos={com.estado === 'listo' && persona ? com.pagos : {}}
           personaId={persona?.id ?? ''}
           onListo={() => setImprimir(null)}
@@ -181,8 +182,10 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
   );
 }
 
-function BloquePago({ sub, mk, periodo, personaId, nombre, pago, perfil }: { sub: Sub; mk: string; periodo: ComisionPeriodo; personaId: string; nombre: string; pago?: { estado: string; fechaPago?: string; registradoPor?: string; montoPagado?: number; montoDinero?: number; montoSaldo?: number }; perfil: PerfilUsuario }) {
-  const total = (Math.round(periodo.totalComision * 100) / 100).toFixed(2);
+function BloquePago({ sub, mk, periodo, personaId, nombre, pago, perfil, sinAcompanamiento = null }: { sub: Sub; mk: string; periodo: ComisionPeriodo; personaId: string; nombre: string; pago?: { estado: string; fechaPago?: string; registradoPor?: string; montoPagado?: number; montoDinero?: number; montoSaldo?: number }; perfil: PerfilUsuario; sinAcompanamiento?: string | null }) {
+  // Plan 2027: con "No hizo acompañamiento" la comisión del mes es $0.
+  const aPagar = sinAcompanamiento ? 0 : periodo.totalComision;
+  const total = (Math.round(aPagar * 100) / 100).toFixed(2);
   const pidio = useDestinoComision(db, personaId);
   // Lo que pidió la líder en la página llena los montos; Admin lo puede cambiar o dividir.
   const [dinero, setDinero] = useState(total);
@@ -214,7 +217,8 @@ function BloquePago({ sub, mk, periodo, personaId, nombre, pago, perfil }: { sub
         </dl>
       ) : (
         <>
-          <p className="small">Comisión del árbol: <strong>{mxn(periodo.totalComision)}</strong>{periodo.gated && <span className="error small"> · sin compra mínima ({pts(periodo.compraLiderPeriodo)} de {pts(periodo.minRequerido)})</span>}</p>
+          <p className="small">Comisión del árbol: <strong>{mxn(aPagar)}</strong>{periodo.gated && <span className="error small"> · sin compra mínima ({pts(periodo.compraLiderPeriodo)} de {pts(periodo.minRequerido)})</span>}</p>
+          {sinAcompanamiento && <p className="error small">No hizo acompañamiento este mes: comisión $0 (calculada {mxn(periodo.totalComision)}). Motivo: {sinAcompanamiento}</p>}
           <p className="small">
             {pidio === undefined ? 'Revisando qué pidió la líder…'
               : pidio?.destino === 'saldo' ? <>La líder pidió <strong>guardarla como saldo a favor</strong>{pidio.en ? ` (el ${fecha(pidio.en)})` : ''}.</>
@@ -230,7 +234,7 @@ function BloquePago({ sub, mk, periodo, personaId, nombre, pago, perfil }: { sub
             </label>
             <button className="btn primario" disabled={enviando || !(suma > 0) || nDinero < 0 || nSaldo < 0} onClick={() => confirmar() && void enviar(() => registrarPago(db, personaId, mk, sub, nDinero, perfil, equipoActual(), nSaldo, nombre))}>Registrar pago</button>
           </div>
-          {suma > 0 && Math.abs(suma - periodo.totalComision) > 0.009 && <p className="muted small">Total a registrar: {mxn(suma)} (la comisión calculada es {mxn(periodo.totalComision)}).</p>}
+          {suma > 0 && Math.abs(suma - aPagar) > 0.009 && <p className="muted small">Total a registrar: {mxn(suma)} (la comisión calculada es {mxn(aPagar)}).</p>}
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}
@@ -255,7 +259,8 @@ function BloqueBono({ bono, perfil }: { bono: { rango: { label: string }; monto:
 }
 
 /** Comprobante de comisión con los números del árbol, para imprimir o guardar en PDF. */
-function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onListo }: {
+function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onListo, sinAcompanamiento = null }: {
+  sinAcompanamiento?: string | null;
   lider: Miembro;
   cuenta: string;
   rango: string;
@@ -281,7 +286,8 @@ function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onL
               <img src="./isotipo.png" alt="MW Joyería" />
             </div>
             <p><strong>Líder:</strong> {lider.fullName} · <strong>Cuenta:</strong> {cuenta}</p>
-            <p><strong>Rango aplicado:</strong> {rango}{p.gated ? ` · Sin compra mínima en el periodo (${pts(p.compraLiderPeriodo)} de ${pts(p.minRequerido)}): no cobra comisión.` : ''}</p>
+            <p><strong>Rango aplicado:</strong> {rango}{p.gated ? ` · Sin compra mínima en el ${sub === 'mes' ? 'mes' : 'periodo'} (${pts(p.compraLiderPeriodo)} de ${pts(p.minRequerido)}): no cobra comisión.` : ''}</p>
+            {sub === 'mes' && sinAcompanamiento && <p><strong>No hizo acompañamiento:</strong> comisión $0 este mes. Motivo: {sinAcompanamiento}</p>}
             <table>
               <thead><tr><th>Línea</th><th>%</th><th>Personas</th><th>Puntos</th><th>Comisión neta</th></tr></thead>
               <tbody>{p.resumenLineas.map(r => <tr key={r.linea}><td>{r.linea}</td><td>{r.rate}%</td><td>{r.personas}</td><td>{pts(r.puntos)}</td><td>{mxn(r.comision)}</td></tr>)}</tbody>
@@ -290,11 +296,11 @@ function Comprobante({ lider, cuenta, rango, mk, periodos, pagos, personaId, onL
               <thead><tr><th>Línea</th><th>Persona</th><th>Puntos</th><th>%</th><th>Bruta</th><th>IVA</th><th>Neta</th></tr></thead>
               <tbody>
                 {p.detalle.filter(d => d.comision > 0).sort((a, b) => a.linea - b.linea || a.nombre.localeCompare(b.nombre)).map(d => (
-                  <tr key={d.id}><td>{d.linea}</td><td>{d.nombre}</td><td>{pts(d[sub])}</td><td>{d.rate}%</td><td>{mxn(d.comisionBruta)}</td><td>{mxn(d.iva)}</td><td><strong>{mxn(d.comision)}</strong></td></tr>
+                  <tr key={d.id}><td>{d.linea}</td><td>{d.nombre}</td><td>{pts(sub === 'mes' ? d.p1 + d.p2 : d[sub])}</td><td>{d.rate}%</td><td>{mxn(d.comisionBruta)}</td><td>{mxn(d.iva)}</td><td><strong>{mxn(d.comision)}</strong></td></tr>
                 ))}
               </tbody>
             </table>
-            <div className="total-comprobante"><span>COMISIÓN DE ESTE PERIODO (NETA, SIN IVA)</span><strong>{mxn(p.totalComision)}</strong></div>
+            <div className="total-comprobante"><span>{sub === 'mes' ? 'COMISIÓN DEL MES (NETA, SIN IVA)' : 'COMISIÓN DE ESTE PERIODO (NETA, SIN IVA)'}</span><strong>{mxn(sub === 'mes' && sinAcompanamiento ? 0 : p.totalComision)}</strong></div>
             <p className="hoja-nota">Estado del pago: {pago?.estado === 'pagada' ? `pagada el ${fecha(pago.fechaPago)} por ${pago.registradoPor}` : 'pendiente de pago'} · Se paga el {info.fechaPago}.</p>
           </div>
         );
@@ -350,10 +356,16 @@ export function PlanMWPersona({ personaId, usuario, nombre, esLider }: { persona
       ) : (
         <>
           <div className="resumen-apartados">
-            <div className="dato"><span>Puntos P1</span><strong>{pts(p!.p1)}</strong></div>
-            <div className="dato"><span>Puntos P2</span><strong>{pts(p!.p2)}</strong></div>
+            {esMesMensual(mk) ? (
+              <div className="dato"><span>Puntos del mes</span><strong>{pts(total)}</strong></div>
+            ) : (
+              <>
+                <div className="dato"><span>Puntos P1</span><strong>{pts(p!.p1)}</strong></div>
+                <div className="dato"><span>Puntos P2</span><strong>{pts(p!.p2)}</strong></div>
+              </>
+            )}
             {(esLider || equipo > 0) && <div className="dato"><span>Rango logrado este mes</span><strong>{info?.rango.label ?? 'Sin rango'}</strong><span className="small">{equipo} en su equipo</span></div>}
-            {c && <div className="dato"><span>Comisión de este mes</span><strong>{mxn(c.total)}</strong><span className="small">con rango {c.rangoInfo.rango.label}</span></div>}
+            {c && <div className="dato"><span>Comisión de este mes</span><strong>{mxn(c.total)}</strong><span className="small">{c.sinAcompanamiento ? `No hizo acompañamiento: ${c.sinAcompanamiento.motivo}` : `con rango ${c.rangoInfo.rango.label}`}</span></div>}
           </div>
           {info && siguiente && (
             <ul className="lista-simple requisitos-rango">

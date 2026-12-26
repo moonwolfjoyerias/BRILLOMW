@@ -16,6 +16,7 @@
 // emprendedoras (así "Pasar a emprendedora" nunca pasa del monto del abono).
 import type { CompraVenta } from '../compras/modelo';
 import { quincenaDe } from '../compras/puntos';
+import { esMesMensual } from '../arbol/modelo';
 
 export const COL_REVENTA_ABONOS = 'brilloReventaAbonos';
 export const idCompraReventa = (folioAbono: string, personaId: string) => `ab__${folioAbono}__${personaId}`;
@@ -86,10 +87,11 @@ export const textoVentaDe = (rs: Pick<RenglonReventa, 'personaNombre' | 'monto'>
 /** Cómo sale en el historial de la e/l (no tiene piezas). */
 export const textoHistorialReventa = (c: Pick<CompraReventa, 'concesion'>) => `Compra por concesión de ${c.concesion.titularNombre}, abono ${c.concesion.folioAbono}`;
 
-/** Quincena de comisiones (AAAA-MM-p1|p2) en que cuenta una fecha. */
+/** Periodo de comisiones en que cuenta una fecha: AAAA-MM-p1|p2 (hasta 2026-12) o AAAA-MM (mes completo, desde 2027-01). */
 export function periodoComision(fechaIso: string): string | null {
   const q = quincenaDe(fechaIso);
-  return q ? `${q.mk}-p${q.periodo}` : null;
+  if (!q) return null;
+  return esMesMensual(q.mk) ? q.mk : `${q.mk}-p${q.periodo}`;
 }
 
 /** Un abono de la titular (puede tocar varias concesiones con el mismo folio). */

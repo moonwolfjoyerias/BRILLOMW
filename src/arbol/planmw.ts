@@ -39,6 +39,15 @@ export function rangoSiguiente(k: RangoKey): Rango | null {
 
 export function requisitosPara(info: InfoRango, r: Rango): Requisito[] {
   const e = info.evaluaciones.find(x => x.rango.key === r.key)!;
+  if (info.mensual) {
+    // Plan 2027: todo se mide en el mes completo (sin P1/P2).
+    return [
+      { nombre: 'Producción válida del equipo (mes)', lleva: info.validaMes, meta: r.produccion, ok: e.okProduccion, dinero: true },
+      { nombre: 'Activas (al mes)', lleva: info.activas, meta: r.activas, ok: e.okActivas, dinero: false },
+      { nombre: 'Calificadas (al mes)', lleva: info.calificadas, meta: r.calificadas, ok: e.okCalificadas, dinero: false },
+      { nombre: 'Compra de la líder (mes)', lleva: e.valorCompra, meta: e.rango.compraLider, ok: e.okCompra, dinero: true }
+    ];
+  }
   return [
     { nombre: 'Producción válida del equipo', lleva: info.validaMes, meta: r.produccion, ok: e.okProduccion, dinero: true },
     { nombre: 'Activas (al mes)', lleva: info.activas, meta: r.activas, ok: e.okActivas, dinero: false, detalle: `≥500 sumando el mes · compraron en P1: ${info.activasP1} · en P2: ${info.activasP2}` },

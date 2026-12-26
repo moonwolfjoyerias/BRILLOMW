@@ -3,6 +3,7 @@
 // js/admin-configuracion.js): mismo tipo, mismo nombre, misma sección y el
 // mismo valor original ("semilla") cuando Admin todavía no los ha cambiado.
 import { BONOS_RANGO, COMISIONES_PCT, IVA_DIVISOR } from '../comisiones/modelo';
+import { COMPRA_MES, MIN_CALIFICADA_MES } from '../arbol/modelo';
 import { HITOS_CONSTANCIA, RANGOS_MW } from '../personas/modelo';
 
 export type TipoValor = 'moneda' | 'numero' | 'dias' | 'porcentaje' | 'puntos' | 'decimal' | 'texto' | 'dia_mes';
@@ -64,6 +65,13 @@ const PLAN_MW: Parametro[] = [
     { tipo: 'rango', parametro: `${r.key}_compra`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — compra personal`, tipoValor: 'moneda' as const, porOmision: r.compra, grupo: `Rango ${r.label}` },
     { tipo: 'rango', parametro: `${r.key}_calificado`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — calificadas (en cada periodo)`, tipoValor: 'numero' as const, porOmision: r.calificado, grupo: `Rango ${r.label}` }
   ]),
+  // Plan 2027 (mes completo): solo se usan en meses desde enero 2027; los meses de antes no los leen.
+  { tipo: 'plan', parametro: 'calificada_min_mes', seccion: 'Plan MW', etiqueta: 'Calificada — puntos mínimos en el mes (plan mensual)', tipoValor: 'puntos', porOmision: MIN_CALIFICADA_MES, grupo: 'Plan mensual (desde enero 2027)', ayuda: 'Desde enero 2027 se cuenta como calificada quien junta esto en el mes completo.' },
+  { tipo: 'rango', parametro: 'sin_rango_compra_mes', seccion: 'Plan MW', etiqueta: 'Sin rango — compra del mes para cobrar', tipoValor: 'moneda', porOmision: COMPRA_MES.sinRango, grupo: 'Plan mensual (desde enero 2027)', ayuda: 'Sin esta compra en el mes no cobra comisión ese mes.' },
+  ...RANGOS.map(r => ({
+    tipo: 'rango', parametro: `${r.key}_compra_mes`, seccion: 'Plan MW', etiqueta: `Rango ${r.label} — compra del mes (calificar y cobrar)`, tipoValor: 'moneda' as const,
+    porOmision: COMPRA_MES[r.key as keyof typeof COMPRA_MES] ?? null, grupo: 'Plan mensual (desde enero 2027)'
+  })),
   ...Object.entries(BONOS_RANGO).map(([rango, monto]) => ({
     tipo: 'bono', parametro: rango, seccion: 'Plan MW', etiqueta: `Bono por rango — ${rango}`, tipoValor: 'moneda' as const, porOmision: monto, grupo: 'Bono por llegar a un rango'
   })),
