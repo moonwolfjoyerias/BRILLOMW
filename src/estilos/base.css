@@ -2876,3 +2876,11 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .otra-talla .campo { flex: 1; min-width: 180px; margin: 0; }
 .renglon-otra-talla { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .renglon-otra-talla input { width: 9em; }
+
+/* Códigos sin alta */
+.revision-aviso.aviso { color: var(--alerta); font-weight: 600; }
+.aviso-sin-alta { color: var(--alerta); font-weight: 600; }
+.ligar-sin-alta { display: grid; gap: 8px; width: 100%; }
+.ligar-sin-alta input[type=search] { width: 100%; }
+.resultados-ligar { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.donde-codigo { border: 0; margin: 0; padding: 0; display: grid; gap: 4px; }

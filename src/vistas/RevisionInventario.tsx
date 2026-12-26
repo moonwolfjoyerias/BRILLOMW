@@ -23,7 +23,8 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
-import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, registrarSinAlta, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
+import { textoSinAlta, codigoSinAlta } from '../pagina/codigoSinAlta';
 import {
   NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
   type CambioConteo, type Conteo, type DatosPieza, type Revision
@@ -144,7 +145,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const todo = espacioTodo(mueble.id);
   const [espacioId, setEspacioId] = useState<string>(todo);
   const [texto, setTexto] = useState('');
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error' | 'aviso'; texto: string } | null>(null);
   const [otraTalla, setOtraTalla] = useState('');
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
@@ -189,6 +190,16 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     setAviso({ tipo: 'ok', texto: `+1 ${p.nombre} (${d.talla})` });
   }
 
+  /** Código que no es de ningún producto: se guarda en la revisión y se pide apartar la pieza (sonido de advertencia). */
+  async function guardarSinAlta(codigo: string, sonarAlLeer = true): Promise<string> {
+    const c = codigoSinAlta(codigo);
+    if (sonarAlLeer) sonar('advertencia');
+    const err = await escribir(() => registrarSinAlta(db, revision.id, c, espacioId, mueble.id, perfil));
+    const texto = err ? `${textoSinAlta(c)} (No se pudo guardar: ${err})` : textoSinAlta(c);
+    setAviso({ tipo: 'aviso', texto });
+    return texto;
+  }
+
   function leer() {
     const t = texto.trim();
     if (!t) return;
@@ -200,7 +211,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
     if (r.tipo === 'repetido') { if (sonarAlLeer) sonar('advertencia'); return; }
     if (r.tipo === 'falta_talla') { void sumarTalla(r.falta.producto, r.falta.talla, r.falta.codigo, sonarAlLeer); return; }
-    if (r.tipo === 'no_encontrado') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
+    if (r.tipo === 'no_encontrado') { void guardarSinAlta(r.codigo, sonarAlLeer); return; }
     if (r.tipo === 'servicio') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
     if (!r.varianteId) { if (sonarAlLeer) sonar('advertencia'); setElegir(r.producto); return; }
     void sumarUno(r.producto, r.varianteId, sonarAlLeer);
@@ -209,7 +220,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   async function resolverSeguido(texto: string) {
     if (cargando) return { ok: false as const, error: 'Cargando inventario. Intenta de nuevo en un momento.' };
     const r = resolverCodigoConteo(productos, texto);
-    if (r.tipo === 'no_encontrado') return { ok: false as const, error: `No existe ningún artículo con el código "${r.codigo}".` };
+    // Código sin alta: se guarda aquí mismo y la cámara sigue (aviso, no error).
+    if (r.tipo === 'no_encontrado') return { ok: false as const, error: await guardarSinAlta(r.codigo) };
     if (r.tipo === 'servicio') return { ok: false as const, error: `${r.producto.nombre} es un servicio: no se cuenta.` };
     if (r.tipo === 'falta_talla') return { ok: true as const, nombre: r.falta.producto.nombre, detalle: r.falta.talla, foto: fotoMostrable(await cargarMiniatura(r.falta.producto)) };
     if (r.tipo === 'repetido') {

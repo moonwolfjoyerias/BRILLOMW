@@ -32,6 +32,11 @@ export interface UbicadaDeMas {
   tallaNueva?: TallaNueva;
   /** Variante final al resolver una talla por revisar. */
   varianteFinal?: string;
+  /** Código sin alta (no es de ningún producto): productoId/varianteId vacíos hasta que Administración lo resuelva. */
+  tipo?: 'sin_alta';
+  codigo?: string;
+  /** Producto al que se dio de alta o ligó el código sin alta. */
+  productoFinal?: string;
 }
 
 /** Cuántas de `cantidad` pasan de lo que queda sin ubicar (existencia − ya ubicadas). Pura. */
@@ -59,9 +64,15 @@ export function normalizarDeMas(id: string, x: Record<string, unknown>): Ubicada
     ...(x.resueltaEn ? { resueltaEn: String(x.resueltaEn) } : {}),
     ...(x.motivo ? { motivo: String(x.motivo) } : {}),
     ...(t && t.texto ? { tallaNueva: { texto: String(t.texto), por: String(t.por ?? ''), en: String(t.en ?? '') } } : {}),
-    ...(x.varianteFinal ? { varianteFinal: String(x.varianteFinal) } : {})
+    ...(x.varianteFinal ? { varianteFinal: String(x.varianteFinal) } : {}),
+    ...(x.tipo === 'sin_alta' ? { tipo: 'sin_alta' as const } : {}),
+    ...(x.codigo ? { codigo: String(x.codigo) } : {}),
+    ...(x.productoFinal ? { productoFinal: String(x.productoFinal) } : {})
   };
 }
 
 /** Un renglón por producto + talla + espacio: escanear la misma talla otra vez en el mismo lugar suma ahí. */
 export const idDeMasTalla = (productoId: string, varianteProvisional: string, espacioId: string) => `talla__${productoId}__${varianteProvisional}__${espacioId}`;
+
+/** Código sin alta escaneado en un espacio: escanearlo otra vez ahí suma al mismo renglón. */
+export const idDeMasSinAlta = (claveCodigo: string, espacioId: string) => `sinalta__${claveCodigo}__${espacioId}`;

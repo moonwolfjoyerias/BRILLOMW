@@ -18,10 +18,12 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
 import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
+import { codigoSinAlta, pareceCodigo, textoSinAlta } from '../pagina/codigoSinAlta';
+import { CodigoSinAltaAdmin } from './CodigoSinAltaAdmin';
 import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
 import {
   agregarALista, avisoSinUbicar, cambiarCantidad, elegirVarianteRenglon, guardarLista, guardarListaLocal, leerListaLocal, problemaLista,
@@ -619,6 +621,17 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     setLista(r.lista); setResaltado(r.clave); setResumen(null); setError(null);
     setAviso(talla ? `+1 ${producto.nombre} (${talla})` : r.sumado ? `Otra igual: ${producto.nombre} (${r.lista[0].cantidad}).` : null);
   }
+  /** Código que no es de ningún producto: se guarda en "Ubicadas de más" (códigos sin alta) y se pide apartar la pieza. */
+  async function guardarSinAlta(texto: string, sonarAlLeer = true): Promise<string> {
+    const c = codigoSinAlta(texto);
+    // Sin inventario cargado todo parecería "sin alta": no se guarda nada.
+    if (!productos.length) { const m = 'Cargando inventario. Intenta de nuevo en un momento.'; setAviso(m); return m; }
+    if (sonarAlLeer) sonar('advertencia');
+    const err = await registrarSinAltaVitrina(db, c, espacio.id, perfil, equipoActual());
+    const msg = err ? `${textoSinAlta(c)} (No se pudo guardar: ${err})` : textoSinAlta(c);
+    setAviso(msg);
+    return msg;
+  }
   /** Código con una talla que el producto no tiene: se agrega como esa talla (por revisar). */
   const tallaDelCodigo = (texto: string) => tallaFaltante(productos.filter(x => !x.servicio), texto);
   function agregarTalla(producto: Producto, texto: string, codigo?: string) {
@@ -633,7 +646,8 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     const r = escanearParaAgregar(productos, texto, null);
     if (r.tipo === 'no_encontrado') {
       const falta = tallaDelCodigo(texto);
-      if (!falta) return { ok: false as const, error: TEXTO_NO_ENCONTRE };
+      // Código sin alta: se guarda y la cámara sigue (aviso, no error).
+      if (!falta) return { ok: false as const, error: await guardarSinAlta(texto) };
       return { ok: true as const, nombre: falta.producto.nombre, detalle: falta.talla, foto: fotoMostrable(await cargarMiniatura(falta.producto)) };
     }
     const variante = r.producto.variantes.find(v => v.id === r.varianteId);
@@ -670,6 +684,8 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     if (r.tipo === 'no_encontrado') {
       const falta = tallaDelCodigo(texto);
       if (falta) { if (sonarAlLeer) sonar('aceptado'); setQ(''); agregarTalla(falta.producto, falta.talla, falta.codigo); return; }
+      // ¿Parece un código (sin espacios, con números, 4+ letras)? Se guarda como código sin alta. Si no, se busca por nombre.
+      if (pareceCodigo(texto)) { setQ(''); void guardarSinAlta(texto, sonarAlLeer); return; }
       setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return;
     }
     if (sonarAlLeer) sonar('aceptado');
@@ -735,7 +751,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
         </div>
-        {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
+        {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : aviso.startsWith('Código sin registrar') ? 'aviso-sin-alta small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
         {resultados.length > 0 && (
           <ul className="resultados-donde">
             {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
@@ -914,10 +930,21 @@ const OTRA = '__otra_talla';
 /** Administración: piezas ubicadas de más (pasaron de la existencia). Sumar a la existencia o descartar, con motivo. */
 function UbicadasDeMas({ perfil, productos }: { perfil: PerfilUsuario; productos: Producto[] }) {
   const todas = useUbicadasDeMas(db, true);
-  const lista = (todas ?? []).filter(d => !d.tallaNueva);
+  const lista = (todas ?? []).filter(d => !d.tallaNueva && d.tipo !== 'sin_alta');
   const tallas = (todas ?? []).filter(d => !!d.tallaNueva);
+  const sinAlta = (todas ?? []).filter(d => d.tipo === 'sin_alta');
   return (
     <>
+      {sinAlta.length > 0 && (
+        <section className="tallas-por-revisar codigos-sin-alta" aria-label="Códigos sin alta">
+          <h3>Códigos sin alta <span className="muted small">· {sinAlta.length}</span></h3>
+          <p className="muted small">Se escanearon códigos que no son de ningún producto. No están ubicados hasta darlos de alta o ligarlos.</p>
+          <ul>{sinAlta.map(d => (
+            <CodigoSinAltaAdmin key={d.id} codigo={d.codigo ?? ''} veces={d.cantidad} lugar={d.lugar} por={d.por} en={d.en} productos={productos} perfil={perfil}
+              onResolver={a => resolverSinAltaVitrina(db, d.id, a, perfil, equipoActual())} />
+          ))}</ul>
+        </section>
+      )}
       {tallas.length > 0 && (
         <section className="tallas-por-revisar" aria-label="Tallas por revisar">
           <h3>Tallas por revisar <span className="muted small">· {tallas.length}</span></h3>

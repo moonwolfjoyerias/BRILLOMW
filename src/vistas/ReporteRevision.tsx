@@ -14,7 +14,12 @@ import { descargarXlsx } from '../exportar/xlsx';
 import { Miniatura } from './Miniatura';
 import { correrEnvio } from './Modal';
 import { PersonaIdentificada } from './personaIdentificada';
-import { cerrarRevision, decidirDiferencia, leerHistorialVariante, puedeAjustar, registrarFuera, useConteos, useDecisiones, resolverTallaRevision, type ResolverTalla } from '../revision/acciones';
+import { cerrarRevision, decidirDiferencia, leerHistorialVariante, puedeAjustar, registrarFuera, useConteos, useDecisiones, resolverTallaRevision, resolverSinAltaRevision, useSinAltaRevision, type ResolverTalla } from '../revision/acciones';
+import { CodigoSinAltaAdmin } from './CodigoSinAltaAdmin';
+import { sinAltaPendiente, type ConteoSinAlta } from '../pagina/codigoSinAlta';
+import { usePlano } from '../ubicaciones/acciones';
+import { buscarEspacio, rutaEspacio, type Plano } from '../ubicaciones/modelo';
+import { SUFIJO_TODO } from '../revision/modelo';
 import { LUGARES_FUERA, armarReporte, hojasExcel, reservasDe, type ConteoRevision, type Decision, type EventoHistorial, type FilaDiferencia, type FilaNoEncontrada } from '../revision/reporte';
 import type { Revision } from '../revision/modelo';
 
@@ -66,6 +71,7 @@ export function ReporteRevision({ perfil, revision, soloLectura, onVolver }: { p
             <div className={`dato ${r.valorDiferencia < 0 ? 'falta' : r.valorDiferencia > 0 ? 'sobra' : ''}`}><span>Valor de la diferencia</span><strong>{$(r.valorDiferencia)}</strong><span className="small">precio etiqueta</span></div>
           </div>
           {mensaje && <p className="aviso-ok" role="status">{mensaje}</p>}
+          <CodigosSinAlta revision={revision} productos={productos} perfil={perfil} admin={admin} />
           {reporte.tallasPorRevisar.length > 0 && <TallasPorRevisar filas={reporte.tallasPorRevisar} productos={productos} revision={revision} perfil={perfil} admin={admin} />}
           <nav className="pestanas" aria-label="Reporte">
             <button className={pestana === 'diferencias' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setPestana('diferencias')}>Diferencias ({reporte.diferencias.length})</button>
@@ -356,5 +362,42 @@ function FilaTalla({ c, producto, revision, perfil, admin }: { c: ConteoRevision
       )}
       {error && <p className="error small" role="alert">{error}</p>}
     </li>
+  );
+}
+
+/** Dónde se escaneó: "Vitrina 1 › Charola 2: 3 · Vitrina 4 (todo el mueble): 1". */
+function lugaresSinAlta(plano: Plano | null, porEspacio: Record<string, number>): string {
+  return Object.entries(porEspacio).filter(([, n]) => n > 0).map(([e, n]) => {
+    let nombre = e;
+    if (plano) {
+      if (e.endsWith(SUFIJO_TODO)) { const m = plano.muebles.find(x => x.id === e.slice(0, -SUFIJO_TODO.length)); nombre = m ? `${m.nombre} (todo el mueble)` : e; }
+      else { const x = buscarEspacio(plano, e); if (x) nombre = rutaEspacio(x.mueble, x.espacio); }
+    }
+    return `${nombre}: ${n}`;
+  }).join(' · ');
+}
+
+/** Códigos que no son de ningún producto. No cuentan como producto ni como diferencia. */
+function CodigosSinAlta({ revision, productos, perfil, admin }: { revision: Revision; productos: Producto[]; perfil: PerfilUsuario; admin: boolean }) {
+  const lista = useSinAltaRevision(db, revision.id);
+  const plano = usePlano(db);
+  const persona = useContext(PersonaIdentificada);
+  const pendientes = (lista ?? []).filter(sinAltaPendiente).sort((a, b) => a.codigo.localeCompare(b.codigo));
+  if (!pendientes.length) return null;
+  const p = plano && plano !== 'error' ? plano : null;
+  return (
+    <section className="tallas-por-revisar codigos-sin-alta" aria-label="Códigos sin alta">
+      <h4>Códigos sin alta <span className="muted small">· {pendientes.length}</span></h4>
+      <p className="muted small">Se escanearon códigos que no son de ningún producto. No cuentan como producto ni como diferencia{admin ? '; la revisión no se puede cerrar con códigos pendientes' : ''}.</p>
+      <ul>
+        {pendientes.map((c: ConteoSinAlta) => admin ? (
+          <CodigoSinAltaAdmin key={c.codigo} codigo={c.codigo} veces={c.total} lugar={lugaresSinAlta(p, c.porEspacio)} por={c.primeraVez.por} en={c.primeraVez.en}
+            productos={productos} perfil={perfil}
+            onResolver={a => correrEnvio(persona, () => resolverSinAltaRevision(db, revision.id, c.codigo, a, perfil, equipoActual()))} />
+        ) : (
+          <li key={c.codigo} className="fila-talla"><div className="fila-talla-datos"><strong><code>{c.codigo}</code> · {c.total}</strong><span className="small">{lugaresSinAlta(p, c.porEspacio)}</span></div></li>
+        ))}
+      </ul>
+    </section>
   );
 }

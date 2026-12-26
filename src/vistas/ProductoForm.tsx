@@ -42,6 +42,7 @@ export function ProductoForm({
   producto,
   catalogo,
   perfil,
+  codigoInicial,
   onCerrar
 }: {
   /** null = producto nuevo. */
@@ -49,11 +50,13 @@ export function ProductoForm({
   /** Catálogo actual, para exigir que el código no se repita. */
   catalogo: Producto[];
   perfil: PerfilUsuario;
+  /** Producto nuevo con este código ya puesto (código sin alta de la revisión o de Vitrinas). */
+  codigoInicial?: string;
   /** `nuevo`: el producto recién creado (para revisar la Lista de deseos). */
   /** `nuevo`: producto dado de alta, o al que se le agregó foto (para "¿Alguien pedía algo como esto?"). */
   onCerrar: (guardado: boolean, nuevo?: ProductoParaDeseos) => void;
 }) {
-  const [b, setB] = useState<BorradorProducto>(() => (producto ? borradorDesde(producto) : borradorVacio()));
+  const [b, setB] = useState<BorradorProducto>(() => (producto ? borradorDesde(producto) : { ...borradorVacio(), ...(codigoInicial ? { codigo: codigoInicial } : {}) }));
   const [descuentoTocado, setDescuentoTocado] = useState(Boolean(producto));
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);

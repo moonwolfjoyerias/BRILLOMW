@@ -9,7 +9,8 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
   COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
   type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
-import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
+import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasSinAlta, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
+import { claveCodigo, codigoSinAlta, ligarCodigo, varianteParaCodigo } from '../pagina/codigoSinAlta';
 import { MOTIVO_TALLA_ENCONTRADA, destinoTalla, esTallaNueva, variantesConTallaNueva } from '../pagina/tallaNueva';
 import { leerCodigoTalla, mismaTalla } from '../pagina/codigoTalla';
 import { nuevoIdVariante } from '../pagina/edicion';
@@ -511,6 +512,108 @@ export async function resolverTallaVitrina(db: Firestore, id: string, accion: Re
         ? `Talla ${talla} creada en ${d.nombre} con existencia ${d.cantidad} (${MOTIVO_TALLA_ENCONTRADA}); quedan ubicadas en ${d.lugar}. Las ubicó ${d.por}.`
         : `Talla por revisar ${talla} de ${d.nombre} (${d.cantidad} pza) pasó a la talla ${etiqueta} en ${d.lugar}${exceso ? ` (${exceso} ubicadas de más)` : ''}. Las ubicó ${d.por}.`;
       const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'crear' ? 'crear_talla_vitrina' : 'pasar_talla_vitrina', conOrigen(texto, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+// ---------- Códigos sin alta en Vitrinas (Parte 4) ----------
+
+/** Código que no es de ningún producto escaneado en "Agregar a {espacio}": se guarda (o suma 1) en Ubicadas de más. No se ubica. */
+export async function registrarSinAltaVitrina(db: Firestore, codigo: string, espacioId: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  const c = codigoSinAlta(codigo);
+  if (!c) return 'Falta el código.';
+  try {
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, idDeMasSinAlta(claveCodigo(c), espacioId));
+      const [sd, sp] = [await tx.get(refD), await tx.get(ref(db))];
+      const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
+      const x = plano ? buscarEspacio(plano, espacioId) : null;
+      if (!x) throw new ErrorUbicacion('Ese lugar ya no existe.');
+      const ahora = new Date();
+      const previo = sd.exists() ? normalizarDeMas(sd.id, sd.data()) : null;
+      const sigue = previo?.estado === 'pendiente';
+      const renglon: Omit<UbicadaDeMas, 'id'> = {
+        tipo: 'sin_alta', codigo: c, productoId: '', varianteId: '', nombre: '', cantidad: (sigue ? previo!.cantidad : 0) + 1,
+        espacioId, lugar: rutaEspacio(x.mueble, x.espacio), por: sigue ? previo!.por : perfil.nombre, en: sigue ? previo!.en : ahora.toISOString(), estado: 'pendiente'
+      };
+      tx.set(refD, renglon);
+      if (!sigue) {
+        const reg = nuevoRegistroActividad(perfil, 'inventario', 'codigo_sin_alta', conOrigen(`Código sin registrar ${c} escaneado en ${renglon.lugar} (Vitrinas)`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+      }
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+export type ResolverSinAltaVitrina =
+  | { tipo: 'alta'; productoId: string }
+  | { tipo: 'ligar'; productoId: string; varianteId?: string; donde: 'extra' | 'variante' }
+  | { tipo: 'descartar'; motivo: string };
+
+/**
+ * Administración resuelve un código sin alta de Vitrinas (una transacción).
+ * Al dar de alta o ligar, las piezas quedan ubicadas en ese espacio con ese
+ * producto; lo que pase de su existencia queda como "ubicadas de más" normal.
+ */
+export async function resolverSinAltaVitrina(db: Firestore, id: string, accion: ResolverSinAltaVitrina, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración resuelve códigos sin alta.';
+  if (accion.tipo === 'descartar' && !accion.motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, id);
+      const sd = await tx.get(refD);
+      if (!sd.exists()) throw new ErrorUbicacion('Ese renglón ya no existe.');
+      const d = normalizarDeMas(id, sd.data());
+      if (d.estado !== 'pendiente' || d.tipo !== 'sin_alta' || !d.codigo) throw new ErrorUbicacion('Ese renglón ya se resolvió.');
+      const ahora = new Date();
+      const en = ahora.toISOString();
+      if (accion.tipo === 'descartar') {
+        tx.update(refD, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: en, motivo: accion.motivo.trim() });
+        const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_codigo_sin_alta', conOrigen(`Código sin alta ${d.codigo} (${d.cantidad} escaneo(s) en ${d.lugar}) descartado. Motivo: ${accion.motivo.trim()}. Lo escaneó ${d.por}.`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+        return;
+      }
+      const refProd = doc(db, 'productos', accion.productoId);
+      const [sp, spl] = [await tx.get(refProd), await tx.get(ref(db))];
+      if (!sp.exists()) throw new ErrorUbicacion('Ese producto ya no existe.');
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      if (!buscarEspacio(plano, d.espacioId)) throw new ErrorUbicacion(`${d.lugar} ya no existe: no se puede ubicar ahí.`);
+      const datos = sp.data() as Record<string, unknown>;
+      const producto = normalizarProducto(accion.productoId, datos);
+      const cambioCodigo = accion.tipo === 'ligar' ? ligarCodigo(producto, datos, d.codigo, accion.donde, accion.varianteId) : null;
+      if (cambioCodigo && 'error' in cambioCodigo) throw new ErrorUbicacion(cambioCodigo.error);
+      const varianteId = varianteParaCodigo(producto, d.codigo, accion.tipo === 'ligar' ? accion.varianteId : undefined);
+      if (!varianteId) throw new ErrorUbicacion('Ese producto no tiene variantes.');
+      const v = producto.variantes.find(x => x.id === varianteId)!;
+      const refU = doc(db, COL_UBICACION, idUbicacion(accion.productoId, varianteId));
+      const su = await tx.get(refU);
+      const partes = cambioCodigo ? await partesResumenTx(tx, db) : null;
+      const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: accion.productoId, varianteId, lugares: {}, espacios: [] };
+      // ---- solo escrituras a partir de aquí
+      if (cambioCodigo) {
+        const nuevo = { ...cambioCodigo, ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · código ligado en Vitrinas` } };
+        tx.update(refProd, nuevo);
+        escribirEnResumen(tx, db, partes!, accion.productoId, { ...datos, ...nuevo });
+      }
+      const exceso = excesoAlUbicar(Math.max(0, Number(v.stock) || 0), totalUbicado(u), d.cantidad);
+      const lugares = { ...u.lugares, [d.espacioId]: (Number(u.lugares?.[d.espacioId]) || 0) + d.cantidad };
+      tx.set(refU, { ...u, productoId: accion.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: (plano.conteo[d.espacioId] ?? 0) + d.cantidad }, actualizadoEn: en, actualizadoPor: perfil.nombre });
+      if (exceso > 0) {
+        const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: accion.productoId, varianteId, nombre: producto.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente' };
+        tx.set(doc(collection(db, COL_DE_MAS)), deMas);
+      }
+      tx.update(refD, { estado: 'sumada', resueltaPor: perfil.nombre, resueltaEn: en, productoFinal: accion.productoId, varianteFinal: varianteId, nombre: producto.nombre });
+      const texto = `Código sin alta ${d.codigo} ${accion.tipo === 'alta' ? 'dado de alta como' : 'ligado a'} ${producto.nombre} (${etiquetaVariante(v)}${cambioCodigo ? `, ${accion.tipo === 'ligar' && accion.donde === 'variante' ? 'como código de la variante' : 'en códigos extra'}` : ''}); ${d.cantidad} pieza(s) quedan ubicadas en ${d.lugar}${exceso ? ` (${exceso} ubicadas de más)` : ''}. Lo escaneó ${d.por}.`;
+      const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'alta' ? 'alta_codigo_sin_alta' : 'ligar_codigo_sin_alta', conOrigen(texto, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;
