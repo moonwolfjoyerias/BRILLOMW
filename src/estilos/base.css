@@ -2853,3 +2853,13 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .aviso-esquina { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; padding: 10px 14px; border: 1px solid var(--mw-border); border-radius: 12px; background: var(--fondo-suave); }
 .espacio-fuera-fila.con-grupo { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 @media (max-width: 700px) { .espacio-fuera-fila.con-grupo { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* Vitrinas: ubicadas de más (solo Administración) */
+.ubicadas-de-mas { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--mw-border); border-left: 4px solid var(--alerta); border-radius: 12px; background: var(--fondo-suave); }
+.ubicadas-de-mas h3 { margin: 0 0 4px; }
+.ubicadas-de-mas ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.renglon-de-mas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fondo, #fff); }
+.renglon-de-mas-datos { display: grid; gap: 2px; min-width: 0; }
+.renglon-de-mas-acciones, .renglon-de-mas-motivo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.renglon-de-mas-motivo input { min-width: 180px; flex: 1; }
+.revision-contadas strong { font-size: 1.4em; }

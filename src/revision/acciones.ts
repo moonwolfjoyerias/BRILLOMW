@@ -162,6 +162,8 @@ export { espacioTodo };
 // ------------------------------------------------------------ Parte 2: reporte y ajustes
 
 export const puedeAjustar = (p: Pick<PerfilUsuario, 'rol'>) => p.rol === 'admin';
+/** Revisión a ciegas: solo Administración ve la existencia del sistema mientras se cuenta. */
+export const veSistemaEnRevision = (p: Pick<PerfilUsuario, 'rol'>) => p.rol === 'admin';
 const SUB_AJUSTES = 'ajustes';
 
 /** "No se encontraron": ¿dónde está y cuántas hay? (cuenta como pieza contada fuera de vitrina). */

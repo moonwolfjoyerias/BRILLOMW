@@ -8,7 +8,9 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
   COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
-  type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio } from './modelo';
+  type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
+import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, normalizarDeMas, type UbicadaDeMas } from './deMas';
+import { moverStock } from '../stock/acciones';
 
 class ErrorUbicacion extends Error {}
 const ref = (db: Firestore) => doc(db, COL_PLANO, DOC_PLANO);
@@ -118,8 +120,10 @@ export async function editarPlano(db: Firestore, cambio: (p: Plano) => Plano | s
 
 /**
  * Coloca (+), retira (−) o mueve piezas de una variante entre espacios.
- * `de`/`a` = espacio o null ("sin ubicar"). Nunca ubica más piezas de las que
- * hay en existencia real.
+ * `de`/`a` = espacio o null ("sin ubicar"). Al colocar desde "sin ubicar" más
+ * piezas de las que quedan según la existencia, se guardan igual y lo que pasa
+ * se anota como "ubicadas de más" (brilloUbicadasDeMas) para que Administración
+ * decida. La existencia no cambia.
  */
 export async function moverPiezas(
   db: Firestore,
@@ -147,9 +151,12 @@ export async function moverPiezas(
         u = { ...u, lugares: r.lugares };
         conteo[d.de] = Math.max(0, (conteo[d.de] ?? 0) - d.cantidad);
       }
+      // Solo al colocar desde "sin ubicar" puede pasar de la existencia (mover no cambia el total).
+      const exceso = d.a && !d.de ? excesoAlUbicar(existencia, totalUbicado(u), d.cantidad) : 0;
       if (d.a) {
         if (!buscarEspacio(plano, d.a)) throw new ErrorUbicacion('Ese lugar ya no existe.');
-        const r = cambiarLugar(u, d.a, d.cantidad, existencia);
+        // Mover (de → a) no cambia el total: nunca se bloquea por la existencia.
+        const r = cambiarLugar(u, d.a, d.cantidad, d.de || exceso > 0 ? totalUbicado(u) + d.cantidad : existencia);
         if (!r.ok) throw new ErrorUbicacion(r.error);
         u = { ...u, lugares: r.lugares };
         conteo[d.a] = (conteo[d.a] ?? 0) + d.cantidad;
@@ -162,7 +169,11 @@ export async function moverPiezas(
         const x = buscarEspacio(plano, id)!;
         return rutaEspacio(x.mueble, x.espacio);
       };
-      const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_piezas', conOrigen(`${d.cantidad} × ${d.nombre}: ${nombreDe(d.de)} → ${nombreDe(d.a)}`, equipo), equipo, ahora);
+      if (exceso > 0 && d.a) {
+        const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId: d.varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.a, lugar: nombreDe(d.a), por: perfil.nombre, en: ahora.toISOString(), estado: 'pendiente' };
+        tx.set(doc(collection(db, COL_DE_MAS)), deMas);
+      }
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_piezas', conOrigen(`${d.cantidad} × ${d.nombre}: ${nombreDe(d.de)} → ${nombreDe(d.a)}${exceso > 0 ? ` (${exceso} ubicadas de más: pasan de la existencia)` : ''}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;
@@ -291,6 +302,88 @@ export async function guardarConteoEnEspacios(
         }
       });
     }
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+// ---------- Ubicadas de más (solo Administración decide) ----------
+
+/** Ubicadas de más sin decidir (en vivo). `undefined` = cargando; solo se escucha si `activo`. */
+export function useUbicadasDeMas(db: Firestore, activo: boolean): UbicadaDeMas[] | undefined {
+  const [lista, setLista] = useState<UbicadaDeMas[] | undefined>(undefined);
+  useEffect(() => {
+    if (!activo) return;
+    return onSnapshot(query(collection(db, COL_DE_MAS), where('estado', '==', 'pendiente')),
+      s => setLista(s.docs.map(d => normalizarDeMas(d.id, d.data())).sort((a, b) => a.en.localeCompare(b.en))),
+      () => setLista([]));
+  }, [db, activo]);
+  return lista;
+}
+
+/**
+ * "Sumar a la existencia": entrada de stock por la cantidad de más, con el
+ * movimiento "Encontradas al ubicar" y el motivo. Las piezas se quedan donde
+ * están. Primero se aparta el renglón (para no sumar dos veces) y, si la
+ * entrada falla, vuelve a quedar pendiente.
+ */
+export async function sumarDeMas(db: Firestore, id: string, motivo: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración suma a la existencia.';
+  if (!motivo.trim()) return 'Escribe el motivo.';
+  const refD = doc(db, COL_DE_MAS, id);
+  let d: UbicadaDeMas;
+  try {
+    d = await runTransaction(db, async tx => {
+      const s = await tx.get(refD);
+      if (!s.exists()) throw new ErrorUbicacion('Ese renglón ya no existe.');
+      const x = normalizarDeMas(id, s.data());
+      if (x.estado !== 'pendiente') throw new ErrorUbicacion('Ese renglón ya se resolvió.');
+      tx.update(refD, { estado: 'sumada', resueltaPor: perfil.nombre, resueltaEn: new Date().toISOString(), motivo: motivo.trim() });
+      return x;
+    });
+  } catch (e) {
+    return mensaje(e);
+  }
+  const err = await moverStock(db, { productoId: d.productoId, varianteId: d.varianteId, tipo: 'entrada', cambio: { sumar: d.cantidad }, motivo: MOTIVO_ENCONTRADAS, nota: `${motivo.trim()} · ${d.lugar}` }, perfil, equipo);
+  if (err) {
+    await runTransaction(db, async tx => { tx.update(refD, { estado: 'pendiente', resueltaPor: null, resueltaEn: null, motivo: null }); }).catch(() => undefined);
+    return err;
+  }
+  try {
+    await runTransaction(db, async tx => {
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'sumar_ubicadas_de_mas', conOrigen(`Ubicadas de más: ${d.cantidad} × ${d.nombre} en ${d.lugar} se sumaron a la existencia (${MOTIVO_ENCONTRADAS}). Motivo: ${motivo.trim()}. Las ubicó ${d.por}.`, equipo), equipo);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+  } catch { /* la entrada de stock ya quedó en auditoría */ }
+  return null;
+}
+
+/** "Descartar": quita esas piezas de la ubicación (no toca la existencia), con motivo. Todo en una transacción. */
+export async function descartarDeMas(db: Firestore, id: string, motivo: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración descarta ubicadas de más.';
+  if (!motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, id);
+      const s = await tx.get(refD);
+      if (!s.exists()) throw new ErrorUbicacion('Ese renglón ya no existe.');
+      const d = normalizarDeMas(id, s.data());
+      if (d.estado !== 'pendiente') throw new ErrorUbicacion('Ese renglón ya se resolvió.');
+      const refU = doc(db, COL_UBICACION, idUbicacion(d.productoId, d.varianteId));
+      const [su, sp] = [await tx.get(refU), await tx.get(ref(db))];
+      const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: d.productoId, varianteId: d.varianteId, lugares: {}, espacios: [] };
+      const r = cambiarLugar(u, d.espacioId, -d.cantidad, 0);
+      if (!r.ok) throw new ErrorUbicacion(`${r.error} Ya se movieron de ${d.lugar}: retíralas desde donde estén.`);
+      const ahora = new Date();
+      tx.set(refU, { ...u, lugares: r.lugares, espacios: Object.keys(r.lugares), actualizadoEn: ahora.toISOString() });
+      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: Math.max(0, (plano.conteo[d.espacioId] ?? 0) - d.cantidad) }, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+      tx.update(refD, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: ahora.toISOString(), motivo: motivo.trim() });
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_ubicadas_de_mas', conOrigen(`Ubicadas de más: ${d.cantidad} × ${d.nombre} se quitaron de ${d.lugar} (la existencia no cambia). Motivo: ${motivo.trim()}. Las ubicó ${d.por}.`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
     return null;
   } catch (e) {
     return mensaje(e);

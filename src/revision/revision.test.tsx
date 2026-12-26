@@ -144,4 +144,21 @@ describe('pantalla', () => {
     // En el primer render todavía no se sabe si hay revisión (no pinta nada hasta saberlo).
     expect(renderToStaticMarkup(<BotonRevisionInventario perfil={STAFF} />)).toBe('');
   });
+  it('a ciegas: Staff solo ve "Contadas", sin existencia del sistema ni colores; Admin ve todo como antes', async () => {
+    const { FilaConteo } = await import('../vistas/RevisionInventario');
+    const producto = { id: 'p1', nombre: 'Anillo Demo', codigo: 'AN-1', variantes: [{ id: 'v6', color: 'Dorado', talla: '6', stock: 3 }], galeria: [], fotosIds: [] } as never as Producto;
+    const conteo = { clave: 'p1__v6', ...pieza, porEspacio: { [ch1]: 5 }, total: 5 } as never;
+    const fila = (verSistema: boolean) => renderToStaticMarkup(<FilaConteo c={conteo} espacioId={ch1} producto={producto} bloqueado={false} onCambio={async () => {}} verSistema={verSistema} />);
+    const staff = fila(false);
+    expect(staff).toContain('Contadas');
+    expect(staff).toContain('<strong>5</strong>');
+    expect(staff).not.toMatch(/En sistema|cuadra|más de las que dice|Faltan piezas|color-(ok|falta|sobra)/);
+    expect(staff).not.toContain('>3<');
+    const admin = fila(true);
+    expect(admin).toContain('En sistema');
+    expect(admin).toContain('<strong>3</strong>');
+    expect(admin).toContain('color-sobra');
+    const { veSistemaEnRevision } = await import('./acciones');
+    expect([STAFF, { ...STAFF, rol: 'encargado' }, { ...STAFF, rol: 'admin' }].map(p => veSistemaEnRevision(p as PerfilUsuario))).toEqual([false, false, true]);
+  });
 });
