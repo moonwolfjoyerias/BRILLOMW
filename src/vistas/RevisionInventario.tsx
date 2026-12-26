@@ -10,7 +10,7 @@ import { actorSinPreguntar, conIdentidad } from '../datos/identidad';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
-import { FILA_ABAJO, FILA_ARRIBA, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
+import { FILA_ABAJO, FILA_ARRIBA, esFueraDelLocal, filasDe, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
 import { ElegirRepetido } from './ElegirRepetido';
 import type { CoincidenciaCodigo } from '../pagina/producto';
@@ -106,6 +106,7 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
           return (
             <button key={m.id} role="listitem" type="button" className={`revision-mueble estado-${estado}${m.id === muebleId ? ' activo' : ''}`} onClick={() => setMuebleId(m.id)} aria-pressed={m.id === muebleId}>
               <strong>{m.nombre}</strong>
+              {esFueraDelLocal(m) && <span className="revision-fuera">Fuera del local</span>}
               <span className="revision-mueble-estado">{NOMBRE_ESTADO_MUEBLE[estado]} · {piezas} {piezas === 1 ? 'pza' : 'pzas'}</span>
             </button>
           );

@@ -7,8 +7,8 @@ import { collection, doc, getDocs, onSnapshot, query, runTransaction, where, typ
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
-  COL_PLANO, COL_UBICACION, DOC_PLANO, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, reemplazarLugares,
-  type Plano, type UbicacionPieza
+  COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
+  type DatosLugarFuera, type Plano, type UbicacionPieza
 } from './modelo';
 
 class ErrorUbicacion extends Error {}
@@ -36,6 +36,47 @@ export function usePlano(db: Firestore): Plano | null | 'error' {
     }
   }, () => setPlano('error')), [db]);
   return plano;
+}
+
+/** Espacios (de la lista) que tienen piezas según las ubicaciones. */
+async function espaciosConPiezas(db: Firestore, espacioIds: string[]): Promise<Set<string>> {
+  const con = new Set<string>();
+  const dentro = new Set(espacioIds);
+  for (let i = 0; i < espacioIds.length; i += 30) {
+    const s = await getDocs(query(collection(db, COL_UBICACION), where('espacios', 'array-contains-any', espacioIds.slice(i, i + 30))));
+    s.docs.forEach(d => Object.entries((d.data() as UbicacionPieza).lugares ?? {}).forEach(([e, n]) => { if (dentro.has(e) && Number(n) > 0) con.add(e); }));
+  }
+  return con;
+}
+
+/**
+ * Lugar fuera del local (Oficina, Bodega…): crear o cambiar nombre y espacios.
+ * Solo Administración. Un espacio solo se quita si no tiene piezas.
+ */
+export async function guardarLugarFuera(db: Firestore, d: DatosLugarFuera, perfil: PerfilUsuario, equipo: string, plano: Plano): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración agrega o cambia lugares fuera del local.';
+  const antes = d.id ? plano.muebles.find(m => m.id === d.id) : undefined;
+  const quitados = antes ? antes.espacios.filter(e => !d.espacios.some(x => x.id === e.id)).map(e => e.id) : [];
+  try {
+    const conPiezas = quitados.length ? await espaciosConPiezas(db, quitados) : new Set<string>();
+    const desc = antes ? `lugar fuera del local ${antes.nombre}${antes.nombre !== d.nombre.trim() ? ` → ${d.nombre.trim()}` : ''}: ${d.espacios.map(e => e.nombre.trim()).join(', ')}` : `lugar fuera del local nuevo: ${d.nombre.trim()} (${d.espacios.map(e => e.nombre.trim()).join(', ')})`;
+    return await editarPlano(db, p => aplicarLugarFuera(p, d, conPiezas), perfil, equipo, desc);
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Quita un lugar fuera del local (solo Admin y solo si está vacío). */
+export async function borrarLugarFuera(db: Firestore, id: string, perfil: PerfilUsuario, equipo: string, plano: Plano): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración quita lugares fuera del local.';
+  const m = plano.muebles.find(x => x.id === id);
+  if (!m) return 'Ese lugar ya no existe.';
+  try {
+    const conPiezas = await espaciosConPiezas(db, m.espacios.map(e => e.id));
+    return await editarPlano(db, p => quitarLugarFuera(p, id, conPiezas), perfil, equipo, `se quitó el lugar fuera del local ${m.nombre}`);
+  } catch (e) {
+    return mensaje(e);
+  }
 }
 
 /** Piezas ubicadas en un espacio, en vivo. */

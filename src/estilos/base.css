@@ -2817,3 +2817,17 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .link-apartar-fila { display: flex; gap: 8px; min-width: 0; }
 .link-apartar-fila input { flex: 1; min-width: 0; min-height: 44px; font-family: ui-monospace, monospace; font-size: 0.85rem; }
 .link-apartar-caja > .btn.peligro { justify-self: start; }
+
+/* Lugares fuera del local (Oficina, Bodega…): debajo del dibujo, no dentro. */
+.fuera-del-local { margin-top: 18px; padding: 12px 14px; border: 1px dashed var(--mw-border); border-radius: 12px; background: var(--fondo-suave); }
+.fuera-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.fuera-titulo h3 { margin: 0; }
+.fuera-del-local .mueble-extra { color: var(--mw-text, inherit); background: var(--surface, #fff); border-color: var(--mw-border); }
+.lugar-fuera { display: flex; align-items: center; gap: 6px; }
+.lugar-fuera.resaltado .mueble-extra { outline: 3px solid var(--mw-gold, #CB924F); }
+.fuera-cabeza { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.lista-espacios-fuera { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
+.espacio-fuera-fila { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.espacio-fuera-fila input, .espacio-fuera-fila select { min-height: 44px; min-width: 0; }
+.revision-mueble .revision-fuera { font-size: .72rem; font-weight: 600; color: var(--mw-purple, #5E1A8A); }
+.fuera-del-local .mueble-extra .muted { color: var(--text-muted, #6b6270); }
