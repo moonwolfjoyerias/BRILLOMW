@@ -1,10 +1,11 @@
 // Reporte de la revisión de inventario (Parte 2): qué no se encontró, qué
 // no cuadra, el resumen y el historial de cada variante con lo sospechoso
 // marcado. Funciones puras (sin Firebase).
+import { esTallaNueva } from '../pagina/tallaNueva';
 import { etiquetaVariante, type Producto } from '../pagina/producto';
 import { NOMBRES_MOVIMIENTO, type MovimientoStock } from '../stock/modelo';
 import type { Hoja } from '../exportar/xlsx';
-import { diferenciaDeConteo, idConteo, type Conteo } from './modelo';
+import { diferenciaDeConteo, idConteo, type Conteo, esTallaPorRevisar } from './modelo';
 
 /** "Fuera de vitrina" (lo que se llenó en "No se encontraron"). */
 export const ESPACIO_FUERA = 'fuera';
@@ -77,9 +78,12 @@ function pieza(p: Producto | null, productoId: string, varianteId: string, c?: C
 /** Cuenta piezas por variante (productoId__varianteId) en apartados activos y pedidos sin entregar. */
 export type Reservas = Map<string, { apartados: number; pedidos: number }>;
 
-export function armarReporte(productos: Producto[], conteos: ConteoRevision[], reservas: Reservas = new Map()): {
-  noEncontradas: FilaNoEncontrada[]; diferencias: FilaDiferencia[]; resumen: ResumenReporte;
+export function armarReporte(productos: Producto[], todos: ConteoRevision[], reservas: Reservas = new Map()): {
+  noEncontradas: FilaNoEncontrada[]; diferencias: FilaDiferencia[]; resumen: ResumenReporte; tallasPorRevisar: ConteoRevision[];
 } {
+  // Tallas por revisar (variante provisional): van aparte hasta que Administración las resuelva.
+  const tallasPorRevisar = todos.filter(esTallaPorRevisar).sort((a, b) => a.nombre.localeCompare(b.nombre) || a.variante.localeCompare(b.variante));
+  const conteos = todos.filter(c => !esTallaNueva(c.varianteId));
   const porId = new Map(productos.map(p => [p.id, p]));
   const contados = new Map(conteos.map(c => [idConteo(c.productoId, c.varianteId), c]));
   const noEncontradas: FilaNoEncontrada[] = [];
@@ -120,7 +124,7 @@ export function armarReporte(productos: Producto[], conteos: ConteoRevision[], r
     sobrantes: diferencias.filter(d => d.diferencia > 0).reduce((s, d) => s + d.diferencia, 0),
     valorDiferencia: r2(diferencias.reduce((s, d) => s + d.diferencia * d.precio, 0) - noEncontradas.reduce((s, f) => s + f.sistema * f.precio, 0))
   };
-  return { noEncontradas, diferencias, resumen };
+  return { noEncontradas, diferencias, resumen, tallasPorRevisar };
 }
 
 /** Piezas reservadas por variante: apartados activos y pedidos pagados que todavía no se entregan. */

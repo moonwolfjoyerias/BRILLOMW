@@ -158,6 +158,12 @@ describe('pantalla', () => {
     expect(admin).toContain('En sistema');
     expect(admin).toContain('<strong>3</strong>');
     expect(admin).toContain('color-sobra');
+    // Talla por revisar: a Staff no se le dice nada especial (solo la talla y "Contadas").
+    const prov = { ...(conteo as object), varianteId: 'nueva__8', variante: '8', tallaNueva: { texto: '8', por: 'Karla Demo', en: '2026-12-27T10:00:00.000Z' } } as never;
+    const filaProv = (verSistema: boolean) => renderToStaticMarkup(<FilaConteo c={prov} espacioId={ch1} producto={producto} bloqueado={false} onCambio={async () => {}} verSistema={verSistema} />);
+    expect(filaProv(false)).not.toMatch(/por revisar|En sistema/);
+    expect(filaProv(false)).toContain('· 8');
+    expect(filaProv(true)).toContain('Talla por revisar');
     const { veSistemaEnRevision } = await import('./acciones');
     expect([STAFF, { ...STAFF, rol: 'encargado' }, { ...STAFF, rol: 'admin' }].map(p => veSistemaEnRevision(p as PerfilUsuario))).toEqual([false, false, true]);
   });

@@ -18,6 +18,7 @@
 // alta de esos momentos. BRILLO acepta cualquier total dentro de ese rango y
 // solo marca como diferencia lo que queda fuera (ver diferenciaDeConteo).
 import type { Mueble, Plano } from '../ubicaciones/modelo';
+import { esTallaNueva, type TallaNueva } from '../pagina/tallaNueva';
 
 export const COL_REVISIONES = 'brilloRevisionesInventario';
 export const SUB_CONTEOS = 'conteos';
@@ -57,6 +58,10 @@ export interface Conteo {
   contadoPor: string;
   /** Existencia del sistema en el último escaneo. */
   existenciaAlContar: number;
+  /** "Talla por revisar": varianteId provisional ("nueva__8"); la talla como se escribió o venía en el código. */
+  tallaNueva?: TallaNueva;
+  /** Talla por revisar ya resuelta por Administración (el conteo quedó en 0 y pasó a `varianteId`, si aplica). */
+  tallaResuelta?: { como: 'creada' | 'existente' | 'descartada'; varianteId?: string; motivo?: string; por: string; en: string };
 }
 
 export const idConteo = (productoId: string, varianteId: string) => `${productoId}__${varianteId}`;
@@ -68,7 +73,10 @@ export const esEspacioTodo = (id: string) => id.endsWith(SUFIJO_TODO);
 
 export type CambioConteo = { sumar: number } | { fijar: number };
 
-export interface DatosPieza { productoId: string; varianteId: string; codigo: string; nombre: string; variante: string }
+export interface DatosPieza { productoId: string; varianteId: string; codigo: string; nombre: string; variante: string; tallaNueva?: TallaNueva }
+
+/** Talla por revisar con piezas contadas (sin resolver). */
+export const esTallaPorRevisar = (c: Pick<Conteo, 'varianteId' | 'total'>) => esTallaNueva(c.varianteId) && c.total > 0;
 
 /** Aplica un escaneo (+1), un −/+ o una cantidad escrita a un espacio. Pura. */
 export function aplicarCambio(
@@ -151,6 +159,8 @@ export const NOMBRE_ESTADO_MUEBLE: Record<EstadoMueble, string> = { pendiente: '
 export function ubicacionesDeMueble(m: Pick<Mueble, 'espacios'>, conteos: Conteo[]): { productoId: string; varianteId: string; porEspacio: Record<string, number> }[] {
   const ids = new Set(m.espacios.map(e => e.id));
   return conteos
+    // Las tallas por revisar no tienen variante todavía: se ubican cuando Administración las resuelve.
+    .filter(c => !esTallaNueva(c.varianteId))
     .map(c => ({ productoId: c.productoId, varianteId: c.varianteId, porEspacio: Object.fromEntries(Object.entries(c.porEspacio).filter(([e, n]) => ids.has(e) && n > 0)) }))
     .filter(x => Object.keys(x.porEspacio).length > 0);
 }

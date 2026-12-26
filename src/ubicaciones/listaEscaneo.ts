@@ -13,6 +13,10 @@ export interface RenglonLista {
   cantidad: number;
   /** Ya se registró la entrada al inventario (si falló lo demás, al reintentar no se repite). */
   entradaHecha?: boolean;
+  /** "Otra talla o medida": la talla escrita (varianteId provisional "nueva__…"). */
+  talla?: string;
+  /** Código leído con esa talla (si venía en el código): se guarda en la variante al crearla. */
+  codigo?: string;
 }
 
 let contador = 0;
@@ -23,13 +27,13 @@ export const nuevaClave = () => `r${Date.now().toString(36)}${(contador++).toStr
  * suma 1 a su renglón. Sin variante: suma al renglón de ese producto que también
  * la tiene pendiente. El renglón tocado queda ARRIBA (se ve sin desplazar).
  */
-export function agregarALista(lista: RenglonLista[], p: { productoId: string; varianteId: string; nombre: string }, clave = nuevaClave()): { lista: RenglonLista[]; clave: string; sumado: boolean } {
+export function agregarALista(lista: RenglonLista[], p: { productoId: string; varianteId: string; nombre: string; talla?: string; codigo?: string }, clave = nuevaClave()): { lista: RenglonLista[]; clave: string; sumado: boolean } {
   const i = lista.findIndex(r => r.productoId === p.productoId && r.varianteId === p.varianteId);
   if (i >= 0) {
     const r = { ...lista[i], cantidad: lista[i].cantidad + 1 };
     return { lista: [r, ...lista.filter((_, j) => j !== i)], clave: r.clave, sumado: true };
   }
-  const r: RenglonLista = { clave, productoId: p.productoId, varianteId: p.varianteId, nombre: p.nombre, cantidad: 1 };
+  const r: RenglonLista = { clave, productoId: p.productoId, varianteId: p.varianteId, nombre: p.nombre, cantidad: 1, ...(p.talla ? { talla: p.talla } : {}), ...(p.talla && p.codigo ? { codigo: p.codigo } : {}) };
   return { lista: [r, ...lista], clave, sumado: false };
 }
 
@@ -40,12 +44,16 @@ export const cambiarCantidad = (lista: RenglonLista[], clave: string, delta: num
 export const quitarRenglon = (lista: RenglonLista[], clave: string): RenglonLista[] => lista.filter(r => r.clave !== clave);
 
 /** Elige la variante de un renglón. Si ya había un renglón con esa variante, se juntan (suma). */
-export function elegirVarianteRenglon(lista: RenglonLista[], clave: string, varianteId: string): RenglonLista[] {
+export function elegirVarianteRenglon(lista: RenglonLista[], clave: string, varianteId: string, talla?: string): RenglonLista[] {
   const r = lista.find(x => x.clave === clave);
   if (!r) return lista;
   const otro = lista.find(x => x.clave !== clave && x.productoId === r.productoId && x.varianteId === varianteId && varianteId);
   if (otro) return lista.filter(x => x.clave !== clave).map(x => (x.clave === otro.clave ? { ...x, cantidad: x.cantidad + r.cantidad } : x));
-  return lista.map(x => (x.clave === clave ? { ...x, varianteId } : x));
+  return lista.map(x => {
+    if (x.clave !== clave) return x;
+    const { talla: _t, ...sin } = x;
+    return talla ? { ...sin, varianteId, talla } : { ...sin, varianteId };
+  });
 }
 
 /** "Piezas: X · Productos: Y" */

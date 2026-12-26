@@ -12,10 +12,15 @@ import { ESPACIO_FUERA, historialVariante, type ConteoRevision, type Decision, t
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { guardarConteoEnEspacios } from '../ubicaciones/acciones';
-import type { Mueble, Plano } from '../ubicaciones/modelo';
+import { COL_PLANO, COL_UBICACION, DOC_PLANO, idUbicacion, normalizarPlano, type Mueble, type Plano, type UbicacionPieza } from '../ubicaciones/modelo';
+import { MOTIVO_TALLA_ENCONTRADA, esTallaNueva, variantesConTallaNueva } from '../pagina/tallaNueva';
+import { leerCodigoTalla, mismaTalla } from '../pagina/codigoTalla';
+import { esSinAlta, idConteoSinAlta, ligarCodigo, sinAltaPendiente, sumarSinAlta, varianteParaCodigo, type ConteoSinAlta } from '../pagina/codigoSinAlta';
+import { nuevoIdVariante } from '../pagina/edicion';
+import { etiquetaVariante, normalizarProducto } from '../pagina/producto';
 import {
   COL_REVISIONES, DOC_ACTUAL, SUB_CONTEOS, aplicarCambio, idConteo, normalizarRevision, nuevaRevision, ubicacionesDeMueble,
-  espacioTodo, type CambioConteo, type Conteo, type DatosPieza, type Revision
+  espacioTodo, esEspacioTodo, esTallaPorRevisar, type CambioConteo, type Conteo, type DatosPieza, type Revision
 } from './modelo';
 
 class ErrorRevision extends Error {}
@@ -54,14 +59,30 @@ export function useConteos(db: Firestore, revId: string | null): Conteo[] | null
   const [lista, setLista] = useState<Conteo[] | null>(null);
   useEffect(() => {
     if (!revId) { setLista(null); return; }
-    return onSnapshot(collection(db, COL_REVISIONES, revId, SUB_CONTEOS), s => setLista(s.docs.map(d => d.data() as Conteo)), () => setLista([]));
+    // Los códigos sin alta viven en la misma subcolección pero NO son productos: van aparte (useSinAltaRevision).
+    return onSnapshot(collection(db, COL_REVISIONES, revId, SUB_CONTEOS), s => setLista(s.docs.map(d => d.data()).filter(d => !esSinAlta(d)) as Conteo[]), () => setLista([]));
   }, [db, revId]);
   return lista;
 }
 
 export async function leerConteos(db: Firestore, revId: string): Promise<Conteo[]> {
   const s = await getDocs(collection(db, COL_REVISIONES, revId, SUB_CONTEOS));
-  return s.docs.map(d => d.data() as Conteo);
+  return s.docs.map(d => d.data()).filter(d => !esSinAlta(d)) as Conteo[];
+}
+
+/** Códigos sin alta de la revisión (en vivo). */
+export function useSinAltaRevision(db: Firestore, revId: string | null): ConteoSinAlta[] | null {
+  const [lista, setLista] = useState<ConteoSinAlta[] | null>(null);
+  useEffect(() => {
+    if (!revId) { setLista(null); return; }
+    return onSnapshot(collection(db, COL_REVISIONES, revId, SUB_CONTEOS), s => setLista(s.docs.map(d => d.data()).filter(esSinAlta)), () => setLista([]));
+  }, [db, revId]);
+  return lista;
+}
+
+export async function leerSinAltaRevision(db: Firestore, revId: string): Promise<ConteoSinAlta[]> {
+  const s = await getDocs(collection(db, COL_REVISIONES, revId, SUB_CONTEOS));
+  return s.docs.map(d => d.data()).filter(esSinAlta);
 }
 
 /** Empieza una revisión (o regresa la que ya está abierta: solo puede haber una). */
@@ -104,11 +125,16 @@ export async function registrarConteo(
       const rev = sr.exists() ? normalizarRevision(sr.id, sr.data()) : null;
       if (!rev || rev.estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
       if (!sp.exists()) throw new ErrorRevision('Ese artículo ya no existe en el inventario.');
-      const v = ((sp.data().variantes as Record<string, unknown>[]) ?? []).find(x => x.id === pieza.varianteId);
-      if (!v) throw new ErrorRevision('Esa variante ya no existe.');
-      const existencia = Math.max(0, Number(v.stock) || 0);
+      const previo = sc.exists() ? (sc.data() as Conteo) : null;
+      const nueva = esTallaNueva(pieza.varianteId);
+      // Talla por revisar: todavía no es variante del producto (existencia 0); se queda la primera marca.
+      const v = nueva ? null : ((sp.data().variantes as Record<string, unknown>[]) ?? []).find(x => x.id === pieza.varianteId);
+      if (!nueva && !v) throw new ErrorRevision('Esa variante ya no existe.');
+      if (nueva && !pieza.tallaNueva && !previo?.tallaNueva) throw new ErrorRevision('Falta la talla.');
+      const existencia = v ? Math.max(0, Number(v.stock) || 0) : 0;
       const ahora = new Date().toISOString();
-      const r = aplicarCambio(sc.exists() ? (sc.data() as Conteo) : null, pieza, espacioId, cambio, existencia, ahora, perfil.nombre);
+      const datos: DatosPieza = nueva ? { ...pieza, tallaNueva: previo?.tallaNueva ?? pieza.tallaNueva } : pieza;
+      const r = aplicarCambio(previo?.tallaResuelta ? null : previo, datos, espacioId, cambio, existencia, ahora, perfil.nombre);
       if (!r.ok) throw new ErrorRevision(r.error);
       tx.set(cRef, r.conteo);
       if ((rev.muebles[muebleId]?.estado ?? 'pendiente') === 'pendiente') {
@@ -257,6 +283,12 @@ export async function decidirDiferencia(
 export async function cerrarRevision(db: Firestore, revId: string, estado: 'cerrada' | 'cancelada', perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   if (!puedeAjustar(perfil)) return 'Solo Administración cierra la revisión.';
   try {
+    if (estado === 'cerrada') {
+      const tallas = (await leerConteos(db, revId)).filter(esTallaPorRevisar).length;
+      if (tallas) return `Primero resuelve ${tallas === 1 ? 'la talla' : `las ${tallas} tallas`} por revisar.`;
+      const sinAlta = (await leerSinAltaRevision(db, revId)).filter(sinAltaPendiente).length;
+      if (sinAlta) return `Primero resuelve ${sinAlta === 1 ? 'el código' : `los ${sinAlta} códigos`} sin alta (dar de alta, ligar o descartar).`;
+    }
     await runTransaction(db, async tx => {
       const [sr, sa] = [await tx.get(refRevision(db, revId)), await tx.get(refActual(db))];
       if (!sr.exists() || sr.data().estado !== 'abierta') throw new ErrorRevision('La revisión ya está cerrada.');
@@ -296,3 +328,224 @@ export async function leerHistorialVariante(db: Firestore, d: {
 }
 
 export type { ConteoRevision };
+
+// ------------------------------------------------------------ Parte 3: tallas por revisar
+
+export type ResolverTalla = { tipo: 'crear' } | { tipo: 'existente'; varianteId: string } | { tipo: 'descartar'; motivo: string };
+
+/**
+ * Administración resuelve una talla por revisar de la revisión (todo en una transacción):
+ * - crear: la variante nueva entra al producto con su talla y la existencia contada
+ *   (movimiento "Talla encontrada en revisión"); el conteo pasa a esa variante.
+ * - existente: el conteo se suma al de esa variante (con la existencia que tiene).
+ * - descartar: el conteo queda en 0, con motivo.
+ * Lo contado en muebles ya terminados queda ubicado en la variante final.
+ */
+export async function resolverTallaRevision(db: Firestore, revId: string, productoId: string, varianteProvisional: string, accion: ResolverTalla, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (!puedeAjustar(perfil)) return 'Solo Administración resuelve tallas por revisar.';
+  if (!esTallaNueva(varianteProvisional)) return 'Ese conteo no es una talla por revisar.';
+  if (accion.tipo === 'descartar' && !accion.motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const refP = refConteo(db, revId, productoId, varianteProvisional);
+      const refProd = doc(db, 'productos', productoId);
+      const [sr, sc, sp, spl] = [await tx.get(refRevision(db, revId)), await tx.get(refP), await tx.get(refProd), await tx.get(doc(db, COL_PLANO, DOC_PLANO))];
+      const rev = sr.exists() ? normalizarRevision(sr.id, sr.data()) : null;
+      if (!rev || rev.estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
+      const prov = sc.exists() ? (sc.data() as Conteo) : null;
+      if (!prov || !esTallaPorRevisar(prov)) throw new ErrorRevision('Esa talla ya se resolvió.');
+      if (!sp.exists()) throw new ErrorRevision('Ese artículo ya no existe en el inventario.');
+      const datos = sp.data() as Record<string, unknown>;
+      const producto = normalizarProducto(productoId, datos);
+      const talla = prov.tallaNueva?.texto ?? prov.variante;
+      const ahora = new Date();
+      const en = ahora.toISOString();
+      if (accion.tipo === 'descartar') {
+        tx.set(refP, { ...prov, porEspacio: {}, existenciaPorEspacio: {}, contadoEnPorEspacio: {}, total: 0, tallaResuelta: { como: 'descartada', motivo: accion.motivo.trim(), por: perfil.nombre, en } });
+        const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_talla_revision', conOrigen(`Revisión ${revId}: talla por revisar ${talla} de ${prov.nombre} (${prov.total} pza) descartada. Motivo: ${accion.motivo.trim()}. La contó ${prov.contadoPor}.`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+        return;
+      }
+      const varianteId = accion.tipo === 'crear' ? nuevoIdVariante() : accion.varianteId;
+      const refDestino = refConteo(db, revId, productoId, varianteId);
+      const refU = doc(db, COL_UBICACION, idUbicacion(productoId, varianteId));
+      const [sd, su] = [await tx.get(refDestino), await tx.get(refU)];
+      const partes = accion.tipo === 'crear' ? await partesResumenTx(tx, db) : null;
+      // ---- solo escrituras a partir de aquí
+      let stockFinal: number;
+      let etiqueta: string;
+      if (accion.tipo === 'crear') {
+        const ct = leerCodigoTalla(prov.codigo);
+        const codigo = ct && mismaTalla(ct.talla, talla) ? ct.codigo : '';
+        const variantes = variantesConTallaNueva(producto, Array.isArray(datos.variantes) ? (datos.variantes as Record<string, unknown>[]) : [], talla, prov.total, varianteId, codigo);
+        if ('error' in variantes) throw new ErrorRevision(variantes.error);
+        const cambio = { variantes, disponible: true, ultimaAccion: { tipo: 'Existencia modificada', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · talla encontrada en revisión` } };
+        tx.update(refProd, cambio);
+        escribirEnResumen(tx, db, partes!, productoId, { ...datos, ...cambio });
+        anotarMovimiento(tx, db, { productoId, varianteId, producto: { ...datos, ...cambio }, tipo: 'entrada', cantidad: prov.total, antes: 0, despues: prov.total, motivo: MOTIVO_TALLA_ENCONTRADA, nota: `Revisión ${revId}`, por: perfil.nombre }, ahora);
+        stockFinal = prov.total;
+        etiqueta = etiquetaVariante({ color: '', talla });
+      } else {
+        const v = producto.variantes.find(x => x.id === varianteId);
+        if (!v) throw new ErrorRevision('Elige una talla que exista en el producto.');
+        stockFinal = Math.max(0, Number(v.stock) || 0);
+        etiqueta = etiquetaVariante(v);
+      }
+      // El conteo pasa a la variante final (sumando a lo que ya tenía contado).
+      const destino = sd.exists() ? (sd.data() as Conteo) : null;
+      const porEspacio = { ...(destino?.porEspacio ?? {}) };
+      const existenciaPorEspacio = { ...(destino?.existenciaPorEspacio ?? {}) };
+      const contadoEnPorEspacio = { ...(destino?.contadoEnPorEspacio ?? {}) };
+      for (const [e, n] of Object.entries(prov.porEspacio)) {
+        porEspacio[e] = (porEspacio[e] ?? 0) + n;
+        if (!(e in existenciaPorEspacio) || accion.tipo === 'crear') existenciaPorEspacio[e] = stockFinal;
+        contadoEnPorEspacio[e] = prov.contadoEnPorEspacio?.[e] ?? prov.contadoEn;
+      }
+      const { tallaNueva: _t, tallaResuelta: _r, ...base } = { ...prov, ...(destino ?? {}) };
+      tx.set(refDestino, {
+        ...base, productoId, varianteId, codigo: destino?.codigo ?? (accion.tipo === 'crear' ? (leerCodigoTalla(prov.codigo) ? prov.codigo : producto.codigo) : (producto.variantes.find(x => x.id === varianteId)?.codigo || producto.codigo)),
+        nombre: prov.nombre, variante: etiqueta, porEspacio, existenciaPorEspacio, contadoEnPorEspacio,
+        total: Object.values(porEspacio).reduce((a, b) => a + b, 0), contadoEn: en, contadoPor: destino?.contadoPor ?? prov.contadoPor,
+        existenciaAlContar: stockFinal
+      });
+      tx.set(refP, { ...prov, porEspacio: {}, existenciaPorEspacio: {}, contadoEnPorEspacio: {}, total: 0, tallaResuelta: { como: accion.tipo === 'crear' ? 'creada' : 'existente', varianteId, por: perfil.nombre, en } });
+      // Muebles ya terminados: lo contado ahí queda ubicado en la variante final.
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      if (plano) {
+        const terminado = (espacioId: string) => plano.muebles.some(m => m.espacios.some(x => x.id === espacioId) && rev.muebles[m.id]?.estado === 'terminada');
+        const ubicar = Object.entries(prov.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
+        if (ubicar.length) {
+          const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId, varianteId, lugares: {}, espacios: [] };
+          const lugares = { ...u.lugares };
+          const conteo = { ...plano.conteo };
+          for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteo[e] = (conteo[e] ?? 0) + n; }
+          tx.set(refU, { ...u, productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+          tx.set(doc(db, COL_PLANO, DOC_PLANO), { ...plano, conteo, actualizadoEn: en, actualizadoPor: perfil.nombre });
+        }
+      }
+      const texto = accion.tipo === 'crear'
+        ? `Revisión ${revId}: talla ${talla} creada en ${prov.nombre} con existencia ${prov.total} (${MOTIVO_TALLA_ENCONTRADA}). La contó ${prov.contadoPor}.`
+        : `Revisión ${revId}: talla por revisar ${talla} de ${prov.nombre} (${prov.total} pza) pasó a la talla ${etiqueta}. La contó ${prov.contadoPor}.`;
+      const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'crear' ? 'crear_talla_revision' : 'pasar_talla_revision', conOrigen(texto, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+// ------------------------------------------------------------ Parte 4: códigos sin alta
+
+/** Un código que no es de ningún producto: se guarda (o suma 1) en la revisión abierta. No es un producto ni una diferencia. */
+export async function registrarSinAlta(db: Firestore, revId: string, codigo: string, espacioId: string, muebleId: string, perfil: PerfilUsuario): Promise<string | null> {
+  try {
+    await runTransaction(db, async tx => {
+      const rRef = refRevision(db, revId);
+      const cRef = doc(db, COL_REVISIONES, revId, SUB_CONTEOS, idConteoSinAlta(codigo));
+      const [sr, sc] = [await tx.get(rRef), await tx.get(cRef)];
+      const rev = sr.exists() ? normalizarRevision(sr.id, sr.data()) : null;
+      if (!rev || rev.estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
+      tx.set(cRef, sumarSinAlta(sc.exists() && esSinAlta(sc.data()) ? (sc.data() as ConteoSinAlta) : null, codigo, espacioId, perfil.nombre, new Date().toISOString()));
+      if ((rev.muebles[muebleId]?.estado ?? 'pendiente') === 'pendiente') {
+        tx.update(rRef, { [`muebles.${muebleId}`]: { estado: 'contando', por: perfil.nombre } });
+      }
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+export type ResolverSinAlta =
+  /** El producto se acaba de dar de alta con ese código (formulario de producto nuevo). */
+  | { tipo: 'alta'; productoId: string }
+  /** Ligar a un producto que ya existe: en códigos extra o como código de la variante. */
+  | { tipo: 'ligar'; productoId: string; varianteId?: string; donde: 'extra' | 'variante' }
+  | { tipo: 'descartar'; motivo: string };
+
+/**
+ * Administración resuelve un código sin alta de la revisión (una transacción).
+ * Al dar de alta o ligar, las piezas escaneadas pasan a contarse en ese
+ * producto (variante: la elegida, la del código, o la primera); lo que estaba
+ * en muebles ya terminados queda ubicado ahí.
+ */
+export async function resolverSinAltaRevision(db: Firestore, revId: string, codigo: string, accion: ResolverSinAlta, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (!puedeAjustar(perfil)) return 'Solo Administración resuelve códigos sin alta.';
+  if (accion.tipo === 'descartar' && !accion.motivo.trim()) return 'Escribe el motivo.';
+  try {
+    await runTransaction(db, async tx => {
+      const sRef = doc(db, COL_REVISIONES, revId, SUB_CONTEOS, idConteoSinAlta(codigo));
+      const [sr, ss, spl] = [await tx.get(refRevision(db, revId)), await tx.get(sRef), await tx.get(doc(db, COL_PLANO, DOC_PLANO))];
+      const rev = sr.exists() ? normalizarRevision(sr.id, sr.data()) : null;
+      if (!rev || rev.estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
+      const s = ss.exists() && esSinAlta(ss.data()) ? (ss.data() as ConteoSinAlta) : null;
+      if (!s || !sinAltaPendiente(s)) throw new ErrorRevision('Ese código ya se resolvió.');
+      const ahora = new Date();
+      const en = ahora.toISOString();
+      if (accion.tipo === 'descartar') {
+        tx.set(sRef, { ...s, resuelto: { como: 'descartado', motivo: accion.motivo.trim(), por: perfil.nombre, en } });
+        const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_codigo_sin_alta', conOrigen(`Revisión ${revId}: código sin alta ${s.codigo} (${s.total} escaneo(s)) descartado. Motivo: ${accion.motivo.trim()}. Lo escaneó ${s.primeraVez.por}.`, equipo), equipo, ahora);
+        tx.set(doc(db, 'auditoria', reg.id), reg);
+        return;
+      }
+      const refProd = doc(db, 'productos', accion.productoId);
+      const sp = await tx.get(refProd);
+      if (!sp.exists()) throw new ErrorRevision('Ese producto ya no existe.');
+      const datos = sp.data() as Record<string, unknown>;
+      const producto = normalizarProducto(accion.productoId, datos);
+      const cambioCodigo = accion.tipo === 'ligar' ? ligarCodigo(producto, datos, s.codigo, accion.donde, accion.varianteId) : null;
+      if (cambioCodigo && 'error' in cambioCodigo) throw new ErrorRevision(cambioCodigo.error);
+      const varianteId = varianteParaCodigo(producto, s.codigo, accion.tipo === 'ligar' ? accion.varianteId : undefined);
+      if (!varianteId) throw new ErrorRevision('Ese producto no tiene variantes.');
+      const v = producto.variantes.find(x => x.id === varianteId)!;
+      const refDestino = refConteo(db, revId, accion.productoId, varianteId);
+      const refU = doc(db, COL_UBICACION, idUbicacion(accion.productoId, varianteId));
+      const [sd, su] = [await tx.get(refDestino), await tx.get(refU)];
+      const partes = cambioCodigo ? await partesResumenTx(tx, db) : null;
+      // ---- solo escrituras a partir de aquí
+      if (cambioCodigo) {
+        const nuevo = { ...cambioCodigo, ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · código ligado en revisión` } };
+        tx.update(refProd, nuevo);
+        escribirEnResumen(tx, db, partes!, accion.productoId, { ...datos, ...nuevo });
+      }
+      const existencia = Math.max(0, Number(v.stock) || 0);
+      const destino = sd.exists() ? (sd.data() as Conteo) : null;
+      const porEspacio = { ...(destino?.porEspacio ?? {}) };
+      const existenciaPorEspacio = { ...(destino?.existenciaPorEspacio ?? {}) };
+      const contadoEnPorEspacio = { ...(destino?.contadoEnPorEspacio ?? {}) };
+      for (const [e, n] of Object.entries(s.porEspacio)) {
+        porEspacio[e] = (porEspacio[e] ?? 0) + n;
+        if (!(e in existenciaPorEspacio)) existenciaPorEspacio[e] = existencia;
+        contadoEnPorEspacio[e] = s.contadoEnPorEspacio?.[e] ?? s.contadoEn;
+      }
+      tx.set(refDestino, {
+        ...(destino ?? {}), productoId: accion.productoId, varianteId, codigo: destino?.codigo ?? s.codigo, nombre: producto.nombre, variante: etiquetaVariante(v),
+        porEspacio, existenciaPorEspacio, contadoEnPorEspacio, total: Object.values(porEspacio).reduce((a, b) => a + b, 0),
+        contadoEn: en, contadoPor: destino?.contadoPor ?? s.contadoPor, existenciaAlContar: existencia
+      });
+      tx.set(sRef, { ...s, resuelto: { como: accion.tipo === 'alta' ? 'alta' : 'ligado', productoId: accion.productoId, varianteId, por: perfil.nombre, en } });
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      if (plano) {
+        const terminado = (e: string) => plano.muebles.some(m => m.espacios.some(x => x.id === e) && rev.muebles[m.id]?.estado === 'terminada');
+        const ubicar = Object.entries(s.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
+        if (ubicar.length) {
+          const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: accion.productoId, varianteId, lugares: {}, espacios: [] };
+          const lugares = { ...u.lugares };
+          const conteo = { ...plano.conteo };
+          for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteo[e] = (conteo[e] ?? 0) + n; }
+          tx.set(refU, { ...u, productoId: accion.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+          tx.set(doc(db, COL_PLANO, DOC_PLANO), { ...plano, conteo, actualizadoEn: en, actualizadoPor: perfil.nombre });
+        }
+      }
+      const texto = accion.tipo === 'alta'
+        ? `Revisión ${revId}: código sin alta ${s.codigo} dado de alta como ${producto.nombre}; ${s.total} pieza(s) pasan a contarse ahí. Lo escaneó ${s.primeraVez.por}.`
+        : `Revisión ${revId}: código sin alta ${s.codigo} ligado a ${producto.nombre} (${etiquetaVariante(v)}${cambioCodigo ? `, ${accion.donde === 'extra' ? 'en códigos extra' : 'como código de la variante'}` : ', ya tenía el código'}); ${s.total} pieza(s) pasan a contarse ahí. Lo escaneó ${s.primeraVez.por}.`;
+      const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'alta' ? 'alta_codigo_sin_alta' : 'ligar_codigo_sin_alta', conOrigen(texto, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}

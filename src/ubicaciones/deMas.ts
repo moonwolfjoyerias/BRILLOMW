@@ -4,10 +4,13 @@
 // decida: "Sumar a la existencia" (entrada de stock) o "Descartar" (quitarlas de
 // esa ubicación). La existencia NUNCA cambia sola.
 
+import type { TallaNueva } from '../pagina/tallaNueva';
+
 export const COL_DE_MAS = 'brilloUbicadasDeMas';
 export const MOTIVO_ENCONTRADAS = 'Encontradas al ubicar';
 
-export type EstadoDeMas = 'pendiente' | 'sumada' | 'descartada';
+/** sumada = entró a la existencia (o se creó la talla); pasada = la talla por revisar pasó a una que ya existe. */
+export type EstadoDeMas = 'pendiente' | 'sumada' | 'descartada' | 'pasada';
 
 export interface UbicadaDeMas {
   id: string;
@@ -25,6 +28,15 @@ export interface UbicadaDeMas {
   resueltaPor?: string;
   resueltaEn?: string;
   motivo?: string;
+  /** Talla por revisar (varianteId provisional "nueva__…"): todavía no está ubicada en ninguna variante. */
+  tallaNueva?: TallaNueva;
+  /** Variante final al resolver una talla por revisar. */
+  varianteFinal?: string;
+  /** Código sin alta (no es de ningún producto): productoId/varianteId vacíos hasta que Administración lo resuelva. */
+  tipo?: 'sin_alta';
+  codigo?: string;
+  /** Producto al que se dio de alta o ligó el código sin alta. */
+  productoFinal?: string;
 }
 
 /** Cuántas de `cantidad` pasan de lo que queda sin ubicar (existencia − ya ubicadas). Pura. */
@@ -35,7 +47,8 @@ export function excesoAlUbicar(existencia: number, ubicadas: number, cantidad: n
 
 /** Documento leído de Firestore (tolerante). */
 export function normalizarDeMas(id: string, x: Record<string, unknown>): UbicadaDeMas {
-  const estado = x.estado === 'sumada' || x.estado === 'descartada' ? x.estado : 'pendiente';
+  const estado = x.estado === 'sumada' || x.estado === 'descartada' || x.estado === 'pasada' ? x.estado : 'pendiente';
+  const t = x.tallaNueva as Record<string, unknown> | undefined;
   return {
     id,
     productoId: String(x.productoId ?? ''),
@@ -49,6 +62,17 @@ export function normalizarDeMas(id: string, x: Record<string, unknown>): Ubicada
     estado,
     ...(x.resueltaPor ? { resueltaPor: String(x.resueltaPor) } : {}),
     ...(x.resueltaEn ? { resueltaEn: String(x.resueltaEn) } : {}),
-    ...(x.motivo ? { motivo: String(x.motivo) } : {})
+    ...(x.motivo ? { motivo: String(x.motivo) } : {}),
+    ...(t && t.texto ? { tallaNueva: { texto: String(t.texto), por: String(t.por ?? ''), en: String(t.en ?? '') } } : {}),
+    ...(x.varianteFinal ? { varianteFinal: String(x.varianteFinal) } : {}),
+    ...(x.tipo === 'sin_alta' ? { tipo: 'sin_alta' as const } : {}),
+    ...(x.codigo ? { codigo: String(x.codigo) } : {}),
+    ...(x.productoFinal ? { productoFinal: String(x.productoFinal) } : {})
   };
 }
+
+/** Un renglón por producto + talla + espacio: escanear la misma talla otra vez en el mismo lugar suma ahí. */
+export const idDeMasTalla = (productoId: string, varianteProvisional: string, espacioId: string) => `talla__${productoId}__${varianteProvisional}__${espacioId}`;
+
+/** Código sin alta escaneado en un espacio: escanearlo otra vez ahí suma al mismo renglón. */
+export const idDeMasSinAlta = (claveCodigo: string, espacioId: string) => `sinalta__${claveCodigo}__${espacioId}`;

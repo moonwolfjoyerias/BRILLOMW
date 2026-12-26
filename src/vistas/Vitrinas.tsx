@@ -18,8 +18,12 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, sumarDeMas, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
+import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
+import { tallaFaltante } from '../pagina/codigoTalla';
+import { codigoSinAlta, pareceCodigo, textoSinAlta } from '../pagina/codigoSinAlta';
+import { CodigoSinAltaAdmin } from './CodigoSinAltaAdmin';
 import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
 import {
   agregarALista, avisoSinUbicar, cambiarCantidad, elegirVarianteRenglon, guardarLista, guardarListaLocal, leerListaLocal, problemaLista,
@@ -93,7 +97,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
             </div>
           )}
           <FueraDelLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} esAdmin={esAdmin} onEditar={setLugarFuera} />
-          {esAdmin && <UbicadasDeMas perfil={perfil} />}
+          {esAdmin && <UbicadasDeMas perfil={perfil} productos={productos} />}
         </div>
       ) : (
         <div className={`nivel nivel-mueble${ubic ? ' con-panel' : ''}`} key={mueble.id}>
@@ -581,6 +585,15 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   const [ubicadas, setUbicadas] = useState<Record<string, number>>({});
   // Solo Administración ve la existencia y lo que queda sin ubicar; a los demás no se les bloquea ni avisa.
   const verExistencia = perfil.rol === 'admin';
+  // "Otra talla o medida" en un renglón.
+  const [otraDe, setOtraDe] = useState<string | null>(null);
+  const [otraTexto, setOtraTexto] = useState('');
+  const usarOtra = (prod: Producto, clave: string) => {
+    const d = destinoTalla(prod, otraTexto);
+    if (!d) return;
+    setLista(l => elegirVarianteRenglon(l, clave, d.varianteId, d.nueva ? d.talla : undefined));
+    setOtraDe(null); setOtraTexto('');
+  };
   const campo = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { if (!anterior) guardarListaLocal(espacio.id, lista); }, [lista, anterior, espacio.id]);
@@ -603,16 +616,40 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   }, [q, productos]);
 
   const base = () => (anterior ? (setAnterior(null), anterior) : lista);
-  function agregar(producto: Producto, varianteId: string) {
-    const r = agregarALista(base(), { productoId: producto.id, varianteId, nombre: producto.nombre });
+  function agregar(producto: Producto, varianteId: string, talla?: string, codigo?: string) {
+    const r = agregarALista(base(), { productoId: producto.id, varianteId, nombre: producto.nombre, ...(talla ? { talla, codigo } : {}) });
     setLista(r.lista); setResaltado(r.clave); setResumen(null); setError(null);
-    setAviso(r.sumado ? `Otra igual: ${producto.nombre} (${r.lista[0].cantidad}).` : null);
+    setAviso(talla ? `+1 ${producto.nombre} (${talla})` : r.sumado ? `Otra igual: ${producto.nombre} (${r.lista[0].cantidad}).` : null);
+  }
+  /** Código que no es de ningún producto: se guarda en "Ubicadas de más" (códigos sin alta) y se pide apartar la pieza. */
+  async function guardarSinAlta(texto: string, sonarAlLeer = true): Promise<string> {
+    const c = codigoSinAlta(texto);
+    // Sin inventario cargado todo parecería "sin alta": no se guarda nada.
+    if (!productos.length) { const m = 'Cargando inventario. Intenta de nuevo en un momento.'; setAviso(m); return m; }
+    if (sonarAlLeer) sonar('advertencia');
+    const err = await registrarSinAltaVitrina(db, c, espacio.id, perfil, equipoActual());
+    const msg = err ? `${textoSinAlta(c)} (No se pudo guardar: ${err})` : textoSinAlta(c);
+    setAviso(msg);
+    return msg;
+  }
+  /** Código con una talla que el producto no tiene: se agrega como esa talla (por revisar). */
+  const tallaDelCodigo = (texto: string) => tallaFaltante(productos.filter(x => !x.servicio), texto);
+  function agregarTalla(producto: Producto, texto: string, codigo?: string) {
+    const d = destinoTalla(producto, texto);
+    if (!d) return;
+    agregar(producto, d.varianteId, d.nueva ? d.talla : undefined, codigo);
+    if (!d.nueva) setAviso(`+1 ${producto.nombre} (${d.talla})`);
   }
   const elegir = (x: Producto) => { agregar(x, x.variantes.length === 1 ? x.variantes[0].id : ''); setQ(''); campo.current?.focus(); };
   /** Código de la cámara o del lector de mano (Enter en el campo). */
   async function resolverSeguido(texto: string) {
     const r = escanearParaAgregar(productos, texto, null);
-    if (r.tipo === 'no_encontrado') return { ok: false as const, error: TEXTO_NO_ENCONTRE };
+    if (r.tipo === 'no_encontrado') {
+      const falta = tallaDelCodigo(texto);
+      // Código sin alta: se guarda y la cámara sigue (aviso, no error).
+      if (!falta) return { ok: false as const, error: await guardarSinAlta(texto) };
+      return { ok: true as const, nombre: falta.producto.nombre, detalle: falta.talla, foto: fotoMostrable(await cargarMiniatura(falta.producto)) };
+    }
     const variante = r.producto.variantes.find(v => v.id === r.varianteId);
     const foto = await cargarMiniatura(r.producto);
     const accionStock = (varianteId: string) => {
@@ -644,7 +681,13 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   }
   function escanear(texto: string, varianteElegida?: string, sonarAlLeer = true) {
     const r = escanearParaAgregar(productos, texto, null);
-    if (r.tipo === 'no_encontrado') { setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return; }
+    if (r.tipo === 'no_encontrado') {
+      const falta = tallaDelCodigo(texto);
+      if (falta) { if (sonarAlLeer) sonar('aceptado'); setQ(''); agregarTalla(falta.producto, falta.talla, falta.codigo); return; }
+      // ¿Parece un código (sin espacios, con números, 4+ letras)? Se guarda como código sin alta. Si no, se busca por nombre.
+      if (pareceCodigo(texto)) { setQ(''); void guardarSinAlta(texto, sonarAlLeer); return; }
+      setQ(texto.trim()); setAviso(TEXTO_NO_ENCONTRE); sonar('error'); return;
+    }
     if (sonarAlLeer) sonar('aceptado');
     setQ('');
     agregar(r.producto, varianteElegida ?? r.varianteId);
@@ -674,6 +717,8 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     const r = await guardarLista(lista, async x => {
       const prod = porId.get(x.productoId);
       if (!prod) return { error: 'Ese artículo ya no está en el inventario.' };
+      // Talla por revisar: no se ubica en ninguna variante; queda para que Administración la resuelva.
+      if (esTallaNueva(x.varianteId)) return { error: await ubicarTallaNueva(db, { productoId: prod.id, talla: x.talla ?? '', cantidad: x.cantidad, espacioId: espacio.id, nombre: prod.nombre, ...(x.codigo ? { codigo: x.codigo } : {}) }, perfil, equipoActual()) };
       if (conEntrada && !x.entradaHecha) {
         // Piezas que llegaron: entran al inventario (con su permiso) y se ubican aquí.
         const err = await moverStock(db, { productoId: prod.id, varianteId: x.varianteId, tipo: 'entrada', cambio: { sumar: x.cantidad }, nota: `Ubicadas en ${rutaEspacio(mueble, espacio)}` }, perfil, equipoActual());
@@ -682,7 +727,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       const err = await moverPiezas(db, { productoId: prod.id, varianteId: x.varianteId, de: null, a: espacio.id, cantidad: x.cantidad, nombre: prod.nombre }, perfil, equipoActual());
       return { error: err, entradaHecha: conEntrada };
     });
-    const etiqueta = (x: RenglonLista) => { const v = porId.get(x.productoId)?.variantes.find(y => y.id === x.varianteId); return `${x.cantidad} × ${x.nombre}${v && etiquetaVariante(v) !== 'Única' ? ` (${etiquetaVariante(v)})` : ''}`; };
+    const etiqueta = (x: RenglonLista) => { const v = porId.get(x.productoId)?.variantes.find(y => y.id === x.varianteId); const t = x.talla ?? (v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : ''); return `${x.cantidad} × ${x.nombre}${t ? ` (${t})` : ''}`; };
     setLista(r.restantes);
     guardarListaLocal(espacio.id, r.restantes);
     setUbicadas({});
@@ -706,7 +751,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
         </div>
-        {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
+        {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : aviso.startsWith('Código sin registrar') ? 'aviso-sin-alta small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
         {resultados.length > 0 && (
           <ul className="resultados-donde">
             {resultados.map(x => <li key={x.id}><button type="button" className="btn izq ancho" onClick={() => elegir(x)}><Miniatura producto={x} className="mini-vit" /> <span><strong>{x.nombre}</strong> <span className="muted small">{x.codigo}</span></span></button></li>)}
@@ -736,11 +781,21 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
               <div className="renglon-vitrina-datos">
                 <strong>{r.nombre}</strong>
                 {prod && prod.variantes.length > 1 ? (
-                  <select aria-label={`Variante de ${r.nombre}`} value={r.varianteId} onChange={e => setLista(l => elegirVarianteRenglon(l, r.clave, e.target.value))}>
+                  <select aria-label={`Variante de ${r.nombre}`} value={r.varianteId} onChange={e => { if (e.target.value === OTRA) { setOtraDe(r.clave); setOtraTexto(''); return; } setLista(l => elegirVarianteRenglon(l, r.clave, e.target.value)); }}>
                     <option value="">Elige la variante…</option>
                     {prod.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)}{verExistencia ? ` · existencia ${x.stock}` : ''}</option>)}
+                    {r.talla && <option value={r.varianteId}>{r.talla}</option>}
+                    <option value={OTRA}>Otra talla o medida…</option>
                   </select>
-                ) : <span className="muted small">{v ? etiquetaVariante(v) : ''}</span>}
+                ) : <span className="muted small">{r.talla ?? (v ? etiquetaVariante(v) : '')}</span>}
+                {otraDe === r.clave && prod && (
+                  <span className="renglon-otra-talla">
+                    <input value={otraTexto} onChange={e => setOtraTexto(e.target.value)} maxLength={LARGO_TALLA} placeholder="Ej. 8, 45 cm" aria-label={`Otra talla o medida de ${r.nombre}`} data-sin-confirmar autoFocus
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); usarOtra(prod, r.clave); } }} />
+                    <button type="button" className="btn mini primario" disabled={!otraTexto.trim()} onClick={() => usarOtra(prod, r.clave)}>Usar</button>
+                    <button type="button" className="btn mini" onClick={() => setOtraDe(null)}>Cancelar</button>
+                  </span>
+                )}
                 {avisoR && <span className="aviso-sin-ubicar small" role="status">{avisoR}</span>}
               </div>
               <div className="renglon-vitrina-cantidad" role="group" aria-label={`Cantidad de ${r.nombre}`}>
@@ -870,16 +925,90 @@ function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: 
   );
 }
 
+const OTRA = '__otra_talla';
+
 /** Administración: piezas ubicadas de más (pasaron de la existencia). Sumar a la existencia o descartar, con motivo. */
-function UbicadasDeMas({ perfil }: { perfil: PerfilUsuario }) {
-  const lista = useUbicadasDeMas(db, true);
-  if (!lista?.length) return null;
+function UbicadasDeMas({ perfil, productos }: { perfil: PerfilUsuario; productos: Producto[] }) {
+  const todas = useUbicadasDeMas(db, true);
+  const lista = (todas ?? []).filter(d => !d.tallaNueva && d.tipo !== 'sin_alta');
+  const tallas = (todas ?? []).filter(d => !!d.tallaNueva);
+  const sinAlta = (todas ?? []).filter(d => d.tipo === 'sin_alta');
   return (
-    <section className="ubicadas-de-mas" aria-label="Ubicadas de más">
-      <h3>Ubicadas de más <span className="muted small">· {lista.length} {lista.length === 1 ? 'renglón' : 'renglones'}</span></h3>
-      <p className="muted small">Se ubicaron más piezas de las que dice la existencia. La existencia no cambia sola: decide cada renglón.</p>
-      <ul>{lista.map(d => <RenglonDeMas key={d.id} d={d} perfil={perfil} />)}</ul>
-    </section>
+    <>
+      {sinAlta.length > 0 && (
+        <section className="tallas-por-revisar codigos-sin-alta" aria-label="Códigos sin alta">
+          <h3>Códigos sin alta <span className="muted small">· {sinAlta.length}</span></h3>
+          <p className="muted small">Se escanearon códigos que no son de ningún producto. No están ubicados hasta darlos de alta o ligarlos.</p>
+          <ul>{sinAlta.map(d => (
+            <CodigoSinAltaAdmin key={d.id} codigo={d.codigo ?? ''} veces={d.cantidad} lugar={d.lugar} por={d.por} en={d.en} productos={productos} perfil={perfil}
+              onResolver={a => resolverSinAltaVitrina(db, d.id, a, perfil, equipoActual())} />
+          ))}</ul>
+        </section>
+      )}
+      {tallas.length > 0 && (
+        <section className="tallas-por-revisar" aria-label="Tallas por revisar">
+          <h3>Tallas por revisar <span className="muted small">· {tallas.length}</span></h3>
+          <p className="muted small">Se ubicaron tallas o medidas que el producto no tiene dadas de alta. No están ubicadas en ninguna variante hasta resolverlas.</p>
+          <ul>{tallas.map(d => <RenglonTallaVitrina key={d.id} d={d} producto={productos.find(p => p.id === d.productoId)} perfil={perfil} />)}</ul>
+        </section>
+      )}
+      {lista.length > 0 && (
+        <section className="ubicadas-de-mas" aria-label="Ubicadas de más">
+          <h3>Ubicadas de más <span className="muted small">· {lista.length} {lista.length === 1 ? 'renglón' : 'renglones'}</span></h3>
+          <p className="muted small">Se ubicaron más piezas de las que dice la existencia. La existencia no cambia sola: decide cada renglón.</p>
+          <ul>{lista.map(d => <RenglonDeMas key={d.id} d={d} perfil={perfil} />)}</ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function RenglonTallaVitrina({ d, producto, perfil }: { d: UbicadaDeMas; producto: Producto | undefined; perfil: PerfilUsuario }) {
+  const [accion, setAccion] = useState<'existente' | 'descartar' | null>(null);
+  const [varianteId, setVarianteId] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const talla = d.tallaNueva?.texto ?? '';
+  const hacer = async (a: Parameters<typeof resolverTallaVitrina>[2]) => {
+    setEnviando(true); setError(null);
+    const err = await resolverTallaVitrina(db, d.id, a, perfil, equipoActual());
+    setEnviando(false);
+    if (err) setError(err);
+  };
+  return (
+    <li className="fila-talla">
+      <div className="fila-talla-datos">
+        <strong>{d.cantidad} × {d.nombre} · talla {talla}</strong>
+        <span className="small">{d.lugar}</span>
+        <span className="muted small">La ubicó {d.por} · {d.en ? new Date(d.en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>
+      </div>
+      {!accion && (
+        <div className="fila-talla-acciones">
+          <button type="button" className="btn mini primario" disabled={enviando} onClick={() => void hacer({ tipo: 'crear' })}>{enviando ? 'Guardando…' : `Crear talla ${talla}`}</button>
+          <button type="button" className="btn mini" disabled={enviando || !producto?.variantes.length} onClick={() => setAccion('existente')}>Es una talla que ya existe</button>
+          <button type="button" className="btn mini" disabled={enviando} onClick={() => setAccion('descartar')}>Descartar</button>
+        </div>
+      )}
+      {accion === 'existente' && (
+        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (varianteId) void hacer({ tipo: 'existente', varianteId }); }}>
+          <select value={varianteId} onChange={e => setVarianteId(e.target.value)} aria-label={`Talla que ya existe para ${d.nombre}`}>
+            <option value="">¿Cuál talla es?</option>
+            {(producto?.variantes ?? []).map(v => <option key={v.id} value={v.id}>{etiquetaVariante(v) || 'Única'} · existencia {v.stock}</option>)}
+          </select>
+          <button type="submit" className="btn mini primario" disabled={enviando || !varianteId}>Pasar ahí</button>
+          <button type="button" className="btn mini" onClick={() => setAccion(null)} disabled={enviando}>Cancelar</button>
+        </form>
+      )}
+      {accion === 'descartar' && (
+        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (motivo.trim()) void hacer({ tipo: 'descartar', motivo }); }}>
+          <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo" aria-label={`Motivo para descartar la talla ${talla} de ${d.nombre}`} data-sin-confirmar />
+          <button type="submit" className="btn mini primario" disabled={enviando || !motivo.trim()}>Descartar</button>
+          <button type="button" className="btn mini" onClick={() => setAccion(null)} disabled={enviando}>Cancelar</button>
+        </form>
+      )}
+      {error && <p className="error small" role="alert">{error}</p>}
+    </li>
   );
 }
 

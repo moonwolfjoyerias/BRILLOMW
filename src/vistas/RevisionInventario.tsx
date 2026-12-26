@@ -14,8 +14,7 @@ import { FILA_ABAJO, FILA_ARRIBA, esFueraDelLocal, filasDe, gruposDe, type Muebl
 import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
 import { ElegirRepetido } from './ElegirRepetido';
 import type { CoincidenciaCodigo } from '../pagina/producto';
-import { AvisoFaltaTalla } from './AvisoFaltaTalla';
-import { textoFaltaTalla, type TallaFaltante } from '../pagina/codigoTalla';
+import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { sonar } from '../caja/sonidos';
 import { Miniatura } from './Miniatura';
 import { BotonCamara } from '../escaner/EscanerQR';
@@ -24,7 +23,8 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
-import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, registrarSinAlta, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
+import { textoSinAlta, codigoSinAlta } from '../pagina/codigoSinAlta';
 import {
   NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
   type CambioConteo, type Conteo, type DatosPieza, type Revision
@@ -145,8 +145,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const todo = espacioTodo(mueble.id);
   const [espacioId, setEspacioId] = useState<string>(todo);
   const [texto, setTexto] = useState('');
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
-  const [faltaTalla, setFaltaTalla] = useState<TallaFaltante<Producto> | null>(null);
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error' | 'aviso'; texto: string } | null>(null);
+  const [otraTalla, setOtraTalla] = useState('');
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const [pendientes, setPendientes] = useState(0);
@@ -162,7 +162,9 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   /** Guarda en orden (un escaneo detrás de otro) y regresa el error si hubo. */
   function guardar(p: Producto, varianteId: string, cambio: CambioConteo): Promise<string | null> {
     const v = p.variantes.find(x => x.id === varianteId);
-    const pieza: DatosPieza = { productoId: p.id, varianteId, codigo: v?.codigo || p.codigo, nombre: p.nombre, variante: v ? etiquetaVariante(v) : '' };
+    return guardarPieza({ productoId: p.id, varianteId, codigo: v?.codigo || p.codigo, nombre: p.nombre, variante: v ? etiquetaVariante(v) : '' }, cambio);
+  }
+  function guardarPieza(pieza: DatosPieza, cambio: CambioConteo): Promise<string | null> {
     setPendientes(n => n + 1);
     const r = cola.current.then(() => escribir(async () => (await registrarConteo(db, revision.id, pieza, espacioId, cambio, mueble.id, perfil)).error));
     cola.current = r.catch(() => undefined);
@@ -177,6 +179,27 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     setAviso({ tipo: 'ok', texto: `+1 ${p.nombre}${v && p.variantes.length > 1 ? ` (${etiquetaVariante(v)})` : ''}` });
   }
 
+  /** "Otra talla o medida" (o código con una talla que el producto no tiene): se cuenta como talla por revisar. */
+  async function sumarTalla(p: Producto, texto: string, codigo?: string, sonarAlGuardar = true) {
+    const d = destinoTalla(p, texto);
+    if (!d) { setAviso({ tipo: 'error', texto: 'Escribe la talla o medida.' }); return; }
+    if (!d.nueva) { await sumarUno(p, d.varianteId, sonarAlGuardar); return; }
+    const err = await guardarPieza({ productoId: p.id, varianteId: d.varianteId, codigo: codigo || p.codigo, nombre: p.nombre, variante: d.talla, tallaNueva: { texto: d.talla, por: perfil.nombre, en: new Date().toISOString() } }, { sumar: 1 });
+    if (err) { if (sonarAlGuardar) sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
+    if (sonarAlGuardar) sonar('aceptado');
+    setAviso({ tipo: 'ok', texto: `+1 ${p.nombre} (${d.talla})` });
+  }
+
+  /** Código que no es de ningún producto: se guarda en la revisión y se pide apartar la pieza (sonido de advertencia). */
+  async function guardarSinAlta(codigo: string, sonarAlLeer = true): Promise<string> {
+    const c = codigoSinAlta(codigo);
+    if (sonarAlLeer) sonar('advertencia');
+    const err = await escribir(() => registrarSinAlta(db, revision.id, c, espacioId, mueble.id, perfil));
+    const texto = err ? `${textoSinAlta(c)} (No se pudo guardar: ${err})` : textoSinAlta(c);
+    setAviso({ tipo: 'aviso', texto });
+    return texto;
+  }
+
   function leer() {
     const t = texto.trim();
     if (!t) return;
@@ -187,9 +210,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   function tomarCodigo(r: CodigoConteo, sonarAlLeer = true) {
     setRepetidos(r.tipo === 'repetido' ? r.opciones : []);
     if (r.tipo === 'repetido') { if (sonarAlLeer) sonar('advertencia'); return; }
-    setFaltaTalla(r.tipo === 'falta_talla' ? r.falta : null);
-    if (r.tipo === 'falta_talla') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `${textoFaltaTalla(r.falta.talla)} No se sumó.` }); return; }
-    if (r.tipo === 'no_encontrado') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `No existe ningún artículo con el código "${r.codigo}". No se sumó.` }); return; }
+    if (r.tipo === 'falta_talla') { void sumarTalla(r.falta.producto, r.falta.talla, r.falta.codigo, sonarAlLeer); return; }
+    if (r.tipo === 'no_encontrado') { void guardarSinAlta(r.codigo, sonarAlLeer); return; }
     if (r.tipo === 'servicio') { if (sonarAlLeer) sonar('error'); setAviso({ tipo: 'error', texto: `${r.producto.nombre} es un servicio: no se cuenta.` }); return; }
     if (!r.varianteId) { if (sonarAlLeer) sonar('advertencia'); setElegir(r.producto); return; }
     void sumarUno(r.producto, r.varianteId, sonarAlLeer);
@@ -198,9 +220,10 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   async function resolverSeguido(texto: string) {
     if (cargando) return { ok: false as const, error: 'Cargando inventario. Intenta de nuevo en un momento.' };
     const r = resolverCodigoConteo(productos, texto);
-    if (r.tipo === 'no_encontrado') return { ok: false as const, error: `No existe ningún artículo con el código "${r.codigo}".` };
+    // Código sin alta: se guarda aquí mismo y la cámara sigue (aviso, no error).
+    if (r.tipo === 'no_encontrado') return { ok: false as const, error: await guardarSinAlta(r.codigo) };
     if (r.tipo === 'servicio') return { ok: false as const, error: `${r.producto.nombre} es un servicio: no se cuenta.` };
-    if (r.tipo === 'falta_talla') return { ok: false as const, error: `${textoFaltaTalla(r.falta.talla)} No se sumó.` };
+    if (r.tipo === 'falta_talla') return { ok: true as const, nombre: r.falta.producto.nombre, detalle: r.falta.talla, foto: fotoMostrable(await cargarMiniatura(r.falta.producto)) };
     if (r.tipo === 'repetido') {
       const candidatos = r.opciones.filter(c => !c.producto.servicio);
       const opciones = candidatos.flatMap(c => (c.varianteId
@@ -316,10 +339,6 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         />
         <button className="btn primario" type="submit" disabled={cargando || !texto.trim() || estado === 'terminada'}>Agregar</button>
       </form>
-      {faltaTalla && (
-        <AvisoFaltaTalla falta={faltaTalla} perfil={perfil} onCerrar={() => setFaltaTalla(null)}
-          onAgregada={(p, varianteId) => { setFaltaTalla(null); void sumarUno({ ...p, variantes: [...p.variantes, { id: varianteId, color: '', talla: faltaTalla.talla, stock: 0, fotoId: null, codigo: faltaTalla.codigo }] }, varianteId); }} />
-      )}
       <p className={`revision-aviso ${aviso?.tipo ?? ''}`} role="status" aria-live="polite">
         {aviso?.texto ?? `Contando en: ${nombreEspacio}`}{pendientes > 0 ? ' · Guardando…' : ''}
       </p>
@@ -334,7 +353,10 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
               onCambio={async cambio => {
                 const p = porId.get(c.productoId);
                 if (!p) return;
-                const err = await guardar(p, c.varianteId, cambio);
+                // Talla por revisar: se guarda con los datos del mismo conteo (no hay variante todavía).
+                const err = esTallaNueva(c.varianteId)
+                  ? await guardarPieza({ productoId: c.productoId, varianteId: c.varianteId, codigo: c.codigo, nombre: c.nombre, variante: c.variante, ...(c.tallaNueva ? { tallaNueva: c.tallaNueva } : {}) }, cambio)
+                  : await guardar(p, c.varianteId, cambio);
                 if (err) { sonar('error'); setAviso({ tipo: 'error', texto: err }); }
               }} />
           ))}
@@ -361,7 +383,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
 
       {repetidos.length > 0 && <ElegirRepetido opciones={repetidos} onElegir={c => { tomarCodigo(elegidaParaConteo(c)); entrada.current?.focus(); }} onCerrar={() => { setRepetidos([]); entrada.current?.focus(); }} />}
       {elegir && (
-        <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); entrada.current?.focus(); }} sinConfirmar>
+        <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); setOtraTalla(''); entrada.current?.focus(); }} sinConfirmar>
           <div className="revision-variantes">
             {elegir.variantes.map(v => (
               <button key={v.id} type="button" className="btn" onClick={() => { const p = elegir; setElegir(null); void sumarUno(p, v.id); entrada.current?.focus(); }}>
@@ -369,6 +391,12 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
               </button>
             ))}
           </div>
+          <form className="otra-talla" onSubmit={e => { e.preventDefault(); const p = elegir; const t = otraTalla; if (!t.trim()) return; setElegir(null); setOtraTalla(''); void sumarTalla(p, t); entrada.current?.focus(); }}>
+            <label className="campo"><span>Otra talla o medida</span>
+              <input value={otraTalla} onChange={e => setOtraTalla(e.target.value)} maxLength={LARGO_TALLA} placeholder='Ej. 8, 45 cm' aria-label="Otra talla o medida" data-sin-confirmar />
+            </label>
+            <button type="submit" className="btn" disabled={!otraTalla.trim()}>Contar esta talla</button>
+          </form>
         </MarcoModal>
       )}
     </section>
@@ -391,11 +419,12 @@ export function FilaConteo({ c, espacioId, producto, bloqueado, onCambio, verSis
   };
   const titulo = { ok: 'Ya cuadra con el sistema', falta: 'Faltan piezas por contar', sobra: 'Hay más de las que dice el sistema' }[color];
   return (
-    <li className={verSistema ? `revision-fila color-${color}` : 'revision-fila'}>
+    <li className={verSistema && !esTallaNueva(c.varianteId) ? `revision-fila color-${color}` : 'revision-fila'}>
       <Miniatura producto={producto} className="miniatura" />
       <div className="revision-fila-datos">
         <strong>{c.nombre}</strong>
         <span className="muted small">{c.codigo}{c.variante ? ` · ${c.variante}` : ''}</span>
+        {verSistema && esTallaNueva(c.varianteId) && <span className="chip pendiente">Talla por revisar</span>}
       </div>
       <div className="revision-cantidad">
         <span className="small">En tienda</span>
@@ -406,7 +435,7 @@ export function FilaConteo({ c, espacioId, producto, bloqueado, onCambio, verSis
           <button type="button" className="btn" aria-label={`Sumar una ${c.nombre}`} disabled={bloqueado} onClick={() => void onCambio({ sumar: 1 })}>+</button>
         </div>
       </div>
-      {verSistema ? (
+      {verSistema && !esTallaNueva(c.varianteId) ? (
         <div className={`revision-sistema color-${color}`} title={titulo}>
           <span className="small">En sistema</span>
           <strong>{sistema}</strong>
