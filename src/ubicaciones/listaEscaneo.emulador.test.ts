@@ -6,12 +6,13 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp } from 'firebase/app';
-import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
+import { collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { normalizarProducto } from '../pagina/producto';
 import { moverStock } from '../stock/acciones';
 import { moverPiezas } from './acciones';
 import { COL_PLANO, COL_UBICACION, DOC_PLANO, idUbicacion, planoInicial } from './modelo';
+import { COL_DE_MAS } from './deMas';
 import { escanearParaAgregar } from './escanear';
 import { agregarALista, cambiarCantidad, guardarLista, totalesLista, type RenglonLista } from './listaEscaneo';
 
@@ -80,25 +81,22 @@ describe.skipIf(!correr)('lista de escaneo: guardar todo (emulador, reglas del p
     return { error: err, entradaHecha: entrada };
   };
 
-  it('3 productos, uno repetido; el que pide de más falla y se queda; los demás se guardan', async () => {
+  it('3 productos, uno repetido; el que pide de más TAMBIÉN se guarda (queda en "ubicadas de más")', async () => {
     const db = como('claude-uid-admin');
     let l: RenglonLista[] = [];
     for (const c of ['MWCAD01', 'MWARE01-RO', 'MWDIJ01', 'MWCAD01']) l = escanear(l, c);
     l = cambiarCantidad(l, l.find(r => r.productoId === 'claude_prueba_dije')!.clave, +1); // 2 dijes, solo hay 1
     expect(totalesLista(l)).toEqual({ piezas: 5, productos: 3 });
     const r = await guardarLista(l, guardarUno(db, false));
-    expect(r.guardados.map(x => x.nombre).sort()).toEqual(['Aretes Demo', 'Cadena Demo']);
-    expect(r.fallidos.map(f => f.renglon.nombre)).toEqual(['Dije Demo']);
-    expect(r.fallidos[0].error).toBeTruthy();
-    expect(r.restantes).toHaveLength(1);
+    expect(r.guardados.map(x => x.nombre).sort()).toEqual(['Aretes Demo', 'Cadena Demo', 'Dije Demo']);
+    expect(r.fallidos).toEqual([]);
+    expect(r.restantes).toEqual([]);
     expect(await aqui(db, 'claude_prueba_cadena', 'u', espacio)).toBe(2);
     expect(await aqui(db, 'claude_prueba_aretes', 'roja', espacio)).toBe(1);
-    expect(await aqui(db, 'claude_prueba_dije', 'u', espacio)).toBe(0);
-    // Reintento con la cantidad corregida: ya se guarda (y lo guardado antes no se repite).
-    const ok = await guardarLista(cambiarCantidad(r.restantes, r.restantes[0].clave, -1), guardarUno(db, false));
-    expect(ok.fallidos).toEqual([]);
-    expect(await aqui(db, 'claude_prueba_dije', 'u', espacio)).toBe(1);
-    expect(await aqui(db, 'claude_prueba_cadena', 'u', espacio)).toBe(2);
+    expect(await aqui(db, 'claude_prueba_dije', 'u', espacio)).toBe(2);
+    expect(await stock(db, 'claude_prueba_dije', 'u')).toBe(1); // la existencia no cambia sola
+    const deMas = (await getDocs(collection(db, COL_DE_MAS))).docs.map(d => d.data());
+    expect(deMas.map(d => [d.productoId, d.cantidad, d.estado])).toEqual([['claude_prueba_dije', 1, 'pendiente']]);
   });
 
   it('piezas nuevas que llegaron: la entrada no se repite al reintentar un renglón que falló después', async () => {

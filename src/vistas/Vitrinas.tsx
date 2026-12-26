@@ -18,7 +18,8 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, editarPlano, guardarLugarFuera, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, sumarDeMas, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
 import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
 import {
   agregarALista, avisoSinUbicar, cambiarCantidad, elegirVarianteRenglon, guardarLista, guardarListaLocal, leerListaLocal, problemaLista,
@@ -92,6 +93,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
             </div>
           )}
           <FueraDelLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} esAdmin={esAdmin} onEditar={setLugarFuera} />
+          {esAdmin && <UbicadasDeMas perfil={perfil} />}
         </div>
       ) : (
         <div className={`nivel nivel-mueble${ubic ? ' con-panel' : ''}`} key={mueble.id}>
@@ -499,8 +501,8 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
                 <div className="articulo-texto">
                   <strong>{p?.nombre ?? 'Artículo que ya no está en el inventario'}</strong>
                   <span className="muted small">{[p?.codigo, v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : ''].filter(Boolean).join(' · ')}</span>
-                  <span className="small">Aquí: <strong>{aqui}</strong> · existencia total: {existencia}{existencia - ubicadas > 0 ? ` · sin ubicar: ${existencia - ubicadas}` : ''}</span>
-                  {ubicadas > existencia && <span className="chip pendiente">Hay {ubicadas} ubicadas y solo {existencia} en existencia: retira las que ya se vendieron.</span>}
+                  <span className="small">Aquí: <strong>{aqui}</strong>{perfil.rol === 'admin' ? ` · existencia total: ${existencia}${existencia - ubicadas > 0 ? ` · sin ubicar: ${existencia - ubicadas}` : ''}` : ''}</span>
+                  {perfil.rol === 'admin' && ubicadas > existencia && <span className="chip pendiente">Hay {ubicadas} ubicadas y solo {existencia} en existencia: retira las que ya se vendieron.</span>}
                 </div>
                 <div className="articulo-acciones">
                   {p && <button className="btn mini" onClick={() => setVer(p)}>Ver</button>}
@@ -577,6 +579,8 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
   const [resaltado, setResaltado] = useState<string | null>(null);
   const [resumen, setResumen] = useState<{ guardados: string[]; fallidos: { nombre: string; error: string }[] } | null>(null);
   const [ubicadas, setUbicadas] = useState<Record<string, number>>({});
+  // Solo Administración ve la existencia y lo que queda sin ubicar; a los demás no se les bloquea ni avisa.
+  const verExistencia = perfil.rol === 'admin';
   const campo = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { if (!anterior) guardarListaLocal(espacio.id, lista); }, [lista, anterior, espacio.id]);
@@ -613,7 +617,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
     const foto = await cargarMiniatura(r.producto);
     const accionStock = (varianteId: string) => {
       const actual = r.producto.variantes.find(v => v.id === varianteId);
-      if (!puedeMoverStock(perfil) || actual?.stock !== 0) return undefined;
+      if (!verExistencia || !puedeMoverStock(perfil) || actual?.stock !== 0) return undefined;
       return {
         stock: actual.stock,
         guardar: (cantidad: number) => moverStock(db, {
@@ -627,12 +631,12 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       nombre: r.producto.nombre,
       detalle: variante ? etiquetaVariante(variante) : undefined,
       foto: fotoMostrable(foto),
-      ...(variante?.stock === 0 ? { corregirExistencia: accionStock(variante.id) } : {}),
+      ...(verExistencia && variante?.stock === 0 ? { corregirExistencia: accionStock(variante.id) } : {}),
       ...(!r.varianteId && r.producto.variantes.length > 1
         ? { variantes: r.producto.variantes.map(v => ({
             id: v.id,
             nombre: etiquetaVariante(v),
-            stock: v.stock,
+            ...(verExistencia ? { stock: v.stock } : {}),
             corregirExistencia: accionStock(v.id)
           })) }
         : {})
@@ -725,7 +729,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
         {lista.map(r => {
           const prod = porId.get(r.productoId);
           const v = prod?.variantes.find(x => x.id === r.varianteId);
-          const avisoR = avisoSinUbicar(lista, r.clave, sinUbicarDe(r), entrada);
+          const avisoR = verExistencia ? avisoSinUbicar(lista, r.clave, sinUbicarDe(r), entrada) : null;
           return (
             <li key={r.clave} className={`renglon-vitrina${resaltado === r.clave ? ' resaltado' : ''}${!r.varianteId ? ' falta-variante' : ''}`}>
               {prod ? <Miniatura producto={prod} className="mini-vit" /> : <span className="mini-vit" />}
@@ -734,7 +738,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
                 {prod && prod.variantes.length > 1 ? (
                   <select aria-label={`Variante de ${r.nombre}`} value={r.varianteId} onChange={e => setLista(l => elegirVarianteRenglon(l, r.clave, e.target.value))}>
                     <option value="">Elige la variante…</option>
-                    {prod.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)} · existencia {x.stock}</option>)}
+                    {prod.variantes.map(x => <option key={x.id} value={x.id}>{etiquetaVariante(x)}{verExistencia ? ` · existencia ${x.stock}` : ''}</option>)}
                   </select>
                 ) : <span className="muted small">{v ? etiquetaVariante(v) : ''}</span>}
                 {avisoR && <span className="aviso-sin-ubicar small" role="status">{avisoR}</span>}
@@ -863,5 +867,56 @@ function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: 
         <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Quitando…' : n > 0 ? 'Pasar artículos y quitar' : 'Quitar'}</button>
       </AccionesModal>
     </MarcoModal>
+  );
+}
+
+/** Administración: piezas ubicadas de más (pasaron de la existencia). Sumar a la existencia o descartar, con motivo. */
+function UbicadasDeMas({ perfil }: { perfil: PerfilUsuario }) {
+  const lista = useUbicadasDeMas(db, true);
+  if (!lista?.length) return null;
+  return (
+    <section className="ubicadas-de-mas" aria-label="Ubicadas de más">
+      <h3>Ubicadas de más <span className="muted small">· {lista.length} {lista.length === 1 ? 'renglón' : 'renglones'}</span></h3>
+      <p className="muted small">Se ubicaron más piezas de las que dice la existencia. La existencia no cambia sola: decide cada renglón.</p>
+      <ul>{lista.map(d => <RenglonDeMas key={d.id} d={d} perfil={perfil} />)}</ul>
+    </section>
+  );
+}
+
+function RenglonDeMas({ d, perfil }: { d: UbicadaDeMas; perfil: PerfilUsuario }) {
+  const [accion, setAccion] = useState<'sumar' | 'descartar' | null>(null);
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hacer = async () => {
+    if (!accion) return;
+    if (!motivo.trim()) { setError('Escribe el motivo.'); return; }
+    setEnviando(true); setError(null);
+    const err = await (accion === 'sumar' ? sumarDeMas : descartarDeMas)(db, d.id, motivo, perfil, equipoActual());
+    setEnviando(false);
+    if (err) setError(err);
+  };
+  return (
+    <li className="renglon-de-mas">
+      <div className="renglon-de-mas-datos">
+        <strong>{d.cantidad} × {d.nombre}</strong>
+        <span className="small">{d.lugar}</span>
+        <span className="muted small">Las ubicó {d.por} · {d.en ? new Date(d.en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>
+      </div>
+      {!accion ? (
+        <div className="renglon-de-mas-acciones">
+          <button type="button" className="btn mini primario" onClick={() => setAccion('sumar')}>Sumar a la existencia</button>
+          <button type="button" className="btn mini" onClick={() => setAccion('descartar')}>Descartar</button>
+        </div>
+      ) : (
+        <form className="renglon-de-mas-motivo" onSubmit={e => { e.preventDefault(); void hacer(); }}>
+          <span className="small">{accion === 'sumar' ? `Entran ${d.cantidad} a la existencia (movimiento «${MOTIVO_ENCONTRADAS}»).` : `Se quitan ${d.cantidad} de ${d.lugar}. La existencia no cambia.`}</span>
+          <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo" aria-label={`Motivo para ${accion === 'sumar' ? 'sumar' : 'descartar'} ${d.nombre}`} data-sin-confirmar autoFocus />
+          <button type="submit" className="btn mini primario" disabled={enviando}>{enviando ? 'Guardando…' : accion === 'sumar' ? 'Sumar' : 'Descartar'}</button>
+          <button type="button" className="btn mini" onClick={() => { setAccion(null); setMotivo(''); setError(null); }} disabled={enviando}>Cancelar</button>
+          {error && <span className="error small" role="alert">{error}</span>}
+        </form>
+      )}
+    </li>
   );
 }

@@ -24,7 +24,7 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
-import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta } from '../revision/acciones';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
 import {
   NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
   type CambioConteo, type Conteo, type DatosPieza, type Revision
@@ -55,7 +55,7 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
       <button className="btn primario" onClick={() => void empezar()} disabled={iniciando}>
         {iniciando ? 'Abriendo…' : revision ? textoContinuar(plano, revision) : 'Revisión del inventario'}
       </button>
-      <button className="btn" onClick={() => setAnteriores(true)}>Revisiones anteriores</button>
+      {veSistemaEnRevision(perfil) && <button className="btn" onClick={() => setAnteriores(true)}>Revisiones anteriores</button>}
       {error && <span className="error small" role="alert">{error}</span>}
       {abierta && revision && <PantallaRevision perfil={perfil} plano={plano} revision={revision} onSalir={() => setAbierta(false)} />}
       {anteriores && <RevisionesAnteriores perfil={perfil} onCerrar={() => setAnteriores(false)} />}
@@ -114,7 +114,7 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
           );
         })}
       </div>}
-      {vista === 'reporte' ? (
+      {vista === 'reporte' && veSistemaEnRevision(perfil) ? (
         <ReporteRevision perfil={perfil} revision={revision} soloLectura={false} onVolver={() => setVista('contar')} />
       ) : mueble ? (
         <ContarMueble key={mueble.id} perfil={perfil} revision={revision} mueble={mueble} conteos={conteos ?? []} porId={porId} productos={productos} escribir={escribir} cargando={catalogo.estado !== 'listo' || !conteos} />
@@ -131,7 +131,7 @@ export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil:
         </div>
       )}
       <div className="revision-pie">
-        {vista === 'contar' && <button type="button" className="btn" onClick={() => (sinTerminar.length ? setAviso(true) : setVista('reporte'))}>Terminar revisión</button>}
+        {vista === 'contar' && veSistemaEnRevision(perfil) && <button type="button" className="btn" onClick={() => (sinTerminar.length ? setAviso(true) : setVista('reporte'))}>Terminar revisión</button>}
         <button type="button" className="btn primario" onClick={onSalir}>Guardar y salir</button>
       </div>
     </MarcoModal>
@@ -154,6 +154,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const entrada = useRef<HTMLInputElement>(null);
   const cola = useRef<Promise<unknown>>(Promise.resolve());
   const estado = revision.muebles[mueble.id]?.estado ?? 'pendiente';
+  const verSistema = veSistemaEnRevision(perfil);
   useEffect(() => { entrada.current?.focus(); }, [espacioId]);
 
   const nombreEspacio = espacioId === todo ? 'Todo el mueble' : mueble.espacios.find(e => e.id === espacioId)?.nombre ?? '';
@@ -208,8 +209,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       ).map(v => ({
         id: JSON.stringify([c.producto.id, v.id]),
         nombre: `${c.producto.nombre} · ${etiquetaVariante(v)}`,
-        stock: v.stock,
-        ...(puedeMoverStock(perfil) && v.stock === 0 ? { corregirExistencia: {
+        ...(verSistema ? { stock: v.stock } : {}),
+        ...(verSistema && puedeMoverStock(perfil) && v.stock === 0 ? { corregirExistencia: {
           stock: v.stock,
           guardar: (cantidad: number) => moverStock(db, {
             productoId: c.producto.id, varianteId: v.id, tipo: 'ajuste', cambio: { fijar: cantidad },
@@ -229,7 +230,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     }
     const v = r.varianteId ? r.producto.variantes.find(x => x.id === r.varianteId) : null;
     const foto = await cargarMiniatura(r.producto);
-    const corregirExistencia = v && v.stock === 0 && puedeMoverStock(perfil) ? {
+    const corregirExistencia = verSistema && v && v.stock === 0 && puedeMoverStock(perfil) ? {
       stock: v.stock,
       guardar: (cantidad: number) => moverStock(db, {
         productoId: r.producto.id, varianteId: v.id, tipo: 'ajuste', cambio: { fijar: cantidad },
@@ -246,8 +247,8 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         ? { variantes: r.producto.variantes.map(x => ({
             id: JSON.stringify([r.producto.id, x.id]),
             nombre: etiquetaVariante(x),
-            stock: x.stock,
-            ...(puedeMoverStock(perfil) && x.stock === 0 ? { corregirExistencia: {
+            ...(verSistema ? { stock: x.stock } : {}),
+            ...(verSistema && puedeMoverStock(perfil) && x.stock === 0 ? { corregirExistencia: {
               stock: x.stock,
               guardar: (cantidad: number) => moverStock(db, {
                 productoId: r.producto.id, varianteId: x.id, tipo: 'ajuste', cambio: { fijar: cantidad },
@@ -328,7 +329,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       ) : (
         <ul className="revision-lista">
           {aqui.map(c => (
-            <FilaConteo key={`${c.productoId}__${c.varianteId}`} c={c} espacioId={espacioId} producto={porId.get(c.productoId)}
+            <FilaConteo verSistema={verSistema} key={`${c.productoId}__${c.varianteId}`} c={c} espacioId={espacioId} producto={porId.get(c.productoId)}
               bloqueado={estado === 'terminada'}
               onCambio={async cambio => {
                 const p = porId.get(c.productoId);
@@ -364,7 +365,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
           <div className="revision-variantes">
             {elegir.variantes.map(v => (
               <button key={v.id} type="button" className="btn" onClick={() => { const p = elegir; setElegir(null); void sumarUno(p, v.id); entrada.current?.focus(); }}>
-                <strong>{etiquetaVariante(v) || 'Única'}</strong> <span className="muted small">En sistema: {v.stock}</span>
+                <strong>{etiquetaVariante(v) || 'Única'}</strong>{verSistema && <> <span className="muted small">En sistema: {v.stock}</span></>}
               </button>
             ))}
           </div>
@@ -374,8 +375,9 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   );
 }
 
-function FilaConteo({ c, espacioId, producto, bloqueado, onCambio }: {
-  c: Conteo; espacioId: string; producto: Producto | undefined; bloqueado: boolean; onCambio: (cambio: CambioConteo) => Promise<void>;
+/** Renglón de lo contado. Exportado para probar la revisión a ciegas. */
+export function FilaConteo({ c, espacioId, producto, bloqueado, onCambio, verSistema }: {
+  c: Conteo; espacioId: string; producto: Producto | undefined; bloqueado: boolean; onCambio: (cambio: CambioConteo) => Promise<void>; verSistema: boolean;
 }) {
   const aqui = c.porEspacio[espacioId] ?? 0;
   const [valor, setValor] = useState(String(aqui));
@@ -389,7 +391,7 @@ function FilaConteo({ c, espacioId, producto, bloqueado, onCambio }: {
   };
   const titulo = { ok: 'Ya cuadra con el sistema', falta: 'Faltan piezas por contar', sobra: 'Hay más de las que dice el sistema' }[color];
   return (
-    <li className={`revision-fila color-${color}`}>
+    <li className={verSistema ? `revision-fila color-${color}` : 'revision-fila'}>
       <Miniatura producto={producto} className="miniatura" />
       <div className="revision-fila-datos">
         <strong>{c.nombre}</strong>
@@ -404,11 +406,19 @@ function FilaConteo({ c, espacioId, producto, bloqueado, onCambio }: {
           <button type="button" className="btn" aria-label={`Sumar una ${c.nombre}`} disabled={bloqueado} onClick={() => void onCambio({ sumar: 1 })}>+</button>
         </div>
       </div>
-      <div className={`revision-sistema color-${color}`} title={titulo}>
-        <span className="small">En sistema</span>
-        <strong>{sistema}</strong>
-        <span className="small">{c.total !== aqui ? `${c.total} contadas en total` : titulo}</span>
-      </div>
+      {verSistema ? (
+        <div className={`revision-sistema color-${color}`} title={titulo}>
+          <span className="small">En sistema</span>
+          <strong>{sistema}</strong>
+          <span className="small">{c.total !== aqui ? `${c.total} contadas en total` : titulo}</span>
+        </div>
+      ) : (
+        // A ciegas: sin existencia del sistema ni colores; solo lo contado.
+        <div className="revision-sistema revision-contadas">
+          <span className="small">Contadas</span>
+          <strong>{c.total}</strong>
+        </div>
+      )}
     </li>
   );
 }
