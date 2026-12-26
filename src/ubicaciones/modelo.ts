@@ -41,6 +41,11 @@ export interface Mueble {
   tipo: 'vitrina' | 'mueble';
   lugar: LugarMueble;
   espacios: Espacio[];
+  /**
+   * Lugar fuera del local (Oficina, Bodega…): lugar 'extra' y no va en el
+   * dibujo de la tienda. Es parte de la MISMA existencia, solo otro lugar.
+   */
+  fueraDelLocal?: true;
 }
 
 export interface Plano {
@@ -135,6 +140,7 @@ export function normalizarPlano(crudo: unknown): Plano | null {
   const muebles = (c.muebles as Record<string, unknown>[]).map(m => ({
     id: String(m.id), nombre: String(m.nombre ?? ''), tipo: m.tipo === 'mueble' ? 'mueble' as const : 'vitrina' as const,
     lugar: (String(m.lugar ?? 'extra') as LugarMueble),
+    ...(m.fueraDelLocal === true ? { fueraDelLocal: true as const } : {}),
     espacios: (Array.isArray(m.espacios) ? (m.espacios as Record<string, unknown>[]) : []).map(e => ({
       id: String(e.id), nombre: String(e.nombre ?? ''), tipo: (['charola', 'caja', 'compartimento', 'zona', 'vidrio'].includes(String(e.tipo)) ? e.tipo : 'charola') as TipoEspacio,
       ...(e.etiqueta ? { etiqueta: String(e.etiqueta) } : {}), fila: Number(e.fila) || 0,
@@ -143,6 +149,55 @@ export function normalizarPlano(crudo: unknown): Plano | null {
   }));
   const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
   return { muebles: muebles.map(conVidrios), conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
+}
+
+// ---------- Lugares fuera del local (Oficina, Bodega…) ----------
+
+export const esFueraDelLocal = (m: Pick<Mueble, 'lugar' | 'fueraDelLocal'>) => m.lugar === 'extra' && m.fueraDelLocal === true;
+/** Tipos de espacio para un lugar fuera del local. */
+export const TIPOS_FUERA: TipoEspacio[] = ['caja', 'zona', 'compartimento'];
+export interface EspacioFuera { id?: string; nombre: string; tipo: TipoEspacio }
+export interface DatosLugarFuera { id?: string; nombre: string; espacios: EspacioFuera[] }
+
+/**
+ * Crea o cambia un lugar fuera del local (nombre y espacios). Pura. Un espacio
+ * que se quita debe estar vacío: `conPiezas` son los espacios que tienen
+ * piezas según las ubicaciones (además del conteo del plano).
+ */
+export function aplicarLugarFuera(p: Plano, d: DatosLugarFuera, conPiezas: Set<string> = new Set(), nuevoIdEspacio: () => string = () => nuevoId('e'), nuevoIdLugar: () => string = () => nuevoId('fuera')): Plano | string {
+  const nombre = d.nombre.trim();
+  if (!nombre) return 'Escribe el nombre del lugar (ej. Oficina).';
+  if (p.muebles.some(m => m.id !== d.id && m.nombre.trim().toLowerCase() === nombre.toLowerCase())) return `Ya hay un lugar o mueble que se llama ${nombre}.`;
+  const espacios = d.espacios.map(e => ({ ...e, nombre: e.nombre.trim() }));
+  if (!espacios.length) return 'Agrega al menos un espacio (ej. Caja 1).';
+  if (espacios.some(e => !e.nombre)) return 'Cada espacio necesita un nombre.';
+  if (espacios.some(e => !TIPOS_FUERA.includes(e.tipo))) return 'El tipo de espacio debe ser caja, zona o compartimento.';
+  const nombres = espacios.map(e => e.nombre.toLowerCase());
+  const repetido = nombres.find((n, i) => nombres.indexOf(n) !== i);
+  if (repetido) return `Hay dos espacios que se llaman ${espacios[nombres.indexOf(repetido)].nombre}.`;
+  const actual = d.id ? p.muebles.find(m => m.id === d.id) : undefined;
+  if (d.id && (!actual || !esFueraDelLocal(actual))) return 'Ese lugar ya no existe.';
+  if (actual) {
+    const quedan = new Set(espacios.filter(e => e.id).map(e => e.id));
+    const conCosas = actual.espacios.filter(e => !quedan.has(e.id) && ((p.conteo[e.id] ?? 0) > 0 || conPiezas.has(e.id)));
+    if (conCosas.length) return `No se puede quitar ${conCosas.map(e => e.nombre).join(', ')}: tiene piezas. Muévelas a otro lugar primero.`;
+  }
+  const lista: Espacio[] = espacios.map(e => {
+    const previo = e.id ? actual?.espacios.find(x => x.id === e.id) : undefined;
+    return previo ? { ...previo, nombre: e.nombre, tipo: e.tipo } : { id: nuevoIdEspacio(), nombre: e.nombre, tipo: e.tipo, fila: 0 };
+  });
+  if (actual) return { ...p, muebles: p.muebles.map(m => (m.id === actual.id ? { ...m, nombre, espacios: lista } : m)) };
+  const mueble: Mueble = { id: nuevoIdLugar(), nombre, tipo: 'mueble', lugar: 'extra', fueraDelLocal: true, espacios: lista };
+  return { ...p, muebles: [...p.muebles, mueble] };
+}
+
+/** Quita un lugar fuera del local completo (solo si todos sus espacios están vacíos). Pura. */
+export function quitarLugarFuera(p: Plano, id: string, conPiezas: Set<string> = new Set()): Plano | string {
+  const m = p.muebles.find(x => x.id === id);
+  if (!m || !esFueraDelLocal(m)) return 'Ese lugar ya no existe.';
+  const conCosas = m.espacios.filter(e => (p.conteo[e.id] ?? 0) > 0 || conPiezas.has(e.id));
+  if (conCosas.length) return `No se puede quitar ${m.nombre}: ${conCosas.map(e => e.nombre).join(', ')} tiene piezas. Muévelas a otro lugar primero.`;
+  return { ...p, muebles: p.muebles.filter(x => x.id !== id) };
 }
 
 /** Repisas del mueble en orden: arriba, filas, abajo (de un lado, si se pide). */
