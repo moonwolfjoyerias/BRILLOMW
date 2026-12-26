@@ -1,6 +1,7 @@
 import type { BoletoRifa } from './modelo';
 import { resumenPorPersona } from './modelo';
 import type { Hoja } from '../exportar/xlsx';
+import type { FilaMesEnCurso } from './mesEnCurso';
 
 export function hojaExcelBoletos(boletos: BoletoRifa[]): Hoja {
   return {
@@ -15,5 +16,19 @@ export function hojaExcelBoletos(boletos: BoletoRifa[]): Hoja {
       p.boletos.length,
       p.boletos.map(b => b.folio).sort((a, b) => a - b).join(', ')
     ])
+  };
+}
+
+/** "Boletos de {mes actual} — van hasta hoy": sin folios (todavía no son finales). */
+export function hojaExcelMesEnCurso(filas: FilaMesEnCurso[]): Hoja {
+  return {
+    nombre: 'Boletos hasta hoy',
+    columnas: [
+      { titulo: 'Persona', ancho: 36 },
+      { titulo: 'Puntos del mes', ancho: 16 },
+      { titulo: 'Boletos que lleva', ancho: 18 },
+      { titulo: 'Le faltan', ancho: 14 }
+    ],
+    filas: filas.map(f => [f.nombre, f.puntos, f.boletos, f.faltan])
   };
 }
