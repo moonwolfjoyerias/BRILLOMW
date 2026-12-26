@@ -16,7 +16,7 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
 import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
-  NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
+  NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
 import { borrarLugarFuera, editarPlano, guardarLugarFuera, moverPiezas, ubicacionesDeProducto, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { TEXTO_NO_ENCONTRE, escanearParaAgregar } from '../ubicaciones/escanear';
@@ -87,8 +87,8 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
             }, 'vitrina nueva')} />
           {esAdmin && !tieneEsquinaCaja(plano) && (
             <div className="aviso-esquina">
-              <span className="small">Este plano todavía no tiene la Esquina de la caja (repisa de bustos y los muebles junto y bajo la caja).</span>
-              <button className="btn primario mini" onClick={() => void editarP(agregarEsquinaCaja, 'se agregó la Esquina de la caja')}>Agregar Esquina de la caja</button>
+              <span className="small">Este plano todavía no tiene la Esquina de la caja (muebles junto y bajo la caja) o la Repisa de bustos.</span>
+              <button className="btn primario mini" onClick={() => void editarP(agregarEsquinaCaja, 'se agregaron la Esquina de la caja y la Repisa de bustos')}>Agregar Esquina de la caja y Repisa de bustos</button>
             </div>
           )}
           <FueraDelLocal plano={plano} eligiendo={eligiendo} resaltar={resaltar?.muebles ?? null} onAbrir={abrir} esAdmin={esAdmin} onEditar={setLugarFuera} />
@@ -186,6 +186,7 @@ function EditorLugarFuera({ plano, perfil, lugar, onCerrar, onQuitado }: { plano
   const [nombre, setNombre] = useState(lugar?.nombre ?? '');
   const tipos = lugar ? tiposPermitidos(lugar) : TIPOS_FUERA;
   const esquina = !!lugar && esEsquinaCaja(lugar);
+  const conGrupo = lugar?.lugar === 'caja';
   const [espacios, setEspacios] = useState<EspacioFuera[]>(lugar ? lugar.espacios.map(e => ({ id: e.id, nombre: e.nombre, tipo: tipos.includes(e.tipo) ? e.tipo : tipos[0], ...(e.grupo ? { grupo: e.grupo } : {}) })) : [{ nombre: 'Caja 1', tipo: 'caja' }]);
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -199,20 +200,20 @@ function EditorLugarFuera({ plano, perfil, lugar, onCerrar, onQuitado }: { plano
   };
   return (
     <MarcoModal titulo={lugar ? `Editar ${lugar.nombre}` : 'Agregar lugar fuera del local'} onCerrar={onCerrar} clase="modal-lugar-fuera" sinConfirmarGuardar>
-      <p className="muted small">{esquina ? 'Espacios de la Esquina de la caja. Solo dicen dónde está la pieza: no cambian existencias ni lo que vende la caja.' : 'Un lugar fuera del local (ej. Oficina) es parte de la misma existencia: solo dice dónde está la pieza. No cambia existencias ni lo que vende la caja.'}</p>
+      <p className="muted small">{esquina ? `Espacios de ${lugar!.nombre}. Solo dicen dónde está la pieza: no cambian existencias ni lo que vende la caja.` : 'Un lugar fuera del local (ej. Oficina) es parte de la misma existencia: solo dice dónde está la pieza. No cambia existencias ni lo que vende la caja.'}</p>
       <label className="campo"><span>Nombre del lugar</span><input value={nombre} onChange={e => setNombre(e.target.value)} placeholder="Ej. Oficina" /></label>
       <h3>Espacios</h3>
       <ul className="lista-espacios-fuera">
         {espacios.map((e, i) => {
           const n = piezasDe(e.id);
           return (
-            <li key={e.id ?? `nuevo-${i}`} className={`espacio-fuera-fila${esquina ? ' con-grupo' : ''}`}>
+            <li key={e.id ?? `nuevo-${i}`} className={`espacio-fuera-fila${conGrupo ? ' con-grupo' : ''}`}>
               <input value={e.nombre} onChange={x => cambiar(i, { nombre: x.target.value })} aria-label={`Nombre del espacio ${i + 1}`} placeholder="Ej. Caja 1, Estante A" />
               <select value={e.tipo} onChange={x => cambiar(i, { tipo: x.target.value as TipoEspacio })} aria-label={`Tipo del espacio ${i + 1}`}>
                 {tipos.map(t => <option key={t} value={t}>{NOMBRE_TIPO[t]}</option>)}
               </select>
-              {esquina && (
-                <select value={e.grupo ?? GRUPOS_ESQUINA[1]} onChange={x => cambiar(i, { grupo: x.target.value })} aria-label={`Grupo del espacio ${i + 1}`} disabled={!!e.id}>
+              {conGrupo && (
+                <select value={e.grupo ?? GRUPOS_ESQUINA[0]} onChange={x => cambiar(i, { grupo: x.target.value })} aria-label={`Grupo del espacio ${i + 1}`} disabled={!!e.id}>
                   {GRUPOS_ESQUINA.map(g => <option key={g} value={g}>{g}</option>)}
                 </select>
               )}
@@ -222,7 +223,7 @@ function EditorLugarFuera({ plano, perfil, lugar, onCerrar, onQuitado }: { plano
           );
         })}
       </ul>
-      <button type="button" className="btn mini" onClick={() => setEspacios(l => [...l, esquina ? { nombre: `Compartimento ${l.length + 1}`, tipo: 'compartimento', grupo: GRUPOS_ESQUINA[1] } : { nombre: `Caja ${l.length + 1}`, tipo: 'caja' }])}>+ Agregar espacio</button>
+      <button type="button" className="btn mini" onClick={() => setEspacios(l => [...l, conGrupo ? { nombre: `Compartimento ${l.length + 1}`, tipo: 'compartimento', grupo: GRUPOS_ESQUINA[0] } : esquina ? { nombre: `Busto ${l.length + 1}`, tipo: 'busto' } : { nombre: `Caja ${l.length + 1}`, tipo: 'caja' }])}>+ Agregar espacio</button>
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         {lugar && !esquina && <button type="button" className="btn peligro" disabled={enviando} onClick={async () => {
@@ -288,7 +289,7 @@ function DondeEsta({ productos, plano, onResaltar, onIr }: {
           {lugares.length ? lugares.map((l, i) => {
             const x = buscarEspacio(plano, l.espacio)!;
             const v = elegido.variantes.find(y => y.id === l.varianteId);
-            return <button key={i} className="chip-lugar" onClick={() => onIr(x.mueble.id, l.espacio)}>{x.mueble.nombre} › {x.espacio.nombre}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{l.n}</strong></button>;
+            return <button key={i} className="chip-lugar" onClick={() => onIr(x.mueble.id, l.espacio)}>{rutaEspacio(x.mueble, x.espacio)}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{l.n}</strong></button>;
           }) : <span className="muted small">{elegido.nombre} no está ubicada en ninguna vitrina todavía.</span>}
           <button className="btn mini" onClick={limpiar}>Limpiar</button>
         </div>
@@ -343,7 +344,9 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
     );
   };
   const piezas = piezasEnMueble(plano, mueble);
-  const conGrupos = mueble.espacios.some(e => e.grupo);
+  // Esquina de la caja (por grupo) y Repisa de bustos (un solo grupo sin título).
+  const conGrupos = mueble.espacios.some(e => e.grupo) || mueble.lugar === 'bustos';
+  const tituloGrupo = (g: string) => g || (mueble.espacios.some(e => e.grupo) ? 'Otros espacios' : null);
   return (
     <section className="interior" aria-label={mueble.nombre}>
       <div className="interior-cabeza">
@@ -360,8 +363,8 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
       {conGrupos ? (
         <div className="mueble-int grupos">
           {gruposDe(mueble).map(g => (
-            <section key={g.grupo} className="grupo-mueble" aria-label={g.grupo || 'Otros espacios'}>
-              <h3 className="grupo-titulo">{g.grupo || 'Otros espacios'} <span className="muted small">· {pz(g.espacios.reduce((s, e) => s + (plano.conteo[e.id] ?? 0), 0))}</span></h3>
+            <section key={g.grupo} className="grupo-mueble" aria-label={tituloGrupo(g.grupo) ?? mueble.nombre}>
+              {tituloGrupo(g.grupo) && <h3 className="grupo-titulo">{tituloGrupo(g.grupo)} <span className="muted small">· {pz(g.espacios.reduce((s, e) => s + (plano.conteo[e.id] ?? 0), 0))}</span></h3>}
               {filasDe({ ...mueble, espacios: g.espacios }).map(f => (
                 <div key={f.fila} className={`grupo-fila${f.espacios.every(e => e.tipo === 'busto') ? ' de-bustos' : ''}`} style={{ gridTemplateColumns: `repeat(${f.espacios.length}, minmax(0, 1fr))` }}>
                   {f.espacios.map(boton)}
@@ -669,7 +672,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       if (!prod) return { error: 'Ese artículo ya no está en el inventario.' };
       if (conEntrada && !x.entradaHecha) {
         // Piezas que llegaron: entran al inventario (con su permiso) y se ubican aquí.
-        const err = await moverStock(db, { productoId: prod.id, varianteId: x.varianteId, tipo: 'entrada', cambio: { sumar: x.cantidad }, nota: `Ubicadas en ${mueble.nombre} › ${espacio.nombre}` }, perfil, equipoActual());
+        const err = await moverStock(db, { productoId: prod.id, varianteId: x.varianteId, tipo: 'entrada', cambio: { sumar: x.cantidad }, nota: `Ubicadas en ${rutaEspacio(mueble, espacio)}` }, perfil, equipoActual());
         if (err) return { error: err };
       }
       const err = await moverPiezas(db, { productoId: prod.id, varianteId: x.varianteId, de: null, a: espacio.id, cantidad: x.cantidad, nombre: prod.nombre }, perfil, equipoActual());
@@ -784,7 +787,7 @@ function MoverArticulo({ plano, espacio, u, modo, producto, perfil, onCerrar, on
         setEnviando(false);
         if (err) return setError(err);
         const d = destino ? buscarEspacio(plano, destino) : null;
-        onListo(modo === 'mover' ? `${n} × ${nombre} se movieron a ${d?.mueble.nombre} › ${d?.espacio.nombre}.` : `${n} × ${nombre} se retiraron de ${espacio.nombre} (quedan sin ubicar; siguen en el inventario).`);
+        onListo(modo === 'mover' ? `${n} × ${nombre} se movieron a ${d ? rutaEspacio(d.mueble, d.espacio) : ''}.` : `${n} × ${nombre} se retiraron de ${espacio.nombre} (quedan sin ubicar; siguen en el inventario).`);
       }}>
       <p className="small">Aquí hay <strong>{aqui}</strong>. {modo === 'retirar' ? 'Retirar no las saca del inventario: quedan "sin ubicar" hasta ponerlas en otro lugar.' : ''}</p>
       <label className="campo"><span>Piezas</span><input type="number" min={1} max={aqui} inputMode="numeric" value={cantidad} onChange={e => setCantidad(e.target.value)} autoFocus /></label>
@@ -819,7 +822,7 @@ function VerArticulo({ producto: p, plano, onCerrar }: { producto: Producto; pla
           {lugares.flatMap(u => Object.entries(u.lugares).map(([e, n]) => {
             const x = buscarEspacio(plano, e);
             const v = p.variantes.find(y => y.id === u.varianteId);
-            return x ? <li key={`${u.varianteId}-${e}`}>{x.mueble.nombre} › {x.espacio.nombre}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{n}</strong></li> : null;
+            return x ? <li key={`${u.varianteId}-${e}`}>{rutaEspacio(x.mueble, x.espacio)}{v && etiquetaVariante(v) !== 'Única' ? ` · ${etiquetaVariante(v)}` : ''}: <strong>{n}</strong></li> : null;
           }))}
           {!lugares.some(u => Object.keys(u.lugares).length) && <li className="muted">No está ubicada en ninguna vitrina.</li>}
         </ul>
