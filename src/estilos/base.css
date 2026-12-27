@@ -2915,3 +2915,7 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 /* Rifa del mes en pestañas: en tablet, si no caben, se deslizan de lado. */
 .pestanas-rifa { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; margin: 4px 0 16px; padding-bottom: 4px; }
 .pestanas-rifa .nav-boton { flex: none; min-height: 44px; white-space: nowrap; }
+
+/* Mueble Morado viejo: separar lado izquierdo y derecho (solo Admin, modo editar). */
+.aviso-separar-lados { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; background: var(--mw-lilac-soft); border: 1px solid var(--mw-border); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.vista-separar { margin: 0 0 12px; padding-left: 18px; line-height: 1.7; }

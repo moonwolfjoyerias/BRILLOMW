@@ -7,7 +7,7 @@ import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, wh
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
-  COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
+  COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, separarLados, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
   type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
 import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasSinAlta, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
 import { claveCodigo, codigoSinAlta, ligarCodigo, varianteParaCodigo } from '../pagina/codigoSinAlta';
@@ -122,6 +122,15 @@ export async function editarPlano(db: Firestore, cambio: (p: Plano) => Plano | s
   } catch (e) {
     return mensaje(e);
   }
+}
+
+/**
+ * Mueble Morado viejo (sin lados): separa lado izquierdo y derecho. Solo Administración.
+ * La izquierda conserva los ids (y sus piezas); no toca existencias ni brilloUbicacionPiezas.
+ */
+export async function separarLadosMueble(db: Firestore, muebleId: string, perfil: PerfilUsuario, equipo: string, descripcion: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración puede separar los lados del mueble.';
+  return editarPlano(db, p => separarLados(p, muebleId), perfil, equipo, descripcion);
 }
 
 /**
