@@ -15,6 +15,12 @@ export interface RegistroActividad {
   /** Extras de BRILLO (la página los ignora; el origen también va en la descripción). */
   origen: 'brillo';
   equipo: string;
+  /**
+   * uid de Firebase Auth de la sesión que escribe: las reglas exigen que sea
+   * request.auth.uid. En la cuenta compartida NO se cambia por el de quien se
+   * identificó (ese va en usuarioId/usuarioNombre): no es un "campo de quién".
+   */
+  authUid: string;
 }
 
 export function nuevoRegistroActividad(
@@ -35,7 +41,8 @@ export function nuevoRegistroActividad(
     descripcion,
     fecha: ahora.toISOString(),
     origen: 'brillo',
-    equipo
+    equipo,
+    authUid: perfil.uid
   };
 }
 

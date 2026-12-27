@@ -121,7 +121,10 @@ export const COLECCIONES_DATOS: ColeccionRespaldo[] = [
   // Configuración y bitácora
   c('configuracion', 'configuración'),
   c('configuracionVersiones', 'versiones de configuración'),
-  c('auditoria', 'bitácora de actividad')
+  c('auditoria', 'bitácora de actividad'),
+  // Seguridad (las escribe el servidor; solo Admin las lee)
+  c('brilloAlertasSeguridad', 'alertas de seguridad'),
+  c('brilloArbolHistorial', 'historial del árbol de equipo')
 ];
 
 /** Fotos: solo con la casilla "Incluir fotos (más pesado)". */
