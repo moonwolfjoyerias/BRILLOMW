@@ -1,8 +1,8 @@
 // Actividad: la misma bitácora que la pestaña "Actividad" de la página
 // (`auditoria`), en vivo. Muestra quién hizo qué, cuándo y desde dónde
 // (página o BRILLO, PC o tablet).
-import { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query } from '../datos/firestore';
+import { useMemo, useState } from 'react';
+import { useBitacora } from '../pagina/useBitacora';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
 import {
@@ -11,26 +11,8 @@ import {
   MODULOS_VISIBLES_STAFF,
   ROLES_ACTIVIDAD,
   actividadVisible,
-  normalizarRegistro,
   type FiltrosActividad,
-  type RegistroLeido
 } from '../pagina/actividad';
-
-type Estado = { estado: 'cargando' } | { estado: 'error' } | { estado: 'listo'; registros: RegistroLeido[] };
-
-function useActividad(): Estado {
-  const [estado, setEstado] = useState<Estado>({ estado: 'cargando' });
-  useEffect(
-    () =>
-      onSnapshot(
-        query(collection(db, 'auditoria'), orderBy('fecha', 'desc'), limit(LIMITE_ACTIVIDAD)),
-        s => setEstado({ estado: 'listo', registros: s.docs.map(d => normalizarRegistro(d.id, d.data())) }),
-        () => setEstado({ estado: 'error' })
-      ),
-    []
-  );
-  return estado;
-}
 
 const fecha = (iso: string) => {
   const d = new Date(iso);
@@ -41,14 +23,15 @@ const fecha = (iso: string) => {
 const sinOrigen = (d: string) => d.replace(/ · desde BRILLO \((PC|Tablet)\)$/, '');
 
 export function Actividad({ perfil }: { perfil: PerfilUsuario }) {
-  const datos = useActividad();
+  const [cuantos, setCuantos] = useState(LIMITE_ACTIVIDAD);
+  const datos = useBitacora(db, cuantos);
   const [f, setF] = useState<FiltrosActividad>({ rol: '', modulo: '', origen: '', texto: '' });
   const registros = datos.estado === 'listo' ? datos.registros : [];
   const visibles = useMemo(() => actividadVisible(registros, perfil.rol, f), [registros, perfil.rol, f]);
   const set = (k: keyof FiltrosActividad, v: string) => setF(prev => ({ ...prev, [k]: v }));
   const modulos = Object.entries(MODULOS_ACTIVIDAD).filter(([k]) => perfil.rol !== 'staff' || MODULOS_VISIBLES_STAFF.includes(k));
   const roles = Object.entries(ROLES_ACTIVIDAD).filter(([k]) => perfil.rol === 'admin' || k !== 'admin');
-  const recortada = registros.length >= LIMITE_ACTIVIDAD;
+  const hayMas = datos.estado === 'listo' && datos.puedeHaberMas;
 
   return (
     <section className="actividad">
@@ -61,7 +44,7 @@ export function Actividad({ perfil }: { perfil: PerfilUsuario }) {
       {datos.estado === 'listo' && (
         <>
           <div className="filtros-deseos">
-            <input type="search" placeholder="Buscar persona o acción…" value={f.texto} onChange={e => set('texto', e.target.value)} aria-label="Buscar" />
+            <input type="search" placeholder="Buscar persona o texto (ej. Vitrina 4)…" value={f.texto} onChange={e => set('texto', e.target.value)} aria-label="Buscar" />
             <select value={f.rol} onChange={e => set('rol', e.target.value)} aria-label="Rol">
               <option value="">Todos los roles</option>
               {roles.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -78,7 +61,7 @@ export function Actividad({ perfil }: { perfil: PerfilUsuario }) {
           </div>
           <p className="muted small">
             {visibles.length} {visibles.length === 1 ? 'acción' : 'acciones'}
-            {recortada ? ` (de las últimas ${LIMITE_ACTIVIDAD})` : ''}
+            {hayMas ? ` (de las últimas ${registros.length} cargadas)` : ''}
           </p>
           {!visibles.length ? (
             <p className="muted vacio">Todavía no hay acciones registradas con estos filtros.</p>
@@ -103,6 +86,9 @@ export function Actividad({ perfil }: { perfil: PerfilUsuario }) {
                 </li>
               ))}
             </ul>
+          )}
+          {hayMas && (
+            <button type="button" className="btn ancho cargar-mas" onClick={() => setCuantos(n => n + LIMITE_ACTIVIDAD)}>Cargar más</button>
           )}
         </>
       )}

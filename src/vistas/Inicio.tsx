@@ -5,7 +5,8 @@ import { AvisoCajasSinCerrar } from './CajasSinCerrar';
 import { esCuentaCompartida } from '../sesion/actor';
 import { puede } from '../sesion/permisos';
 import { useEffect, useState } from 'react';
-import { collection, limit, onSnapshot, orderBy, query, where } from '../datos/firestore';
+import { collection, onSnapshot, query, where } from '../datos/firestore';
+import { useBitacora } from '../pagina/useBitacora';
 import { db } from '../firebase';
 import { type PerfilUsuario } from '../sesion/perfil';
 import type { Seccion } from './Principal';
@@ -20,7 +21,7 @@ import { cajasActivas, useCajas } from '../caja/cajas';
 import { useTurnosDelDia, useVentasDelDia } from '../caja/turnos';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { usePersonas } from '../pagina/persona';
-import { MODULOS_ACTIVIDAD, ROLES_ACTIVIDAD, normalizarRegistro, type RegistroLeido } from '../pagina/actividad';
+import { MODULOS_ACTIVIDAD, ROLES_ACTIVIDAD, type RegistroLeido } from '../pagina/actividad';
 import { periodoKeyDe, proximoPeriodoPago } from '../cuenta/nomina';
 import { useArbol } from '../arbol/fuente';
 import { comisionesDelMes, lideres, mesKey } from '../arbol/modelo';
@@ -237,16 +238,9 @@ function EventosSemana({ onIr }: { onIr: Ir }) {
 }
 
 function ActividadReciente({ onIr }: { onIr: Ir }) {
-  const [registros, setRegistros] = useState<RegistroLeido[] | null>(null);
-  useEffect(
-    () =>
-      onSnapshot(
-        query(collection(db, 'auditoria'), orderBy('fecha', 'desc'), limit(6)),
-        s => setRegistros(s.docs.map(d => normalizarRegistro(d.id, d.data()))),
-        () => setRegistros([])
-      ),
-    []
-  );
+  // Lo más reciente de verdad (fechaMs + fecha, ordenado aquí): ver useBitacora.
+  const b = useBitacora(db, 6);
+  const registros: RegistroLeido[] | null = b.estado === 'listo' ? b.registros.slice(0, 6) : b.estado === 'error' ? [] : null;
   return (
     <>
       <h3>Actividad reciente</h3>

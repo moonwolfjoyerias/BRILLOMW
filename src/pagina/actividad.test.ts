@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { actividadVisible, normalizarRegistro, type RegistroLeido } from './actividad';
 
 const r = (id: string, rol: string, modulo: string, origen?: string): RegistroLeido =>
-  ({ id, usuarioId: 'u', usuarioNombre: `Persona ${id}`, rol, modulo, accion: 'x', descripcion: `hizo ${id}`, fecha: '2026-10-13T10:00:00Z', ...(origen ? { origen } : {}) });
+  ({ id, usuarioId: 'u', usuarioNombre: `Persona ${id}`, rol, modulo, accion: 'x', descripcion: `hizo ${id}`, fecha: '2026-10-13T10:00:00Z', ms: Date.parse('2026-10-13T10:00:00Z'), ...(origen ? { origen } : {}) });
 const todos = [r('a', 'staff', 'catalogo', 'brillo'), r('b', 'admin', 'catalogo'), r('c', 'encargado', 'comisiones'), r('d', 'encargado', 'apartados')];
 const sin = { rol: '', modulo: '', origen: '', texto: '' };
 
@@ -20,6 +20,6 @@ describe('Actividad', () => {
     expect(actividadVisible(todos, 'admin', { ...sin, texto: 'HIZO C' }).map(x => x.id)).toEqual(['c']);
   });
   it('normaliza registros viejos sin origen', () => {
-    expect(normalizarRegistro('x', { rol: 'staff', fecha: 'f' })).toEqual({ id: 'x', usuarioId: '', usuarioNombre: '', rol: 'staff', modulo: '', accion: '', descripcion: '', fecha: 'f' });
+    expect(normalizarRegistro('x', { rol: 'staff', fecha: 'f' })).toEqual({ id: 'x', usuarioId: '', usuarioNombre: '', rol: 'staff', modulo: '', accion: '', descripcion: '', fecha: 'f', ms: 0 });
   });
 });
