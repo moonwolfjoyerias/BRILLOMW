@@ -8,8 +8,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { editarPlano, moverPiezas, ubicacionesDeProducto } from './acciones';
-import { COL_PLANO, COL_UBICACION, DOC_PLANO, agregarEsquinaCaja, buscarEspacio, idUbicacion, normalizarPlano, planoInicial, rutaEspacio } from './modelo';
+import { editarPlano, moverPiezas, ubicacionesDeProducto, leerPlanoCompleto } from './acciones';
+import { COL_PLANO, COL_UBICACION, DOC_PLANO, agregarEsquinaCaja, buscarEspacio, idUbicacion, planoInicial, rutaEspacio } from './modelo';
 import { iniciarRevision, registrarConteo, terminarMueble } from '../revision/acciones';
 import { normalizarRevision } from '../revision/modelo';
 
@@ -42,7 +42,8 @@ const admin = { uid: 'claude-uid-admin', usuario: 'admin.demo', nombre: 'Admin D
 const staff = { uid: 'claude-uid-staff', usuario: 'staff.demo', nombre: 'Staff Demo', rol: 'staff' } as PerfilUsuario;
 const COLLAR = { productoId: 'claude_prueba_collar', varianteId: 'u', codigo: 'MWBUS01', nombre: 'Collar Busto Demo', variante: '' };
 const ARETES = { productoId: 'claude_prueba_aretes_caja', varianteId: 'u', codigo: 'MWBUS02', nombre: 'Aretes Caja Demo', variante: '' };
-const leerPlano = async (db: Firestore) => normalizarPlano((await getDoc(doc(db, COL_PLANO, DOC_PLANO))).data())!;
+// Distribución + piezas por espacio (el conteo vive en brilloPlanoConteo/{mueble}).
+const leerPlano = async (db: Firestore) => (await leerPlanoCompleto(db))!;
 const lugares = async (db: Firestore, p: { productoId: string; varianteId: string }) => (await getDoc(doc(db, COL_UBICACION, idUbicacion(p.productoId, p.varianteId)))).data()?.lugares ?? {};
 const stock = async (db: Firestore, id: string) => (await getDoc(doc(db, 'productos', id))).data()!.variantes[0].stock;
 

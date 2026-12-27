@@ -7,8 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectFirestoreEmulator, collection, doc, getDoc, getDocs, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { moverPiezas, separarLadosMueble } from './acciones';
-import { COL_PLANO, COL_UBICACION, DOC_PLANO, FILA_ARRIBA, conLados, idUbicacion, normalizarPlano, planoInicial, type Espacio, type Plano } from './modelo';
+import { moverPiezas, separarLadosMueble, leerPlanoCompleto } from './acciones';
+import { COL_PLANO, COL_UBICACION, DOC_PLANO, FILA_ARRIBA, conLados, idUbicacion, planoInicial, type Espacio, type Plano } from './modelo';
 import { iniciarRevision, registrarConteo, terminarMueble } from '../revision/acciones';
 import { normalizarRevision } from '../revision/modelo';
 
@@ -40,7 +40,8 @@ const sembrar = (ruta: string, datos: object) => rest('PATCH', ruta, { fields: O
 const admin = { uid: 'claude-uid-admin', usuario: 'admin.demo', nombre: 'Admin Demo', rol: 'admin' } as PerfilUsuario;
 const staff = { uid: 'claude-uid-staff', usuario: 'staff.demo', nombre: 'Staff Demo', rol: 'staff' } as PerfilUsuario;
 const ANILLO = { productoId: 'claude_prueba_anillo_morado', varianteId: 'u', codigo: 'MWMOR01', nombre: 'Anillo Morado Demo', variante: '' };
-const leerPlano = async (db: Firestore) => normalizarPlano((await getDoc(doc(db, COL_PLANO, DOC_PLANO))).data())!;
+// Distribución + piezas por espacio (el conteo vive en brilloPlanoConteo/{mueble}).
+const leerPlano = async (db: Firestore) => (await leerPlanoCompleto(db))!;
 const lugares = async (db: Firestore) => (await getDoc(doc(db, COL_UBICACION, idUbicacion(ANILLO.productoId, 'u')))).data()?.lugares ?? {};
 const stock = async (db: Firestore) => (await getDoc(doc(db, 'productos', ANILLO.productoId))).data()!.variantes[0].stock;
 

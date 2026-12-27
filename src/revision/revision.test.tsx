@@ -99,7 +99,7 @@ describe('compensación por ventas', () => {
 });
 
 describe('ubicación al terminar la vitrina', () => {
-  it('lo contado queda en brilloUbicacionPiezas y plano.conteo (sin tocar existencias); se puede reabrir', async () => {
+  it('lo contado queda en brilloUbicacionPiezas y en el conteo del mueble (sin tocar existencias); se puede reabrir', async () => {
     // Antes había otra pieza ubicada en la charola 2 que ya no se encontró ahí.
     F.datos.set(`${COL_UBICACION}/p9__v1`, { productoId: 'p9', varianteId: 'v1', lugares: { [ch2]: 1, 'v5-ch1': 2 }, espacios: [ch2, 'v5-ch1'] });
     await registrarConteo(null as never, rev, pieza, ch1, { fijar: 2 }, v1.id, STAFF);
@@ -107,9 +107,11 @@ describe('ubicación al terminar la vitrina', () => {
     expect(await terminarMueble(null as never, rev, v1, STAFF, 'tienda')).toBeNull();
     expect(F.datos.get(`${COL_UBICACION}/p1__v6`)).toMatchObject({ lugares: { [ch1]: 2 }, espacios: [ch1] });
     expect(F.datos.get(`${COL_UBICACION}/p9__v1`)).toMatchObject({ lugares: { 'v5-ch1': 2 } });
-    const p = F.datos.get(`${COL_PLANO}/plano`) as never as { conteo: Record<string, number> };
-    expect(p.conteo[ch1]).toBe(2);
-    expect(p.conteo[ch2]).toBeUndefined();
+    // Las piezas por espacio van en el documento del mueble (brilloPlanoConteo/v1), no en el plano.
+    const c = F.datos.get(`brilloPlanoConteo/${v1.id}`) as never as { conteo: Record<string, number> };
+    expect(c.conteo[ch1]).toBe(2);
+    expect(c.conteo[ch2]).toBeUndefined();
+    expect((F.datos.get(`${COL_PLANO}/plano`) as never as { conteo?: Record<string, number> }).conteo?.[ch1]).toBeUndefined();
     expect((F.datos.get('productos/p1') as never as { variantes: { stock: number }[] }).variantes[0].stock).toBe(3);
     const r = F.datos.get(`${COL_REVISIONES}/${rev}`) as never as { muebles: Record<string, { estado: string }> };
     expect(r.muebles.v1.estado).toBe('terminada');
