@@ -360,6 +360,7 @@ export function registroBorrado(rutas: string[], a: Actor | null, db: F.Firestor
       accion: 'eliminar',
       descripcion: `Eliminó ${rutas.length === 1 ? rutas[0] : `${rutas.length} registros (${rutas.join(', ')})`} · ${textoCuentaCompartida(s.usuario)}`,
       fecha: ahora.toISOString(),
+      fechaMs: ahora.getTime(),
       origen: 'brillo',
       cuentaCompartida: s.usuario
     }
