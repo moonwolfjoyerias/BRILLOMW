@@ -83,10 +83,12 @@ describe.skipIf(!correr)('Recuperar ubicaciones desde la bitácora (emulador)', 
     const ch = (n: number) => v4.espacios.find(e => e.nombre === `Charola ${n}`)!.id;
     expect(rs.map(x => [x.espacioId, x.nombre, x.cantidad, x.productoId])).toEqual([
       [ch(2), 'Anillo Luna claude_prueba', 3, 'claude_prueba_luna'],
-      [ch(3), 'Arracadas Sol claude_prueba', 2, '']
+      [ch(3), 'Arracadas Sol claude_prueba', 2, ''],
+      ['', 'Anillo Luna claude_prueba', 3, 'claude_prueba_luna'] // Charola 77 ya no existe: Admin elige espacio
     ]);
+    expect(rs[2].rutaVieja).toBe('Vitrina 4 › Charola 77');
     expect(rs[1].candidatos).toEqual(['claude_prueba_sol_a', 'claude_prueba_sol_b']);
-    expect(r.espaciosQueNoExisten).toEqual([{ ruta: 'Vitrina 4 › Charola 77', piezas: 3 }]);
+    expect(r.espaciosQueNoExisten).toMatchObject([{ ruta: 'Vitrina 4 › Charola 77', piezas: 3 }]);
     expect(r.avisos).toHaveLength(1);
   });
 

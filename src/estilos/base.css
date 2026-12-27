@@ -3050,6 +3050,17 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .recuperar-cantidad { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { .recuperar-espacio li { grid-template-columns: minmax(0, 1fr) 40px auto; } .recuperar-espacio li > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
 
+/* Recuperar ubicaciones: total esperado vs. a ubicar; espacios que ya no existen. */
+.recuperar-totales { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 12px 14px; border-radius: 12px; background: #eef7f0; border: 1px solid #b9dcc2; margin: 8px 0; }
+.recuperar-totales.falta { background: #fff6e8; border-color: #f0cf96; }
+.recuperar-totales > div { display: flex; flex-direction: column; }
+.recuperar-totales strong { font-size: 1.35rem; color: #5E1A8A; }
+.recuperar-totales p { flex-basis: 100%; margin: 0; }
+.recuperar-espacio.vieja { border-left: 3px solid #CB924F; padding-left: 10px; }
+.recuperar-destino { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 6px; }
+.recuperar-destino select { min-height: 44px; min-width: 220px; }
+@media (max-width: 600px) { .recuperar-destino select { width: 100%; min-width: 0; } }
+
 /* "Otra talla o medida" en renglones de una sola variante. */
 .renglon-variante-unica { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .escaner-seguido-otra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
