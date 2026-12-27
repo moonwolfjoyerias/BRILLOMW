@@ -24,6 +24,7 @@ import {
 } from '../ubicaciones/modelo';
 import { deshacerVaciado, useRespaldosVaciado, borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
+import { RecuperarUbicaciones } from './RecuperarUbicaciones';
 import { PALABRA_QUITAR, espaciosFaltantes, problemaQuitar, type RespaldoVaciado } from '../ubicaciones/respaldoVaciado';
 import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
@@ -324,6 +325,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
   const [nombre, setNombre] = useState(mueble.nombre);
   const [borrar, setBorrar] = useState(false);
   const [separar, setSeparar] = useState(false);
+  const [recuperar, setRecuperar] = useState(false);
   useEffect(() => setNombre(mueble.nombre), [mueble.nombre]);
   const filas = filasDe(mueble);
   const tipoRepisa: TipoEspacio = mueble.tipo === 'mueble' ? 'compartimento' : 'charola';
@@ -376,6 +378,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
           </form>
         ) : <h2>{mueble.nombre}{ladoVisto ? ` · ${NOMBRE_LADO[ladoVisto].toLowerCase()}` : ''} <span className="muted small">· {pz(piezasVistas ?? piezas)}</span></h2>}
         <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
+        {perfil.rol === 'admin' && <button type="button" className="btn mini" onClick={() => setRecuperar(true)}>Recuperar ubicaciones desde la bitácora</button>}
       </div>
       {/* Plano viejo (antes de los dos lados): los dos lados abrían lo mismo. Solo Administración lo separa. */}
       {editar && perfil.rol === 'admin' && puedeSepararLados(mueble) && (
@@ -384,6 +387,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
           <button className="btn" onClick={() => setSeparar(true)}>Separar lado izquierdo y derecho</button>
         </div>
       )}
+      {recuperar && <RecuperarUbicaciones plano={plano} mueble={mueble} productos={[...porId.values()]} perfil={perfil} onCerrar={() => setRecuperar(false)} />}
       {separar && <SepararLados plano={plano} mueble={mueble} perfil={perfil} onCerrar={() => setSeparar(false)} />}
 
       {conGrupos ? (

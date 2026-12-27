@@ -3036,3 +3036,16 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .deshacer-quitados .btn, .lista-deshacer .btn { min-height: 44px; }
 .lista-deshacer li { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--mw-border); }
 .quitar-sin-ubicar input { text-transform: uppercase; }
+
+/* Vitrinas → Recuperar ubicaciones desde la bitácora (solo Admin) */
+.recuperar-fechas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-bottom: 10px; }
+.recuperar-fechas .btn { min-height: 44px; }
+.recuperar-avisos { margin: 6px 0 10px; padding: 8px 12px 8px 28px; border-radius: 10px; background: var(--mw-lilac-soft); border: 1px solid var(--mw-border); font-size: .9rem; }
+.recuperar-espacio { border-top: 1px solid var(--mw-border); padding: 8px 0; }
+.recuperar-espacio h4 { margin: 0 0 6px; }
+.recuperar-espacio ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.recuperar-espacio li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px) 48px auto; gap: 8px; align-items: center; }
+.recuperar-espacio li.falta { background: var(--mw-lilac-soft); border-radius: 8px; padding: 4px 6px; }
+.recuperar-espacio li select, .recuperar-espacio li .btn { min-height: 44px; }
+.recuperar-cantidad { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .recuperar-espacio li { grid-template-columns: minmax(0, 1fr) 40px auto; } .recuperar-espacio li > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
