@@ -7,8 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, setDoc, type Firestore } from 'firebase/firestore';
 import type { PerfilUsuario } from '../sesion/perfil';
-import { descartarDeMas, moverPiezas, sumarDeMas } from './acciones';
-import { COL_PLANO, COL_UBICACION, DOC_PLANO, idUbicacion, normalizarPlano, planoInicial } from './modelo';
+import { descartarDeMas, moverPiezas, sumarDeMas, leerPlanoCompleto } from './acciones';
+import { COL_PLANO, COL_UBICACION, DOC_PLANO, idUbicacion, planoInicial } from './modelo';
 import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, normalizarDeMas } from './deMas';
 import { COL_MOVIMIENTOS_STOCK } from '../stock/modelo';
 
@@ -40,7 +40,8 @@ const sembrar = (ruta: string, datos: object) => rest('PATCH', ruta, { fields: O
 const admin = { uid: 'claude-uid-admin', usuario: 'admin.demo', nombre: 'Admin Demo', rol: 'admin' } as PerfilUsuario;
 const staff = { uid: 'claude-uid-staff', usuario: 'staff.demo', nombre: 'Staff Demo', rol: 'staff' } as PerfilUsuario;
 const ANILLO = { productoId: 'claude_prueba_anillo_demas', varianteId: 'u', nombre: 'Anillo De Más Demo' };
-const leerPlano = async (db: Firestore) => normalizarPlano((await getDoc(doc(db, COL_PLANO, DOC_PLANO))).data())!;
+// Distribución + piezas por espacio (el conteo vive en brilloPlanoConteo/{mueble}).
+const leerPlano = async (db: Firestore) => (await leerPlanoCompleto(db))!;
 const lugares = async (db: Firestore) => (await getDoc(doc(db, COL_UBICACION, idUbicacion(ANILLO.productoId, 'u')))).data()?.lugares ?? {};
 const stock = async (db: Firestore) => (await getDoc(doc(db, 'productos', ANILLO.productoId))).data()!.variantes[0].stock;
 const deMas = async (db: Firestore) => (await getDocs(collection(db, COL_DE_MAS))).docs.map(d => normalizarDeMas(d.id, d.data())).sort((a, b) => a.en.localeCompare(b.en));

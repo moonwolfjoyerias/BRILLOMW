@@ -52,8 +52,16 @@ export interface Mueble {
 
 export interface Plano {
   muebles: Mueble[];
-  /** Piezas en cada espacio (se mantiene al colocar, mover y retirar). */
+  /**
+   * Piezas en cada espacio. En pantalla: lo combinado (usePlano). Leído en una
+   * transacción con normalizarPlano: solo el conteo VIEJO del plano (vacío si ya
+   * se repartió); lo de cada mueble vive en brilloPlanoConteo (ver conteo.ts).
+   */
   conteo: Record<string, number>;
+  /** El conteo viejo ya se pasó a brilloPlanoConteo (el plano solo guarda la distribución). */
+  conteoRepartido?: boolean;
+  /** Solo en pantalla: conteo viejo que todavía está en el plano (para "Pasar conteos a su lugar"). */
+  conteoViejo?: Record<string, number>;
   actualizadoEn?: string;
   actualizadoPor?: string;
 }
@@ -226,8 +234,9 @@ export function normalizarPlano(crudo: unknown): Plano | null {
       ...(e.grupo ? { grupo: String(e.grupo) } : {})
     }))
   }));
-  const conteo = (c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
-  return { muebles: muebles.map(conVidrios), conteo, actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
+  const repartido = c.conteoRepartido === true;
+  const conteo = (!repartido && c.conteo && typeof c.conteo === 'object' ? c.conteo : {}) as Record<string, number>;
+  return { muebles: muebles.map(conVidrios), conteo, ...(repartido ? { conteoRepartido: true } : {}), actualizadoEn: c.actualizadoEn as string | undefined, actualizadoPor: c.actualizadoPor as string | undefined };
 }
 
 // ---------- Lugares fuera del local (Oficina, Bodega…) ----------

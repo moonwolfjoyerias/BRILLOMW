@@ -51,6 +51,7 @@ export const COLECCIONES_DATOS: ColeccionRespaldo[] = [
   c('brilloPromocionUsos', 'usos de promociones'),
   c('brilloUbicacionPiezas', 'ubicación de piezas'),
   c('brilloPlanoTienda', 'plano de la tienda'),
+  c('brilloPlanoConteo', 'piezas por espacio de cada mueble'),
   c('brilloRespaldosProductos', 'respaldos de productos'),
   c('brilloRevisionesInventario', 'revisiones de inventario', { sub: ['conteos', 'ajustes'] }),
   c('brilloConfig', 'configuración de BRILLO'),

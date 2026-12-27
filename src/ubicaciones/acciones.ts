@@ -1,9 +1,12 @@
 // Lectura y escritura del inventario visual (ver modelo.ts). Todo en
-// transacciones: el plano (conteo por espacio) y la ubicación de la pieza se
-// actualizan juntos, y la existencia se lee del producto real.
-import { useEffect, useState } from 'react';
+// transacciones: el conteo por espacio (brilloPlanoConteo/{mueble}, ver
+// conteo.ts) y la ubicación de la pieza se actualizan juntos, y la existencia se
+// lee del producto real. El plano (distribución) solo se LEE al mover piezas:
+// solo "Editar distribución" lo escribe, así que ya no choca con los demás.
+import { useEffect, useMemo, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
+import { COL_CONTEO, CambiosConteo, combinarConteo, mueblesDe, normalizarConteo, repartirConteo, type ConteoPorMueble } from './conteo';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
@@ -21,16 +24,41 @@ import { anotarMovimiento, moverStock } from '../stock/acciones';
 class ErrorUbicacion extends Error {}
 const ref = (db: Firestore) => doc(db, COL_PLANO, DOC_PLANO);
 
+export const MENSAJE_CHOQUE = 'Mucha gente está guardando al mismo tiempo. Espera unos segundos y vuelve a intentar.';
+/** ¿La transacción falló porque otro aparato guardó lo mismo al mismo tiempo? */
+export const esChoque = (e: unknown) => e instanceof FirebaseError && (e.code === 'aborted' || e.code === 'failed-precondition');
+
 function mensaje(e: unknown): string {
   if (e instanceof ErrorUbicacion) return e.message;
   if (e instanceof FirebaseError && e.code === 'permission-denied') return 'Firebase rechazó el cambio: tu cuenta no tiene permiso.';
+  if (esChoque(e)) return MENSAJE_CHOQUE;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sin conexión a internet. Para guardar se necesita conexión.';
   return 'No se pudo guardar. Inténtalo de nuevo.';
 }
 
-/** El plano en vivo. La primera vez se crea con el local como el diagrama. */
+const refConteo = (db: Firestore, muebleId: string) => doc(db, COL_CONTEO, muebleId);
+
+/**
+ * En una transacción: lee el conteo de los muebles de esos espacios (solo esos).
+ * `plano` es el leído en la misma transacción (su conteo = el viejo, si queda).
+ */
+export async function leerConteoTx(tx: Transaction, db: Firestore, plano: Plano, espacioIds: (string | null | undefined)[]): Promise<CambiosConteo> {
+  const ms = mueblesDe(plano, espacioIds);
+  const snaps = await Promise.all(ms.map(m => tx.get(refConteo(db, m))));
+  return new CambiosConteo(plano, plano.conteo, new Map(ms.map((m, i) => [m, normalizarConteo(snaps[i].exists() ? snaps[i].data() : null)])));
+}
+/** Escribe solo los muebles que cambiaron. */
+export function escribirConteoTx(tx: Transaction, db: Firestore, c: CambiosConteo, en = new Date().toISOString()) {
+  for (const w of c.escrituras()) tx.set(refConteo(db, w.muebleId), { conteo: w.conteo, actualizadoEn: en });
+}
+
+/** El plano en vivo (distribución + piezas por espacio). La primera vez se crea con el local como el diagrama. */
 export function usePlano(db: Firestore): Plano | null | 'error' {
-  const [plano, setPlano] = useState<Plano | null | 'error'>(null);
+  const [base, setPlano] = useState<Plano | null | 'error'>(null);
+  const [porMueble, setPorMueble] = useState<ConteoPorMueble | null>(null);
+  useEffect(() => onSnapshot(collection(db, COL_CONTEO),
+    s => setPorMueble(Object.fromEntries(s.docs.map(d => [d.id, normalizarConteo(d.data())]))),
+    () => setPorMueble({})), [db]);
   useEffect(() => onSnapshot(ref(db), s => {
     const p = s.exists() ? normalizarPlano(s.data()) : null;
     if (p) setPlano(p);
@@ -42,7 +70,11 @@ export function usePlano(db: Firestore): Plano | null | 'error' {
       }).catch(() => setPlano('error'));
     }
   }, () => setPlano('error')), [db]);
-  return plano;
+  return useMemo(() => {
+    if (!base || base === 'error' || !porMueble) return base === 'error' ? 'error' : null;
+    const viejo = base.conteo;
+    return { ...base, conteo: combinarConteo(viejo, porMueble), ...(Object.keys(viejo).length ? { conteoViejo: viejo } : {}) };
+  }, [base, porMueble]);
 }
 
 /** Espacios (de la lista) que tienen piezas según las ubicaciones. */
@@ -107,15 +139,73 @@ export async function ubicacionesDeProducto(db: Firestore, productoId: string): 
 /** Cambia el plano (nombres, espacios, muebles) con una función pura. */
 export async function editarPlano(db: Firestore, cambio: (p: Plano) => Plano | string, perfil: PerfilUsuario, equipo: string, descripcion: string): Promise<string | null> {
   try {
+    // Las piezas por espacio (para "¿tiene piezas?") se leen antes, fuera de la
+    // transacción: así editar la distribución no choca con quien mueve piezas.
+    const porMueble = Object.fromEntries((await getDocs(collection(db, COL_CONTEO))).docs.map(d => [d.id, normalizarConteo(d.data())]));
     await runTransaction(db, async tx => {
       const s = await tx.get(ref(db));
       const actual = s.exists() ? normalizarPlano(s.data()) : planoInicial();
       if (!actual) throw new ErrorUbicacion('El plano no se pudo leer.');
-      const nuevo = cambio(actual);
+      const viejo = actual.conteo;
+      const nuevo = cambio({ ...actual, conteo: combinarConteo(viejo, porMueble) });
       if (typeof nuevo === 'string') throw new ErrorUbicacion(nuevo);
       const ahora = new Date();
-      tx.set(ref(db), { ...nuevo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+      // Solo la distribución: el conteo viejo (si queda) se guarda tal cual.
+      const { conteoViejo: _v, ...dist } = nuevo;
+      tx.set(ref(db), { ...dist, conteo: viejo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'editar_plano', conOrigen(`Inventario visual: ${descripcion}`, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** El plano una vez (fuera de pantalla): distribución + piezas por espacio combinadas, como usePlano. */
+export async function leerPlanoCompleto(db: Firestore): Promise<Plano | null> {
+  const [s, c] = [await getDoc(ref(db)), await getDocs(collection(db, COL_CONTEO))];
+  const plano = s.exists() ? normalizarPlano(s.data()) : null;
+  if (!plano) return null;
+  const viejo = plano.conteo;
+  return { ...plano, conteo: combinarConteo(viejo, Object.fromEntries(c.docs.map(d => [d.id, normalizarConteo(d.data())]))), ...(Object.keys(viejo).length ? { conteoViejo: viejo } : {}) };
+}
+
+/** Vista previa de "Pasar conteos a su lugar" (solo lectura). */
+export async function vistaPreviaReparto(db: Firestore): Promise<ReturnType<typeof repartirConteo> | string> {
+  try {
+    const [s, c] = [await getDoc(ref(db)), await getDocs(collection(db, COL_CONTEO))];
+    const plano = s.exists() ? normalizarPlano(s.data()) : null;
+    if (!plano) return 'El plano no se pudo leer.';
+    return repartirConteo(plano, plano.conteo, Object.fromEntries(c.docs.map(d => [d.id, normalizarConteo(d.data())])));
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/**
+ * "Pasar conteos a su lugar" (solo Administración): el conteo viejo del plano
+ * pasa a brilloPlanoConteo/{mueble} (sumado a lo que ya había), y el plano queda
+ * solo con la distribución. Si los totales no salen iguales, no se guarda nada.
+ * El conteo viejo se guarda aparte en el plano (conteoAntesDeRepartir) como respaldo.
+ */
+export async function repartirConteoPlano(db: Firestore, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración pasa los conteos a su lugar.';
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(ref(db));
+      const plano = s.exists() ? normalizarPlano(s.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      if (plano.conteoRepartido) throw new ErrorUbicacion('Los conteos ya están en su lugar.');
+      const snaps = await Promise.all(plano.muebles.map(m => tx.get(refConteo(db, m.id))));
+      const porMueble: ConteoPorMueble = {};
+      plano.muebles.forEach((m, i) => { if (snaps[i].exists()) porMueble[m.id] = normalizarConteo(snaps[i].data()); });
+      const r = repartirConteo(plano, plano.conteo, porMueble);
+      if (r.antes !== r.despues) throw new ErrorUbicacion(`Los totales no cuadran (${r.antes} antes, ${r.despues} después): no se guardó nada.`);
+      const ahora = new Date().toISOString();
+      for (const w of r.escrituras) tx.set(refConteo(db, w.muebleId), { conteo: w.conteo, actualizadoEn: ahora });
+      tx.set(ref(db), { ...s.data(), conteo: {}, conteoRepartido: true, conteoAntesDeRepartir: plano.conteo, conteoRepartidoEn: ahora, conteoRepartidoPor: perfil.nombre });
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'repartir_conteo_plano', conOrigen(`Inventario visual: los conteos por espacio pasaron a cada mueble (${r.despues} piezas, ${r.escrituras.length} muebles${r.huerfanas.length ? `; ${r.huerfanas.reduce((x, h) => x + h.n, 0)} en espacios que ya no existen se quedan solo en el respaldo` : ''})`, equipo), equipo);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;
@@ -158,27 +248,28 @@ export async function moverPiezas(
       if (!variante) throw new ErrorUbicacion('Esa variante ya no existe.');
       const existencia = Math.max(0, Number(variante.stock) || 0);
       let u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: d.productoId, varianteId: d.varianteId, lugares: {}, espacios: [] };
-      const conteo = { ...plano.conteo };
+      if (d.de && !buscarEspacio(plano, d.de)) throw new ErrorUbicacion('El lugar de origen ya no existe.');
+      if (d.a && !buscarEspacio(plano, d.a)) throw new ErrorUbicacion('Ese lugar ya no existe.');
+      // Solo los muebles de origen y destino (no el plano).
+      const conteo = await leerConteoTx(tx, db, plano, [d.de, d.a]);
       if (d.de) {
-        if (!buscarEspacio(plano, d.de)) throw new ErrorUbicacion('El lugar de origen ya no existe.');
         const r = cambiarLugar(u, d.de, -d.cantidad, existencia);
         if (!r.ok) throw new ErrorUbicacion(r.error);
         u = { ...u, lugares: r.lugares };
-        conteo[d.de] = Math.max(0, (conteo[d.de] ?? 0) - d.cantidad);
+        conteo.sumar(d.de, -d.cantidad);
       }
       // Solo al colocar desde "sin ubicar" puede pasar de la existencia (mover no cambia el total).
       const exceso = d.a && !d.de ? excesoAlUbicar(existencia, totalUbicado(u), d.cantidad) : 0;
       if (d.a) {
-        if (!buscarEspacio(plano, d.a)) throw new ErrorUbicacion('Ese lugar ya no existe.');
         // Mover (de → a) no cambia el total: nunca se bloquea por la existencia.
         const r = cambiarLugar(u, d.a, d.cantidad, d.de || exceso > 0 ? totalUbicado(u) + d.cantidad : existencia);
         if (!r.ok) throw new ErrorUbicacion(r.error);
         u = { ...u, lugares: r.lugares };
-        conteo[d.a] = (conteo[d.a] ?? 0) + d.cantidad;
+        conteo.sumar(d.a, d.cantidad);
       }
       const ahora = new Date();
       tx.set(refU, { ...u, espacios: Object.keys(u.lugares), actualizadoEn: ahora.toISOString() });
-      tx.set(ref(db), { ...plano, conteo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+      escribirConteoTx(tx, db, conteo, ahora.toISOString());
       const nombreDe = (id: string | null) => {
         if (!id) return 'sin ubicar';
         const x = buscarEspacio(plano, id)!;
@@ -219,7 +310,8 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
         const s = await tx.get(doc(db, COL_UBICACION, id));
         if (s.exists()) actuales.set(id, s.data() as UbicacionPieza);
       }
-      const conteo = { ...plano.conteo };
+      const conteo = await leerConteoTx(tx, db, plano, [...espacioIds.filter(e => buscarEspacio(plano, e)), destino]);
+      const tiene = (e: string) => !!buscarEspacio(plano, e);
       let movidas = 0;
       actuales.forEach((u, id) => {
         const lugares = { ...u.lugares };
@@ -227,13 +319,13 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
           const n = Number(lugares[e]) || 0;
           if (!n) continue;
           delete lugares[e];
-          conteo[e] = 0;
-          if (destino) { lugares[destino] = (Number(lugares[destino]) || 0) + n; conteo[destino] = (conteo[destino] ?? 0) + n; }
+          if (tiene(e)) conteo.fijar(e, 0);
+          if (destino) { lugares[destino] = (Number(lugares[destino]) || 0) + n; conteo.sumar(destino, n); }
           movidas += n;
         }
         tx.set(doc(db, COL_UBICACION, id), { ...u, lugares, espacios: Object.keys(lugares), actualizadoEn: new Date().toISOString() });
       });
-      tx.set(ref(db), { ...plano, conteo, actualizadoEn: new Date().toISOString(), actualizadoPor: perfil.nombre });
+      escribirConteoTx(tx, db, conteo);
       const dest = destino ? buscarEspacio(plano, destino) : null;
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'reasignar_ubicacion', conOrigen(`${movidas} pieza(s) pasaron a ${dest ? rutaEspacio(dest.mueble, dest.espacio) : 'sin ubicar'} antes de quitar un espacio`, equipo), equipo);
       tx.set(doc(db, 'auditoria', reg.id), reg);
@@ -300,6 +392,7 @@ export async function guardarConteoEnEspacios(
         const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
         if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
         const docs = await Promise.all(parte.map(id => tx.get(doc(db, COL_UBICACION, id))));
+        const conteo = ultima ? await leerConteoTx(tx, db, plano, espacioIds.filter(e => buscarEspacio(plano, e))) : null;
         const ahora = new Date();
         parte.forEach((id, k) => {
           const actual = docs[k].exists() ? (docs[k].data() as UbicacionPieza) : null;
@@ -308,10 +401,9 @@ export async function guardarConteoEnEspacios(
           const lugares = reemplazarLugares(actual?.lugares, espacioIds, nueva?.porEspacio ?? {});
           tx.set(doc(db, COL_UBICACION, id), { productoId: actual?.productoId ?? nueva?.productoId ?? productoId, varianteId: actual?.varianteId ?? nueva?.varianteId ?? varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: ahora.toISOString() });
         });
-        if (ultima) {
-          const conteo = { ...plano.conteo };
-          espacioIds.forEach(e => { conteo[e] = piezas.reduce((s, p) => s + (p.porEspacio[e] ?? 0), 0); if (!conteo[e]) delete conteo[e]; });
-          tx.set(ref(db), { ...plano, conteo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+        if (ultima && conteo) {
+          espacioIds.filter(e => buscarEspacio(plano, e)).forEach(e => conteo.fijar(e, piezas.reduce((s, p) => s + (p.porEspacio[e] ?? 0), 0)));
+          escribirConteoTx(tx, db, conteo, ahora.toISOString());
           const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_por_revision', conOrigen(`Inventario visual: ${descripcion}`, equipo), equipo, ahora);
           tx.set(doc(db, 'auditoria', reg.id), reg);
         }
@@ -392,9 +484,11 @@ export async function descartarDeMas(db: Firestore, id: string, motivo: string, 
       const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: d.productoId, varianteId: d.varianteId, lugares: {}, espacios: [] };
       const r = cambiarLugar(u, d.espacioId, -d.cantidad, 0);
       if (!r.ok) throw new ErrorUbicacion(`${r.error} Ya se movieron de ${d.lugar}: retíralas desde donde estén.`);
+      const conteo = await leerConteoTx(tx, db, plano, [buscarEspacio(plano, d.espacioId) ? d.espacioId : null]);
       const ahora = new Date();
       tx.set(refU, { ...u, lugares: r.lugares, espacios: Object.keys(r.lugares), actualizadoEn: ahora.toISOString() });
-      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: Math.max(0, (plano.conteo[d.espacioId] ?? 0) - d.cantidad) }, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+      if (buscarEspacio(plano, d.espacioId)) conteo.sumar(d.espacioId, -d.cantidad);
+      escribirConteoTx(tx, db, conteo, ahora.toISOString());
       tx.update(refD, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: ahora.toISOString(), motivo: motivo.trim() });
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'descartar_ubicadas_de_mas', conOrigen(`Ubicadas de más: ${d.cantidad} × ${d.nombre} se quitaron de ${d.lugar} (la existencia no cambia). Motivo: ${motivo.trim()}. Las ubicó ${d.por}.`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
@@ -490,6 +584,7 @@ export async function resolverTallaVitrina(db: Firestore, id: string, accion: Re
       const datos = sp.data() as Record<string, unknown>;
       const producto = normalizarProducto(d.productoId, datos);
       const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: d.productoId, varianteId, lugares: {}, espacios: [] };
+      const conteo = await leerConteoTx(tx, db, plano, [d.espacioId]);
       // ---- solo escrituras a partir de aquí
       let etiqueta: string;
       let exceso = 0;
@@ -511,7 +606,8 @@ export async function resolverTallaVitrina(db: Firestore, id: string, accion: Re
       }
       const lugares = { ...u.lugares, [d.espacioId]: (Number(u.lugares?.[d.espacioId]) || 0) + d.cantidad };
       tx.set(refU, { ...u, productoId: d.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
-      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: (plano.conteo[d.espacioId] ?? 0) + d.cantidad }, actualizadoEn: en, actualizadoPor: perfil.nombre });
+      conteo.sumar(d.espacioId, d.cantidad);
+      escribirConteoTx(tx, db, conteo, en);
       if (exceso > 0) {
         const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente' };
         tx.set(doc(collection(db, COL_DE_MAS)), deMas);
@@ -606,6 +702,7 @@ export async function resolverSinAltaVitrina(db: Firestore, id: string, accion: 
       const su = await tx.get(refU);
       const partes = cambioCodigo ? await partesResumenTx(tx, db) : null;
       const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: accion.productoId, varianteId, lugares: {}, espacios: [] };
+      const conteo = await leerConteoTx(tx, db, plano, [d.espacioId]);
       // ---- solo escrituras a partir de aquí
       if (cambioCodigo) {
         const nuevo = { ...cambioCodigo, ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · código ligado en Vitrinas` } };
@@ -615,7 +712,8 @@ export async function resolverSinAltaVitrina(db: Firestore, id: string, accion: 
       const exceso = excesoAlUbicar(Math.max(0, Number(v.stock) || 0), totalUbicado(u), d.cantidad);
       const lugares = { ...u.lugares, [d.espacioId]: (Number(u.lugares?.[d.espacioId]) || 0) + d.cantidad };
       tx.set(refU, { ...u, productoId: accion.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
-      tx.set(ref(db), { ...plano, conteo: { ...plano.conteo, [d.espacioId]: (plano.conteo[d.espacioId] ?? 0) + d.cantidad }, actualizadoEn: en, actualizadoPor: perfil.nombre });
+      conteo.sumar(d.espacioId, d.cantidad);
+      escribirConteoTx(tx, db, conteo, en);
       if (exceso > 0) {
         const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: accion.productoId, varianteId, nombre: producto.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente' };
         tx.set(doc(collection(db, COL_DE_MAS)), deMas);
