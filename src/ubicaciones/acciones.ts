@@ -10,7 +10,7 @@ import { COL_CONTEO, CambiosConteo, combinarConteo, mueblesDe, normalizarConteo,
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
-  COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, separarLados, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
+  COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, limpiarPlano, sinIndefinidos, separarLados, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
   type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
 import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasSinAlta, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
 import { claveCodigo, codigoSinAlta, ligarCodigo, varianteParaCodigo } from '../pagina/codigoSinAlta';
@@ -24,14 +24,20 @@ import { anotarMovimiento, moverStock } from '../stock/acciones';
 class ErrorUbicacion extends Error {}
 const ref = (db: Firestore) => doc(db, COL_PLANO, DOC_PLANO);
 
+export const MENSAJE_DATO_INVALIDO = 'Hay un dato inválido en el plano; avísale a Administración.';
 export const MENSAJE_CHOQUE = 'Mucha gente está guardando al mismo tiempo. Espera unos segundos y vuelve a intentar.';
 /** ¿La transacción falló porque otro aparato guardó lo mismo al mismo tiempo? */
 export const esChoque = (e: unknown) => e instanceof FirebaseError && (e.code === 'aborted' || e.code === 'failed-precondition');
 
-function mensaje(e: unknown): string {
+export function mensaje(e: unknown): string {
   if (e instanceof ErrorUbicacion) return e.message;
   if (e instanceof FirebaseError && e.code === 'permission-denied') return 'Firebase rechazó el cambio: tu cuenta no tiene permiso.';
   if (esChoque(e)) return MENSAJE_CHOQUE;
+  if (e instanceof FirebaseError && e.code === 'invalid-argument') {
+    // Para diagnosticar: el error completo (qué campo rechazó Firestore).
+    console.error('Inventario visual: Firestore rechazó un dato del plano', e);
+    return MENSAJE_DATO_INVALIDO;
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sin conexión a internet. Para guardar se necesita conexión.';
   return 'No se pudo guardar. Inténtalo de nuevo.';
 }
@@ -49,7 +55,7 @@ export async function leerConteoTx(tx: Transaction, db: Firestore, plano: Plano,
 }
 /** Escribe solo los muebles que cambiaron. */
 export function escribirConteoTx(tx: Transaction, db: Firestore, c: CambiosConteo, en = new Date().toISOString()) {
-  for (const w of c.escrituras()) tx.set(refConteo(db, w.muebleId), { conteo: w.conteo, actualizadoEn: en });
+  for (const w of c.escrituras()) tx.set(refConteo(db, w.muebleId), sinIndefinidos({ conteo: w.conteo, actualizadoEn: en }));
 }
 
 /** El plano en vivo (distribución + piezas por espacio). La primera vez se crea con el local como el diagrama. */
@@ -66,7 +72,7 @@ export function usePlano(db: Firestore): Plano | null | 'error' {
       // No existe: se crea una sola vez (si dos equipos llegan a la vez, la transacción decide).
       void runTransaction(db, async tx => {
         const actual = await tx.get(ref(db));
-        if (!actual.exists()) tx.set(ref(db), { ...planoInicial(), actualizadoEn: new Date().toISOString(), actualizadoPor: 'BRILLO' });
+        if (!actual.exists()) tx.set(ref(db), limpiarPlano({ ...planoInicial(), actualizadoEn: new Date().toISOString(), actualizadoPor: 'BRILLO' }));
       }).catch(() => setPlano('error'));
     }
   }, () => setPlano('error')), [db]);
@@ -152,7 +158,7 @@ export async function editarPlano(db: Firestore, cambio: (p: Plano) => Plano | s
       const ahora = new Date();
       // Solo la distribución: el conteo viejo (si queda) se guarda tal cual.
       const { conteoViejo: _v, ...dist } = nuevo;
-      tx.set(ref(db), { ...dist, conteo: viejo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre });
+      tx.set(ref(db), limpiarPlano({ ...dist, conteo: viejo, actualizadoEn: ahora.toISOString(), actualizadoPor: perfil.nombre }));
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'editar_plano', conOrigen(`Inventario visual: ${descripcion}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
@@ -204,7 +210,7 @@ export async function repartirConteoPlano(db: Firestore, perfil: PerfilUsuario, 
       if (r.antes !== r.despues) throw new ErrorUbicacion(`Los totales no cuadran (${r.antes} antes, ${r.despues} después): no se guardó nada.`);
       const ahora = new Date().toISOString();
       for (const w of r.escrituras) tx.set(refConteo(db, w.muebleId), { conteo: w.conteo, actualizadoEn: ahora });
-      tx.set(ref(db), { ...s.data(), conteo: {}, conteoRepartido: true, conteoAntesDeRepartir: plano.conteo, conteoRepartidoEn: ahora, conteoRepartidoPor: perfil.nombre });
+      tx.set(ref(db), limpiarPlano({ ...s.data(), conteo: {}, conteoRepartido: true, conteoAntesDeRepartir: plano.conteo, conteoRepartidoEn: ahora, conteoRepartidoPor: perfil.nombre }));
       const reg = nuevoRegistroActividad(perfil, 'inventario', 'repartir_conteo_plano', conOrigen(`Inventario visual: los conteos por espacio pasaron a cada mueble (${r.despues} piezas, ${r.escrituras.length} muebles${r.huerfanas.length ? `; ${r.huerfanas.reduce((x, h) => x + h.n, 0)} en espacios que ya no existen se quedan solo en el respaldo` : ''})`, equipo), equipo);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
