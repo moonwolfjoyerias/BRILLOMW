@@ -22,8 +22,9 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, puedeSepararLados, resumenSepararLados, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { deshacerVaciado, useRespaldosVaciado, borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
+import { PALABRA_QUITAR, espaciosFaltantes, problemaQuitar, type RespaldoVaciado } from '../ubicaciones/respaldoVaciado';
 import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
 import { codigoSinAlta, pareceCodigo, textoSinAlta } from '../pagina/codigoSinAlta';
@@ -52,12 +53,14 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
   const [lado, setLado] = useState<Lado | null>(null);
   const [espacioId, setEspacioId] = useState<string | null>(null);
   const [eligiendo, setEligiendo] = useState<string | null>(null);
-  const [editar, setEditar] = useState(false);
+  const [editarElegido, setEditar] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const [resaltar, setResaltar] = useState<{ muebles: Set<string>; espacios: Set<string> } | null>(null);
   /** Editor de un lugar fuera del local: 'nuevo' o el id del lugar. */
   const [lugarFuera, setLugarFuera] = useState<string | null>(null);
   const esAdmin = perfil.rol === 'admin';
+  // "Editar distribución" (quitar/agregar muebles, espacios, repisas, renombrar): solo Administración.
+  const editar = esAdmin && editarElegido;
 
   if (plano === 'error') return <p className="error">No se pudo abrir el plano del local. Revisa la conexión.</p>;
   if (!plano) return <p className="muted">Cargando el plano del local…</p>;
@@ -83,7 +86,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
           {mueble && <><span aria-hidden="true">›</span><button className="miga" onClick={() => setEspacioId(null)} disabled={!ubic}>{mueble.nombre}{ladoVisto ? ` · ${NOMBRE_LADO[ladoVisto].toLowerCase()}` : ''}</button></>}
           {ubic && <><span aria-hidden="true">›</span><span className="miga actual">{ubic.espacio.nombre}</span></>}
         </nav>
-        <label className="check interruptor-editar"><input type="checkbox" checked={editar} onChange={e => setEditar(e.target.checked)} /> Editar distribución</label>
+        {esAdmin && <label className="check interruptor-editar"><input type="checkbox" checked={editar} onChange={e => setEditar(e.target.checked)} /> Editar distribución</label>}
       </div>
       {aviso && <p className="error" role="alert">{aviso}</p>}
 
@@ -97,6 +100,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
               return { ...p, muebles: [...p.muebles, { id, nombre: `Vitrina ${n}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(id) }] };
             }, 'vitrina nueva')} />
           {esAdmin && plano.conteoViejo && <PasarConteos perfil={perfil} />}
+          {esAdmin && <DeshacerQuitados plano={plano} perfil={perfil} />}
           {esAdmin && !tieneEsquinaCaja(plano) && (
             <div className="aviso-esquina">
               <span className="small">Este plano todavía no tiene la Esquina de la caja (muebles junto y bajo la caja) o la Repisa de bustos.</span>
@@ -567,7 +571,8 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
   const listo = (msg: string) => { setDestello(msg); setTimeout(() => setDestello(null), 2600); };
   // Lugar fuera del local: solo Admin cambia sus espacios, y solo se quita uno vacío.
   const fuera = seEditaComoLugar(mueble);
-  const puedeEditarDatos = !fuera || perfil.rol === 'admin';
+  // Renombrar o cambiar el tipo de un espacio: solo Administración.
+  const puedeEditarDatos = perfil.rol === 'admin';
   const conPiezas = n > 0 || (piezas?.length ?? 0) > 0;
 
   return (
@@ -608,7 +613,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
         </ul>
       )}
       <div className="panel-pie">
-        {!fuera ? <button className="btn mini peligro" onClick={() => setBorrar(true)}>Quitar este espacio</button>
+        {!fuera ? perfil.rol === 'admin' && <button className="btn mini peligro" onClick={() => setBorrar(true)}>Quitar este espacio</button>
           : perfil.rol === 'admin' && (conPiezas
             ? <span className="muted small">Para quitar {espacio.nombre}, primero mueve sus piezas a otro lugar.</span>
             : <button className="btn mini peligro" onClick={() => {
@@ -1126,15 +1131,18 @@ function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: 
 }) {
   const n = quitar.reduce((s, id) => s + (plano.conteo[id] ?? 0), 0);
   const [destino, setDestino] = useState('');
+  const [confirmacion, setConfirmacion] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const problema = problemaQuitar(n, destino, confirmacion);
   return (
     <MarcoModal titulo={titulo} onCerrar={onCerrar} enviando={enviando}
       onEnviar={async e => {
         e.preventDefault();
+        if (problema) return setError(problema);
         setEnviando(true); setError(null);
         if (n > 0) {
-          const err = await vaciarEspacios(db, quitar, destino || null, perfil, equipoActual());
+          const err = await vaciarEspacios(db, quitar, destino || null, perfil, equipoActual(), `antes de ${titulo.toLowerCase()}`);
           if (err) { setEnviando(false); return setError(err); }
         }
         await onListo();
@@ -1142,14 +1150,90 @@ function Reasignar({ plano, titulo, texto, quitar, perfil, onCerrar, onListo }: 
       }}>
       <p>{texto}</p>
       {n > 0 ? (
-        <label className="campo"><span>Tiene {pz(n)}: ¿a dónde pasan?</span>
-          <ElegirEspacio plano={plano} valor={destino} onCambio={setDestino} excluir={quitar} conSinUbicar />
-        </label>
+        <>
+          <label className="campo"><span>Tiene {pz(n)}: ¿a dónde pasan?</span>
+            <ElegirEspacio plano={plano} valor={destino} onCambio={v => { setDestino(v); setError(null); }} excluir={quitar} />
+          </label>
+          {!destino && (
+            <label className="campo quitar-sin-ubicar">
+              <span>¿Dejarlas sin ubicar? Escribe <strong>{PALABRA_QUITAR}</strong> para confirmar (la vitrina quedará vacía)</span>
+              <input value={confirmacion} onChange={e => { setConfirmacion(e.target.value); setError(null); }} autoComplete="off" aria-label={`Escribe ${PALABRA_QUITAR} para dejarlas sin ubicar`} />
+            </label>
+          )}
+          <p className="muted small">Se guarda un respaldo: Administración puede deshacerlo desde Vitrinas durante 7 días.</p>
+        </>
       ) : <p className="muted small">Está vacío.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
         <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
-        <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Quitando…' : n > 0 ? 'Pasar artículos y quitar' : 'Quitar'}</button>
+        <button type="submit" className="btn peligro-lleno" disabled={enviando || !!problema}>{enviando ? 'Quitando…' : n > 0 ? (destino ? 'Pasar artículos y quitar' : 'Dejar sin ubicar y quitar') : 'Quitar'}</button>
+      </AccionesModal>
+    </MarcoModal>
+  );
+}
+
+/**
+ * Administración: "Deshacer" de los muebles/espacios quitados en los últimos 7
+ * días. Regresa las piezas a sus espacios; si alguno ya no existe, se elige otro.
+ */
+export function DeshacerQuitados({ plano, perfil }: { plano: Plano; perfil: PerfilUsuario }) {
+  const lista = useRespaldosVaciado(db, perfil.rol === 'admin');
+  const [abierto, setAbierto] = useState<RespaldoVaciado | null>(null);
+  const pendientes = (lista ?? []).filter(r => !r.deshechoEn);
+  if (!pendientes.length) return null;
+  const cuando = (iso: string) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
+  return (
+    <section className="deshacer-quitados" aria-label="Deshacer">
+      <h3>Deshacer <span className="muted small">· muebles y espacios quitados (últimos 7 días)</span></h3>
+      <ul>
+        {pendientes.map(r => (
+          <li key={r.id}>
+            <span className="small"><strong>{r.espacios.length === 1 ? r.espacios[0].ruta : `${r.espacios.length} espacios de ${r.espacios[0]?.ruta.split(' › ')[0] ?? ''}`}</strong> · {pz(r.total)} → {r.destinoRuta} · {r.por} · {cuando(r.en)}</span>
+            <button type="button" className="btn mini" onClick={() => setAbierto(r)}>Deshacer</button>
+          </li>
+        ))}
+      </ul>
+      {abierto && <VentanaDeshacer plano={plano} r={abierto} perfil={perfil} onCerrar={() => setAbierto(null)} />}
+    </section>
+  );
+}
+
+function VentanaDeshacer({ plano, r, perfil, onCerrar }: { plano: Plano; r: RespaldoVaciado; perfil: PerfilUsuario; onCerrar: () => void }) {
+  const faltan = espaciosFaltantes(plano, r);
+  const [cambio, setCambio] = useState<Record<string, string>>({});
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const porEspacio = (id: string) => r.piezas.reduce((s, x) => s + (x.lugares[id] ?? 0), 0);
+  return (
+    <MarcoModal titulo="Deshacer" onCerrar={onCerrar} enviando={enviando} sinConfirmarGuardar
+      onEnviar={async e => {
+        e.preventDefault();
+        setEnviando(true); setError(null);
+        const err = await deshacerVaciado(db, r.id!, cambio, perfil, equipoActual());
+        setEnviando(false);
+        if (err) return setError(err);
+        onCerrar();
+      }}>
+      <p className="small">Lo quitó {r.por}. Las piezas regresan a donde estaban{r.destino ? ` (y se quitan de ${r.destinoRuta}, si siguen ahí)` : ''}. La existencia no cambia.</p>
+      <ul className="lista-deshacer">
+        {r.espacios.map(x => {
+          const falta = faltan.some(f => f.id === x.id);
+          return (
+            <li key={x.id}>
+              <span><strong>{x.ruta}</strong> · {pz(porEspacio(x.id))}</span>
+              {falta && (
+                <label className="campo"><span className="aviso-sin-ubicar small">Este espacio ya no existe: ¿a dónde regresan?</span>
+                  <ElegirEspacio plano={plano} valor={cambio[x.id] ?? ''} onCambio={v => setCambio(c => ({ ...c, [x.id]: v }))} excluir={[]} />
+                </label>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="submit" className="btn primario" disabled={enviando || faltan.some(f => !cambio[f.id])}>{enviando ? 'Regresando…' : `Regresar ${pz(r.total)}`}</button>
       </AccionesModal>
     </MarcoModal>
   );
