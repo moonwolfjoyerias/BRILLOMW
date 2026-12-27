@@ -875,6 +875,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
       nombre: r.producto.nombre,
       detalle: variante ? etiquetaVariante(variante) : undefined,
       foto: fotoMostrable(foto),
+      otraTalla: true,
       ...(verExistencia && variante?.stock === 0 ? { corregirExistencia: accionStock(variante.id) } : {}),
       ...(!r.varianteId && r.producto.variantes.length > 1
         ? { variantes: r.producto.variantes.map(v => ({
@@ -885,6 +886,14 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
           })) }
         : {})
     };
+  }
+  /** Cámara seguida: la pieza con "Otra talla o medida" (también si el producto tiene una sola variante). */
+  function escanearConTalla(texto: string, talla: string) {
+    const r = escanearParaAgregar(productos, texto, null);
+    const producto = r.tipo === 'no_encontrado' ? tallaDelCodigo(texto)?.producto : r.producto;
+    if (!producto) { escanear(texto, undefined, false); return; }
+    setQ('');
+    agregarTalla(producto, talla);
   }
   function escanear(texto: string, varianteElegida?: string, sonarAlLeer = true) {
     const r = escanearParaAgregar(productos, texto, null);
@@ -953,7 +962,7 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
         {/* La cámara va antes del campo: en tablet queda visible arriba del teclado. */}
         <div className="campo-escaneo">
           <BotonCamara titulo={`Escanear para ${espacio.nombre}`} etiqueta="Escanear la etiqueta con la cámara" onCodigo={escanear}
-            seguido={{ resolver: resolverSeguido, onConfirmar: (t, v) => escanear(t, v, false) }} />
+            seguido={{ resolver: resolverSeguido, onConfirmar: (t, v, talla) => (talla ? escanearConTalla(t, talla) : escanear(t, v, false)) }} />
           <input ref={campo} type="search" enterKeyHint="search" value={q} data-escaneo onChange={e => { setQ(e.target.value); setAviso(null); }}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (q.trim()) escanear(q); } }}
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
@@ -1002,7 +1011,12 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
                     {r.talla && <option value={r.varianteId}>{r.talla}</option>}
                     <option value={OTRA}>Otra talla o medida…</option>
                   </select>
-                ) : <span className="muted small">{r.talla ?? (v ? etiquetaVariante(v) : '')}</span>}
+                ) : (
+                  <span className="renglon-variante-unica">
+                    {r.talla ? <span className="chip pendiente">{r.talla} · por revisar</span> : <span className="muted small">{v ? etiquetaVariante(v) || 'Única' : ''}</span>}
+                    {prod && otraDe !== r.clave && <button type="button" className="btn mini" onClick={() => { setOtraDe(r.clave); setOtraTexto(''); }}>Otra talla o medida</button>}
+                  </span>
+                )}
                 {otraDe === r.clave && prod && (
                   <span className="renglon-otra-talla">
                     <input value={otraTexto} onChange={e => setOtraTexto(e.target.value)} maxLength={LARGO_TALLA} placeholder="Ej. 8, 45 cm" aria-label={`Otra talla o medida de ${r.nombre}`} data-sin-confirmar autoFocus
