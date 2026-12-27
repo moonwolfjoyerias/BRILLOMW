@@ -62,7 +62,7 @@ describe('Árbol: rango y comisiones (igual que mi-equipo)', () => {
     expect(comisionesDelMes(l, 'L', '2026-11')!.esManual).toBe(true);
   });
   it('rifa por puntos y resumen por línea', () => {
-    expect([2999, 3000, 3999, 4000, 6500].map(boletosPorPuntos)).toEqual([0, 1, 1, 2, 4]);
+    expect([2999, 3000, 3999, 4000, 6500].map(t => boletosPorPuntos(t))).toEqual([0, 1, 1, 2, 4]);
     const l = equipoPlata();
     const r = datosRifa(l, '2026-10');
     expect(r.filas[0].miembro.id).toBe('L');

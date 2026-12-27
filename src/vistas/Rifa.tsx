@@ -80,7 +80,7 @@ export function Rifa({ perfil, embebido = false }: { perfil: PerfilUsuario; embe
         return {
           personaId: p.id,
           personaNombre: nombreCompletoPersona(p),
-          boletos: pts ? boletosPorPuntos(pts.p1 + pts.p2) : personas.financiero.get(p.id)?.rifa.boletosPorMes?.[mesPasado] ?? 0
+          boletos: pts ? boletosPorPuntos(pts.p1 + pts.p2, mesPasado) : personas.financiero.get(p.id)?.rifa.boletosPorMes?.[mesPasado] ?? 0
         };
       })
       .filter(g => g.boletos > 0);

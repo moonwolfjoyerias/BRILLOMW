@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { marcarLeido, marcarTodosLeidos, prepararSonido, useAvisosInternos, type AvisoInterno } from '../avisos/campana';
 import type { Seccion } from './Principal';
+import { sinRevisar, useAlertasSeguridad } from '../seguridad/alertas';
 
 function hace(iso: string) {
   if (!iso) return '';
@@ -23,6 +24,9 @@ export function Campana({ perfil, onIr }: { perfil: PerfilUsuario; onIr: (s: Sec
   const [error, setError] = useState<string | null>(null);
   const caja = useRef<HTMLDivElement>(null);
   const sinLeer = (avisos ?? []).filter(a => !a.leida);
+  // Administración: las alertas de seguridad sin revisar también cuentan en la campana.
+  const alertas = sinRevisar(useAlertasSeguridad(db, perfil.rol === 'admin'));
+  const cuenta = sinLeer.length + alertas;
 
   useEffect(() => {
     const despertar = () => prepararSonido();
@@ -51,7 +55,7 @@ export function Campana({ perfil, onIr }: { perfil: PerfilUsuario; onIr: (s: Sec
     <div className="campana" ref={caja}>
       <button
         className="btn boton-campana"
-        aria-label={sinLeer.length ? `Avisos: ${sinLeer.length} sin leer` : 'Avisos'}
+        aria-label={cuenta ? `Avisos: ${cuenta} sin leer` : 'Avisos'}
         aria-expanded={abierta}
         onClick={() => setAbierta(!abierta)}
       >
@@ -59,7 +63,7 @@ export function Campana({ perfil, onIr }: { perfil: PerfilUsuario; onIr: (s: Sec
           <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </svg>
-        {sinLeer.length > 0 && <span className="campana-numero">{sinLeer.length > 99 ? '99+' : sinLeer.length}</span>}
+        {cuenta > 0 && <span className="campana-numero">{cuenta > 99 ? '99+' : cuenta}</span>}
       </button>
       {abierta && (
         <div className="campana-panel" role="dialog" aria-label="Avisos">
@@ -70,6 +74,11 @@ export function Campana({ perfil, onIr }: { perfil: PerfilUsuario; onIr: (s: Sec
             )}
           </div>
           {error && <p className="error small">{error}</p>}
+          {alertas > 0 && (
+            <button className="campana-aviso nuevo campana-alertas" onClick={() => { setAbierta(false); onIr('alertasSeguridad'); }}>
+              <span className="campana-texto"><strong>{alertas} alerta{alertas === 1 ? '' : 's'} de seguridad sin revisar</strong> · Ver alertas</span>
+            </button>
+          )}
           {avisos === null ? (
             <p className="muted small campana-vacio">Cargando…</p>
           ) : !avisos.length ? (

@@ -78,7 +78,7 @@ export interface DatosComisiones {
   config?: VersionConfig[];
 }
 
-export const claveAjuste = (liderId: string, personaId: string, periodoKey: string, sub: SubPeriodo) => `${liderId}__${personaId}__${periodoKey}__${sub}`;
+export const claveAjuste = (liderId: string, personaId: string, periodoKey: string, sub: SubPeriodo | 'mes') => `${liderId}__${personaId}__${periodoKey}__${sub}`;
 /**
  * Periodo de pago: 'p1'/'p2' hasta 2026-12; 'mes' desde 2027-01 (plan
  * mensual: un solo pago por mes, cierre el último día, se paga el 5 del
@@ -161,7 +161,7 @@ export interface Fila {
 
 export interface ResultadoLider {
   lider: PersonaAdmin;
-  sub: SubPeriodo;
+  sub: PeriodoPago;
   rangoKey: string;
   origenRango: string;
   niveles: { nivel: number; pct: number; filas: Fila[]; totalNivel: number }[];
@@ -172,8 +172,12 @@ export interface ResultadoLider {
   totalEquipo: number;
 }
 
-/** La comisión de una líder en una quincena, nivel por nivel (calcularComisionesLider). */
-export function comisionesLider(personas: PersonaAdmin[], libro: LibroCompras, d: DatosComisiones, lider: PersonaAdmin, periodoKey: string, sub: SubPeriodo): ResultadoLider {
+/**
+ * La comisión de una líder en una quincena, nivel por nivel (calcularComisionesLider).
+ * Con sub 'mes' (plan mensual, desde 2027-01): las compras de todo el mes y el
+ * pago {líder}__AAAA-MM__mes.
+ */
+export function comisionesLider(personas: PersonaAdmin[], libro: LibroCompras, d: DatosComisiones, lider: PersonaAdmin, periodoKey: string, sub: PeriodoPago): ResultadoLider {
   const { conNivel } = descendencia(personas, lider.id);
   const { rangoKey, origen } = rangoAplicado(lider, periodoKey, d.rangoManual);
   const niveles = [1, 2, 3, 4, 5].map(nivel => {
@@ -181,7 +185,7 @@ export function comisionesLider(personas: PersonaAdmin[], libro: LibroCompras, d
     const filas = conNivel
       .filter(c => c.nivel === nivel)
       .map(({ persona }) => {
-        const compras = libro.subPeriodo(persona.id, periodoKey, sub);
+        const compras = sub === 'mes' ? libro.mes(persona.id, periodoKey) : libro.subPeriodo(persona.id, periodoKey, sub);
         const base = compras.normal / ivaDivisor(periodoKey, d.config);
         const comisionCalculada = base * (pct / 100);
         const clave = claveAjuste(lider.id, persona.id, periodoKey, sub);

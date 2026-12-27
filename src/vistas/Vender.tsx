@@ -63,6 +63,7 @@ import {
   precioOriginal
 } from '../venta/carrito';
 import { registrarVenta, type VentaRegistrada } from '../venta/registrarVenta';
+import { cambioRaro, elegirMetodo, filaVacia, textoAvisoCambio, todasConMetodo, type FilaCobro } from '../venta/cobroMetodo';
 import { aplicarPreciosVigentesAlCarrito, type PrecioDesactualizado } from '../venta/preciosVigentes';
 import { ModalComisionVenta, ResumenComisionVenta } from './ComisionVenta';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
@@ -1289,9 +1290,11 @@ export function Cobro({
   const errorSaldo = usarSaldo && saldo > 0 ? errorSaldoParcial(montoSaldo, maxSaldo) : null;
   // Lo que falta después del cambio físico y el saldo: es lo que se cobra en dinero.
   const total = creditos.porPagar;
-  const [filas, setFilas] = useState<{ metodo: MetodoPago; monto: string; referencia: string }[]>([
-    { metodo: 'efectivo', monto: String(total), referencia: '' }
-  ]);
+  // Empieza SIN método: al tocar uno se llena lo que falta (nada de "efectivo" por omisión).
+  const [filas, setFilas] = useState<FilaCobro[]>([filaVacia()]);
+  // Cambio raro (más de $1,000 o más del doble del total): se pide confirmarlo.
+  const [avisoCambio, setAvisoCambio] = useState<{ cambio: number; recibido: number } | null>(null);
+  const cambioConfirmado = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   // Si cambia lo que se cobra (p. ej. se usa o no el depósito del apartado),
@@ -1303,7 +1306,7 @@ export function Cobro({
     setFilas(fs => {
       const otros = fs.slice(1).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0);
       const primera = Math.max(0, Math.round((total - otros) * 100) / 100);
-      return fs.map((f, i) => (i === 0 ? { ...f, monto: String(primera) } : f));
+      return fs.map((f, i) => (i === 0 && f.metodo ? { ...f, monto: String(primera) } : f));
     });
   }, [total]);
 
@@ -1313,21 +1316,42 @@ export function Cobro({
     return () => window.removeEventListener('keydown', alTeclear);
   }, [enviando, onCancelar]);
 
-  const capturados: PagoCaptura[] = filas.map(f => ({ metodo: f.metodo, monto: leerMonto(f.monto) ?? NaN, referencia: f.referencia }));
+  // Sin nada que cobrar en dinero no se pide método (como antes: efectivo en 0).
+  const conMetodo = total <= 0 || todasConMetodo(filas);
+  const capturados: PagoCaptura[] = total <= 0
+    ? [{ metodo: 'efectivo', monto: 0, referencia: '' }]
+    : filas.map(f => ({ metodo: (f.metodo || 'efectivo') as MetodoPago, monto: f.metodo ? leerMonto(f.monto) ?? NaN : NaN, referencia: f.referencia }));
   const montosValidos = capturados.every(p => Number.isFinite(p.monto));
   const recibido = montosValidos ? capturados.reduce((s, p) => s + p.monto, 0) : 0;
   const diferencia = Math.round((recibido - total) * 100) / 100;
 
-  const cambiarFila = (i: number, cambio: Partial<(typeof filas)[number]>) => setFilas(fs => fs.map((f, j) => (j === i ? { ...f, ...cambio } : f)));
+  const cambiarFila = (i: number, cambio: Partial<FilaCobro>) => {
+    cambioConfirmado.current = false;
+    setAvisoCambio(null);
+    setFilas(fs => fs.map((f, j) => (j === i ? { ...f, ...cambio } : f)));
+  };
+  const tocarMetodo = (i: number, m: MetodoPago) => {
+    cambioConfirmado.current = false;
+    setAvisoCambio(null);
+    setError(null);
+    setFilas(fs => elegirMetodo(fs, i, m, total));
+  };
 
   async function confirmar(e: FormEvent) {
     e.preventDefault();
+    // Sin método no se cobra (tampoco con Enter en el monto).
+    if (!conMetodo) return setError('Elige cómo paga: toca un método de pago.');
     if (!montosValidos) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
     if (filas.some(f => f.metodo === METODO_CONCESION) && !puedeGuardarSaldo) return setError('La concesión queda a nombre de una emprendedora o líder registrada: elige a la persona antes de cobrar.');
     // Mismo armado de siempre (cambio físico, saldo y demás pagos), con la parte del saldo que se eligió.
     const r = armarCobro({ totalVenta, aFavor, saldo, usarSaldo, montoSaldo, capturados, excedenteASaldo, puedeGuardarSaldo });
     if (!r.ok) return setError(r.error);
     setError(null);
+    if (!cambioConfirmado.current && cambioRaro(recibido, total, r.cambio)) {
+      setAvisoCambio({ cambio: r.cambio, recibido });
+      return;
+    }
+    setAvisoCambio(null);
     setEnviando(true);
     const err = await onConfirmar(r.pagos, r.recibido, r.cambio, comentarios, r.excedente);
     setEnviando(false);
@@ -1358,7 +1382,7 @@ export function Cobro({
                       // Al marcarla vuelve a traer el máximo que se puede usar.
                       setMontoSaldo(String(maxSaldo));
                       const c = aplicarCreditos(totalVenta, aFavor, saldo, e.target.checked, maxSaldo);
-                      setFilas([{ metodo: 'efectivo', monto: String(c.porPagar), referencia: '' }]);
+                      setFilas(fs => [{ ...filaVacia(), metodo: fs[0]?.metodo ?? '', monto: fs[0]?.metodo ? String(c.porPagar) : '' }]);
                     }} /> Usar saldo a favor ({dinero(saldo)})
                   </label>
                 </dt>
@@ -1373,7 +1397,7 @@ export function Cobro({
                       setFilas(fs => {
                         const otros = fs.slice(1).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0);
                         const primera = Math.max(0, Math.round((c.porPagar - otros) * 100) / 100);
-                        return fs.map((f, i) => (i === 0 ? { ...f, monto: String(primera) } : f));
+                        return fs.map((f, i) => (i === 0 && f.metodo ? { ...f, monto: String(primera) } : f));
                       });
                     }} />
                   </dd>
@@ -1383,9 +1407,21 @@ export function Cobro({
           </dl>
         )}
         {total <= 0 && <p className="nota-apartado small">No hay nada que cobrar en dinero.</p>}
-        {total > 0 && filas.map((f, i) => (
+        {total > 0 && filas.map((f, i) => !f.metodo ? (
+          <div key={i} className="fila-pago sin-metodo">
+            <span className="etiqueta-metodos">¿Cómo paga?</span>
+            <div className="metodos-cobro" role="group" aria-label="Método de pago">
+              {metodosCapturables().filter(m => m !== METODO_CONCESION || puedeConcesion).map(m => (
+                <button key={m} type="button" className="btn metodo-cobro" onClick={() => tocarMetodo(i, m)}>{nombreMetodo(m)}</button>
+              ))}
+            </div>
+            {filas.length > 1 && (
+              <button type="button" className="btn mini" onClick={() => setFilas(fs => fs.filter((_, j) => j !== i))}>Quitar</button>
+            )}
+          </div>
+        ) : (
           <div key={i} className="fila-pago">
-            <select value={f.metodo} onChange={e => cambiarFila(i, { metodo: e.target.value as MetodoPago })} aria-label="Método de pago">
+            <select value={f.metodo} onChange={e => tocarMetodo(i, e.target.value as MetodoPago)} aria-label="Método de pago">
               {metodosCapturables().filter(m => m !== METODO_CONCESION || puedeConcesion).map(m => (
                 <option key={m} value={m}>{nombreMetodo(m)}</option>
               ))}
@@ -1408,7 +1444,8 @@ export function Cobro({
           <button
             type="button"
             className="btn"
-            onClick={() => setFilas(fs => [...fs, { metodo: 'tarjeta', monto: diferencia < 0 ? String(-diferencia) : '', referencia: '' }])}
+            disabled={!todasConMetodo(filas)}
+            onClick={() => setFilas(fs => [...fs, filaVacia()])}
           >
             + Otro método de pago
           </button>
@@ -1419,7 +1456,7 @@ export function Cobro({
           </p>
         )}
         <p className={diferencia < 0 ? 'resumen-cobro falta' : 'resumen-cobro'}>
-          {!montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto'}
+          {!conMetodo ? `Falta elegir cómo paga (${dinero(Math.max(0, total - (montosValidos ? recibido : 0)))})` : !montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto'}
         </p>
         {montosValidos && diferencia > 0 && puedeGuardarSaldo && (
           <label className="check">
@@ -1432,12 +1469,28 @@ export function Cobro({
           <textarea rows={2} maxLength={300} value={comentarios} onChange={e => setComentarios(e.target.value)} placeholder="Opcional" />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
+        {avisoCambio && (
+          <div className="aviso-cambio" role="alertdialog" aria-label="Revisa el cambio">
+            <p><strong>{textoAvisoCambio(avisoCambio.cambio, avisoCambio.recibido, dinero)}</strong></p>
+            <div className="acciones">
+              <button type="button" className="btn primario" onClick={e => {
+                cambioConfirmado.current = true;
+                setAvisoCambio(null);
+                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+              }}>Sí, está bien</button>
+              <button type="button" className="btn" onClick={e => {
+                setAvisoCambio(null);
+                (e.currentTarget.form?.querySelector('.fila-pago input[aria-label="Monto"]') as HTMLInputElement | null)?.focus();
+              }}>Corregir</button>
+            </div>
+          </div>
+        )}
         {/* Arriba, junto a "Cerrar sin guardar": el ticket de verificación. */}
         <AccionesModal>
           <button type="button" className="btn primario" onClick={onVerificacion}>Imprimir ticket de verificación</button>
         </AccionesModal>
         {/* Abajo, al final de la ventana: Enter también confirma. */}
-        <button type="submit" className="btn ancho boton-confirmar-cobro" disabled={enviando || !!errorSaldo}>
+        <button type="submit" className="btn ancho boton-confirmar-cobro" disabled={enviando || !!errorSaldo || !conMetodo}>
           {enviando ? 'Registrando…' : 'Confirmar cobro'}
         </button>
       </form>

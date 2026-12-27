@@ -429,6 +429,13 @@ textarea {
 .fila-pago { display: grid; grid-template-columns: 150px 140px 1fr auto; gap: 8px; align-items: center; margin-bottom: 10px; }
 .resumen-cobro { font-size: 1.15rem; font-weight: 600; color: var(--ok); margin: 14px 0 8px; }
 .resumen-cobro.falta { color: var(--danger); }
+.fila-pago.sin-metodo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.etiqueta-metodos { font-weight: 600; width: 100%; }
+.metodos-cobro { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; }
+.metodo-cobro { min-height: 48px; min-width: 120px; font-weight: 600; }
+.aviso-cambio { border: 2px solid var(--danger); background: var(--mw-lilac-soft); border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
+.aviso-cambio p { margin: 0 0 10px; font-size: 1.1rem; }
+.aviso-cambio .acciones { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip.grande { font-size: 1rem; padding: 6px 14px; }
 .modal-ticket { width: min(460px, 100%); }
 .ticket-vista { background: var(--mw-cream); border-radius: 12px; padding: 12px; margin-bottom: 14px; display: flex; justify-content: center; }

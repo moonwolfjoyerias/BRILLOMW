@@ -598,9 +598,26 @@ export function resumenPorLinea(miembros: Miembro[], raiz: string, mk: string): 
 
 // ---------- Rifa por puntos ----------
 
-export const boletosPorPuntos = (total: number) => (total < 3000 ? 0 : Math.floor((total - 3000) / 1000) + 1);
-/** Puntos donde se gana el siguiente boleto: 3,000 si no tiene; si ya tiene, 3,000 + boletos × 1,000. */
-export const metaBoleto = (total: number) => (total < 3000 ? 3000 : 3000 + boletosPorPuntos(total) * 1000);
+/**
+ * Reglas de la rifa vigentes en el mes `mk` (Configuración → Plan MW → Rifa del mes):
+ * meta mensual para el primer boleto (3,000) y monto por cada boleto extra (1,000).
+ */
+export function reglasRifa(mk?: string): { meta: number; porBoletoExtra: number } {
+  const fecha = mk ? `${mk}-01` : undefined;
+  const meta = lector('rifa', 'meta_mensual', 3000, fecha);
+  const extra = lector('rifa', 'monto_por_boleto_extra', 1000, fecha);
+  return { meta: meta > 0 ? meta : 3000, porBoletoExtra: extra > 0 ? extra : 1000 };
+}
+/** Boletos por los puntos del mes: 1 al llegar a la meta y 1 más por cada monto extra. */
+export function boletosPorPuntos(total: number, mk?: string): number {
+  const { meta, porBoletoExtra } = reglasRifa(mk);
+  return total < meta ? 0 : Math.floor((total - meta) / porBoletoExtra) + 1;
+}
+/** Puntos donde se gana el siguiente boleto: la meta si no tiene; si ya tiene, meta + boletos × monto extra. */
+export function metaBoleto(total: number, mk?: string): number {
+  const { meta, porBoletoExtra } = reglasRifa(mk);
+  return total < meta ? meta : meta + boletosPorPuntos(total, mk) * porBoletoExtra;
+}
 
 export function fechaSorteoRifa(mesCompras: string): string {
   const [y, m] = mesCompras.split('-').map(Number);
@@ -616,7 +633,7 @@ export function datosRifa(miembros: Miembro[], mk: string): { filas: FilaRifa[];
     .map(m => {
       const pt = puntosPeriodo(m, mk);
       const total = pt.p1 + pt.p2;
-      return { miembro: m, total, boletos: boletosPorPuntos(total), desde: 0, hasta: 0 };
+      return { miembro: m, total, boletos: boletosPorPuntos(total, mk), desde: 0, hasta: 0 };
     })
     .filter(f => f.boletos > 0)
     .sort((a, b) => b.boletos - a.boletos || a.miembro.fullName.localeCompare(b.miembro.fullName));

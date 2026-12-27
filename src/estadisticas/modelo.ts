@@ -12,7 +12,7 @@ import type { Producto } from '../pagina/producto';
 import { stockTotal } from '../pagina/producto';
 import { descendencia, HITOS_CONSTANCIA, type Financiero, type PersonaAdmin } from '../personas/modelo';
 import { logrosDe, type LibroCompras, type SubPeriodo } from '../planmw/modelo';
-import { comisionesLider, type DatosComisiones } from '../comisiones/modelo';
+import { comisionesLider, periodosDePago, type DatosComisiones } from '../comisiones/modelo';
 
 export interface Rango { desde: string; hasta: string }
 export type Preset = 'mes' | 'mesAnterior' | '3m' | '12m' | 'anio';
@@ -362,7 +362,8 @@ export function resumenComisiones(personas: PersonaAdmin[], libro: LibroCompras,
   const porMes = meses.map(mes => {
     let total = 0;
     lideres.forEach(l =>
-      (['p1', 'p2'] as const).forEach(sub => {
+      // Hasta 2026-12 por quincenas; desde 2027-01 un solo pago por mes ({id}__AAAA-MM__mes).
+      periodosDePago(mes).forEach(sub => {
         const c = comisionesLider(personas, libro, d, l, mes, sub);
         total += c.totalComision;
         const f = porLider.get(l.id)!;
