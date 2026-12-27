@@ -155,6 +155,10 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const [texto, setTexto] = useState('');
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error' | 'aviso'; texto: string } | null>(null);
   const [otraTalla, setOtraTalla] = useState('');
+  // Última pieza contada de un producto con una sola variante (para "Otra talla o medida").
+  const [ultimaUnica, setUltimaUnica] = useState<{ producto: Producto; varianteId: string } | null>(null);
+  // Al cambiar esa pieza a otra talla: la variante de la que se quita.
+  const [cambiarDe, setCambiarDe] = useState<string | null>(null);
   const [elegir, setElegir] = useState<Producto | null>(null);
   const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const [pendientes, setPendientes] = useState(0);
@@ -195,12 +199,15 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     const err = await guardar(p, varianteId, { sumar: 1 });
     if (err) { if (sonarAlGuardar) sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
     if (sonarAlGuardar) sonar('aceptado');
+    // Una sola variante: se cuenta directo, pero se puede cambiar a otra talla o medida.
+    setUltimaUnica(p.variantes.length === 1 ? { producto: p, varianteId } : null);
     const v = p.variantes.find(x => x.id === varianteId);
     setAviso({ tipo: 'ok', texto: `+1 ${p.nombre}${v && p.variantes.length > 1 ? ` (${etiquetaVariante(v)})` : ''}` });
   }
 
   /** "Otra talla o medida" (o código con una talla que el producto no tiene): se cuenta como talla por revisar. */
   async function sumarTalla(p: Producto, texto: string, codigo?: string, sonarAlGuardar = true) {
+    setUltimaUnica(null);
     const d = destinoTalla(p, texto);
     if (!d) { setAviso({ tipo: 'error', texto: 'Escribe la talla o medida.' }); return; }
     if (!d.nueva) { await sumarUno(p, d.varianteId, sonarAlGuardar); return; }
@@ -208,6 +215,18 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     if (err) { if (sonarAlGuardar) sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
     if (sonarAlGuardar) sonar('aceptado');
     setAviso({ tipo: 'ok', texto: `+1 ${p.nombre} (${d.talla})` });
+  }
+
+  /** "Otra talla o medida": si la pieza ya se contó en otra variante (`de`), se quita de ahí primero. */
+  async function cambiarATalla(p: Producto, texto: string, de: string | null) {
+    const d = destinoTalla(p, texto);
+    if (!d) { setAviso({ tipo: 'error', texto: 'Escribe la talla o medida.' }); return; }
+    if (de && d.varianteId === de) return;
+    if (de) {
+      const err = await guardar(p, de, { sumar: -1 });
+      if (err) { sonar('error'); setAviso({ tipo: 'error', texto: err }); return; }
+    }
+    await sumarTalla(p, texto);
   }
 
   /** Código que no es de ningún producto: se guarda en la revisión y se pide apartar la pieza (sonido de advertencia). */
@@ -286,6 +305,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       detalle: v ? etiquetaVariante(v) : undefined,
       foto: fotoMostrable(foto),
       ...(corregirExistencia ? { corregirExistencia } : {}),
+      otraTalla: true,
       ...(!r.varianteId && r.producto.variantes.length > 1
         ? { variantes: r.producto.variantes.map(x => ({
             id: JSON.stringify([r.producto.id, x.id]),
@@ -303,8 +323,9 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
     };
   }
 
-  function confirmarSeguido(texto: string, opcionId?: string) {
+  function confirmarSeguido(texto: string, opcionId?: string, talla?: string) {
     const r = resolverCodigoConteo(productos, texto);
+    if (talla && (r.tipo === 'encontrado' || r.tipo === 'falta_talla')) { void sumarTalla(r.tipo === 'encontrado' ? r.producto : r.falta.producto, talla, undefined, false); return; }
     if (r.tipo === 'repetido' && opcionId) {
       let seleccion: [string, string] | null = null;
       try {
@@ -368,6 +389,9 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       )}
       <p className={`revision-aviso ${aviso?.tipo ?? ''}`} role="status" aria-live="polite">
         {aviso?.texto ?? `Contando en: ${nombreEspacio}`}{pendientes > 0 ? ' · Guardando…' : ''}
+        {ultimaUnica && aviso?.tipo === 'ok' && estado !== 'terminada' && (
+          <> <button type="button" className="btn mini" onClick={() => { setOtraTalla(''); setElegir(ultimaUnica.producto); setCambiarDe(ultimaUnica.varianteId); }}>Otra talla o medida</button></>
+        )}
       </p>
 
       {aqui.length === 0 ? (
@@ -425,15 +449,16 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
       )}
       {repetidos.length > 0 && <ElegirRepetido opciones={repetidos} onElegir={c => { tomarCodigo(elegidaParaConteo(c)); entrada.current?.focus(); }} onCerrar={() => { setRepetidos([]); entrada.current?.focus(); }} />}
       {elegir && (
-        <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); setOtraTalla(''); entrada.current?.focus(); }} sinConfirmar>
+        <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); setOtraTalla(''); setCambiarDe(null); entrada.current?.focus(); }} sinConfirmar>
+          {cambiarDe && <p className="muted small">Ya se contó como {etiquetaVariante(elegir.variantes.find(v => v.id === cambiarDe)!) || 'Única'}. Si es otra talla o medida, escríbela: se quita de ahí y se cuenta como talla por revisar.</p>}
           <div className="revision-variantes">
             {elegir.variantes.map(v => (
-              <button key={v.id} type="button" className="btn" onClick={() => { const p = elegir; setElegir(null); void sumarUno(p, v.id); entrada.current?.focus(); }}>
+              <button key={v.id} type="button" className="btn" onClick={() => { const p = elegir; const de = cambiarDe; setElegir(null); setCambiarDe(null); if (de !== v.id) void sumarUno(p, v.id); entrada.current?.focus(); }}>
                 <strong>{etiquetaVariante(v) || 'Única'}</strong>{verSistema && <> <span className="muted small">En sistema: {v.stock}</span></>}
               </button>
             ))}
           </div>
-          <form className="otra-talla" onSubmit={e => { e.preventDefault(); const p = elegir; const t = otraTalla; if (!t.trim()) return; setElegir(null); setOtraTalla(''); void sumarTalla(p, t); entrada.current?.focus(); }}>
+          <form className="otra-talla" onSubmit={e => { e.preventDefault(); const p = elegir; const t = otraTalla; const de = cambiarDe; if (!t.trim()) return; setElegir(null); setOtraTalla(''); setCambiarDe(null); void cambiarATalla(p, t, de); entrada.current?.focus(); }}>
             <label className="campo"><span>Otra talla o medida</span>
               <input value={otraTalla} onChange={e => setOtraTalla(e.target.value)} maxLength={LARGO_TALLA} placeholder='Ej. 8, 45 cm' aria-label="Otra talla o medida" data-sin-confirmar />
             </label>

@@ -15,3 +15,15 @@ describe('BotonCamara', () => {
     expect(normalHtml).not.toContain('Escanear seguido');
   });
 });
+
+import type { ModoSeguido, ResultadoSeguido } from './EscanerQR';
+
+describe('Escanear seguido: otra talla', () => {
+  it('onConfirmar recibe la talla escrita (también para productos de una sola variante)', () => {
+    const llamadas: unknown[][] = [];
+    const r: ResultadoSeguido = { ok: true, nombre: 'Anillo Única claude_prueba', detalle: 'Única', otraTalla: true };
+    const m: ModoSeguido = { resolver: () => r, onConfirmar: (...a) => { llamadas.push(a); } };
+    m.onConfirmar('MWCP001', undefined, '8');
+    expect(llamadas).toEqual([['MWCP001', undefined, '8']]);
+  });
+});
