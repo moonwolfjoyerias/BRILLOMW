@@ -5,7 +5,8 @@
 // solo "Editar distribución" lo escribe, así que ya no choca con los demás.
 import { useEffect, useMemo, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, onSnapshot, orderBy, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
+import type { RegistroBitacora } from './recuperar';
 import { COL_RESPALDOS_VACIADO, armarRespaldoVaciado, planDeshacer, type RespaldoVaciado } from './respaldoVaciado';
 import { COL_CONTEO, CambiosConteo, combinarConteo, mueblesDe, normalizarConteo, repartirConteo, type ConteoPorMueble } from './conteo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -409,6 +410,46 @@ export async function deshacerVaciado(db: Firestore, id: string, cambio: Record<
   } catch (e) {
     return mensaje(e);
   }
+}
+
+/**
+ * Lee la bitácora de inventario entre dos momentos por RANGO DE ID (los ids son
+ * AUD-{ms}-…), en partes. No usa orderBy('fecha'): hay registros con tipos de
+ * fecha mezclados. Solo lectura.
+ */
+export async function leerBitacoraInventario(db: Firestore, desdeMs: number, hastaMs: number, parte = 500): Promise<RegistroBitacora[]> {
+  const out: RegistroBitacora[] = [];
+  let desde = `AUD-${desdeMs}`;
+  const hasta = `AUD-${hastaMs + 1}`;
+  for (let vuelta = 0; vuelta < 200; vuelta++) {
+    const s = await getDocs(query(collection(db, 'auditoria'), where(documentId(), '>', desde), where(documentId(), '<', hasta), orderBy(documentId()), limit(parte)));
+    s.docs.forEach(d => { const x = d.data(); if (x.modulo === 'inventario') out.push({ id: d.id, descripcion: String(x.descripcion ?? ''), modulo: String(x.modulo), accion: String(x.accion ?? ''), fecha: x.fecha, fechaMs: x.fechaMs }); });
+    if (s.docs.length < parte) break;
+    desde = s.docs[s.docs.length - 1].id;
+  }
+  return out;
+}
+
+/**
+ * Aplica la recuperación (solo Administración): cada renglón se coloca desde
+ * "sin ubicar" en su espacio con moverPiezas (lo que pase de la existencia queda
+ * en "ubicadas de más"). No cambia existencias. Queda en auditoría.
+ */
+export async function aplicarRecuperacion(db: Firestore, mueble: { id: string; nombre: string }, renglones: { espacioId: string; productoId: string; varianteId: string; cantidad: number; nombre: string }[], perfil: PerfilUsuario, equipo: string, rango: string): Promise<{ hechos: number; errores: string[] }> {
+  if (perfil.rol !== 'admin') return { hechos: 0, errores: ['Solo Administración recupera ubicaciones.'] };
+  let hechos = 0;
+  const errores: string[] = [];
+  for (const r of renglones) {
+    const err = await moverPiezas(db, { productoId: r.productoId, varianteId: r.varianteId, de: null, a: r.espacioId, cantidad: r.cantidad, nombre: r.nombre }, perfil, equipo);
+    if (err) errores.push(`${r.nombre}: ${err}`); else hechos += r.cantidad;
+  }
+  try {
+    await runTransaction(db, async tx => {
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'recuperar_ubicaciones', conOrigen(`Recuperación de ubicaciones de ${mueble.nombre} desde la bitácora (${rango}): ${hechos} pieza(s) en ${new Set(renglones.map(x => x.espacioId)).size} espacio(s)${errores.length ? `; ${errores.length} renglón(es) no se pudieron` : ''}`, equipo), equipo);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+  } catch (e) { errores.push(mensaje(e)); }
+  return { hechos, errores };
 }
 
 /** Productos ubicados en cada espacio de un mueble, en vivo (para enseñar sus fotos). */
