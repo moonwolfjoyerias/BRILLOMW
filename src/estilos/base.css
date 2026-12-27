@@ -492,6 +492,10 @@ textarea {
 .modal-fondo {
   position: fixed;
   inset: 0;
+  /* Con el teclado abierto: solo lo que se ve (useAltoVisible en Modal.tsx). */
+  top: var(--vv-arriba, 0px);
+  bottom: auto;
+  height: var(--alto-visible, 100dvh);
   z-index: 60;
   background: var(--velo);
   display: grid;
@@ -501,6 +505,7 @@ textarea {
 .modal {
   width: min(640px, 100%);
   max-height: calc(100vh - 32px);
+  max-height: calc(var(--alto-visible, 100dvh) - 32px);
   overflow: auto;
   background: var(--surface);
   border-radius: 18px;
@@ -2399,7 +2404,7 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 
 /* ---------- Revisión de inventario ---------- */
 .modal.modal-revision { width: min(1200px, 100%); min-height: min(92vh, 100%); display: flex; flex-direction: column; padding-bottom: 0; }
-@media (max-width: 1100px) { .modal.modal-revision { width: 100%; max-height: 100vh; min-height: 100vh; border-radius: 0; } }
+@media (max-width: 1100px) { .modal.modal-revision { width: 100%; max-height: var(--alto-visible, 100dvh); min-height: var(--alto-visible, 100dvh); border-radius: 0; } }
 .modal-revision .modal-cabeza { position: sticky; top: -22px; z-index: 3; background: var(--surface); margin: -22px -22px 8px; padding: 18px 22px 10px; }
 .revision-ayuda { margin: 0 0 10px; }
 .revision-muebles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 14px; }
@@ -2775,10 +2780,17 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 }
 
 /* Vitrinas → "Agregar a {espacio}" como lista: escaneo arriba, lista que se desplaza, Guardar siempre abajo. */
-.modal-fondo:has(> .modal-lista-vitrina) { padding-top: calc(57px + 12px + env(safe-area-inset-top, 0px)); padding-bottom: 12px; }
-.modal.modal-lista-vitrina { display: flex; flex-direction: column; overflow: hidden; height: min(860px, calc(100dvh - 81px)); max-height: calc(100dvh - 81px); width: min(720px, 100%); }
+.modal-fondo:has(> .modal-lista-vitrina) { padding-top: calc(var(--barra-alto, 57px) + 12px + env(safe-area-inset-top, 0px)); padding-bottom: 12px; }
+.modal.modal-lista-vitrina {
+  --pad-y: 22px; --pad-x: 22px;
+  display: flex; flex-direction: column; width: min(720px, 100%); padding: var(--pad-y) var(--pad-x);
+  /* Si no cabe, se desliza toda la ventana (nunca se cortan botones); la lista y el pie se acomodan solos. */
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  height: min(860px, calc(var(--alto-visible, 100dvh) - var(--barra-alto, 57px) - 24px)); max-height: calc(var(--alto-visible, 100dvh) - var(--barra-alto, 57px) - 24px);
+}
+.modal.modal-lista-vitrina > .modal-cabeza { top: calc(-1 * var(--pad-y)); margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 12px; padding: calc(var(--pad-y) - 4px) var(--pad-x) 10px; }
 @media (max-height: 560px) {
-  .modal.modal-lista-vitrina { padding: 12px 16px; }
+  .modal.modal-lista-vitrina { --pad-y: 12px; --pad-x: 16px; }
   .modal-lista-vitrina .modal-cabeza { margin-bottom: 6px; }
   .modal-lista-vitrina .modal-cabeza h2 { font-size: 1rem; }
   .modal-lista-vitrina .lista-vitrina-pie { gap: 4px; padding-top: 6px; }
@@ -2789,7 +2801,7 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .modal-lista-vitrina .lista-vitrina-arriba .resultados-donde { max-height: 34vh; overflow: auto; }
 .lista-vitrina-totales { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
 .lista-anterior { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--mw-lilac-soft); }
-.lista-vitrina-renglones { flex: 1 1 auto; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 8px 0; display: grid; align-content: start; gap: 6px; }
+.lista-vitrina-renglones { flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 8px 0; display: grid; align-content: start; gap: 6px; }
 .lista-vitrina-renglones .vacia { padding: 16px 4px; }
 .renglon-vitrina { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--mw-border); border-radius: 10px; background: var(--surface); transition: background-color 400ms ease, border-color 400ms ease; }
 .renglon-vitrina .mini-vit { width: 44px; height: 44px; }
@@ -2802,7 +2814,13 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .renglon-vitrina-cantidad { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .renglon-vitrina-cantidad .btn { min-width: 40px; min-height: 40px; font-size: 1.1rem; }
 .renglon-vitrina-cantidad strong { min-width: 24px; text-align: center; }
-.lista-vitrina-pie { flex: none; display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--mw-border); background: var(--surface); }
+.lista-vitrina-pie {
+  flex: none; display: grid; gap: 8px; border-top: 1px solid var(--mw-border); background: var(--surface);
+  /* Siempre a la vista abajo, aunque la ventana se deslice. */
+  position: sticky; bottom: calc(-1 * var(--pad-y, 22px)); z-index: 2;
+  margin: 0 calc(-1 * var(--pad-x, 22px)) calc(-1 * var(--pad-y, 22px));
+  padding: 10px var(--pad-x, 22px) calc(var(--pad-y, 22px) + env(safe-area-inset-bottom, 0px));
+}
 .lista-vitrina-pie .btn.primario { min-height: 48px; }
 .resumen-guardado { max-height: 22vh; overflow: auto; }
 .resumen-guardado ul { margin: 0; padding-left: 18px; }
@@ -2925,3 +2943,80 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .aviso-revision-abierta { background: var(--mw-lilac-soft); border: 1px solid var(--mw-border); border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
 .aviso-revision-abierta p { margin: 0 0 8px; }
 .acciones-en-linea { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* "Más opciones" (botones de foto): en tablet y compu se ven como siempre. */
+.mas-opciones-boton { display: none; }
+.mas-opciones { position: relative; }
+/* Celular (y pantallas bajas: celular acostado, teclado abierto): escaneo + cámara en una fila, lo demás en "Más opciones"; solo la lista se desliza. */
+@media (max-width: 600px), (max-height: 500px) {
+  .modal-fondo:has(> .modal-lista-vitrina) { padding: calc(var(--barra-alto, 61px) + 6px + env(safe-area-inset-top, 0px)) 6px 0; place-items: end center; }
+  .modal.modal-lista-vitrina {
+    --pad-y: 12px; --pad-x: 16px; width: min(720px, 100%); border-radius: 18px 18px 0 0;
+    height: calc(var(--alto-visible, 100dvh) - var(--barra-alto, 61px) - 6px - env(safe-area-inset-top, 0px)); max-height: none;
+  }
+  .modal-lista-vitrina .modal-cabeza h2 { font-size: 1.05rem; }
+  .modal-lista-vitrina .lista-vitrina-arriba { gap: 6px; }
+  .modal-lista-vitrina .lista-vitrina-arriba .resultados-donde { max-height: 28vh; }
+  .modal-lista-vitrina .lista-vitrina-renglones { min-height: 96px; }
+  .mas-opciones { justify-self: start; }
+  .mas-opciones-boton { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--mw-purple-dark); }
+  .mas-opciones-flecha { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .mas-opciones.abierto .mas-opciones-flecha { transform: rotate(180deg); }
+  .mas-opciones-menu { display: none; }
+  .mas-opciones.abierto .mas-opciones-menu {
+    display: block; position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; width: min(300px, calc(100vw - 48px));
+    padding: 6px; background: var(--surface); border: 1px solid var(--mw-border); border-radius: 12px; box-shadow: 0 10px 28px rgba(40, 16, 60, 0.18);
+    animation: aparecer-menu 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .mas-opciones-menu .escaner-foto-botones { display: grid; gap: 4px; margin: 0; }
+  .mas-opciones-menu .escaner-foto-botones .btn { width: 100%; justify-content: flex-start; min-height: 44px; border-color: transparent; }
+  .lista-vitrina-pie .btn.primario { min-height: 48px; }
+}
+/* El pie nunca se ensancha más que la ventana (textos largos se parten en renglones). */
+.lista-vitrina-pie > * { min-width: 0; }
+.lista-vitrina-pie .check { white-space: normal; align-items: flex-start; }
+.modal-lista-vitrina .lista-vitrina-arriba .btn, .modal-lista-vitrina .renglon-vitrina .btn { min-height: 44px; }
+.modal-lista-vitrina .renglon-vitrina-cantidad .btn { min-width: 44px; }
+@media (max-width: 600px), (max-height: 500px) {
+  /* Cámara solo con su ícono (el campo de escaneo necesita el ancho). */
+  .modal-lista-vitrina .campo-escaneo .boton-camara { font-size: 0; gap: 0; padding: 0 12px; min-width: 48px; }
+  .modal-lista-vitrina .campo-escaneo .boton-camara svg { width: 22px; height: 22px; }
+  .modal-lista-vitrina .modal-cabeza { flex-wrap: nowrap; }
+  .modal-lista-vitrina .modal-cabeza-botones .btn { padding: 0 12px; }
+}
+@keyframes aparecer-menu { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mas-opciones.abierto .mas-opciones-menu { animation: none; } .mas-opciones-flecha { transition: none; } }
+/* Las demás ventanas en celular: alto visible, encabezado (con Guardar) pegado arriba y el resto se desliza. */
+@media (max-width: 600px) {
+  .modal-fondo { padding: calc(8px + env(safe-area-inset-top, 0px)) 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .modal { max-height: calc(var(--alto-visible, 100dvh) - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); padding: 18px 16px; }
+  .modal > .modal-cabeza { top: -18px; margin: -18px -16px 12px; padding: 14px 16px 10px; }
+  .modal .modal-cabeza-botones .btn { min-height: 44px; }
+}
+
+/* Ventanas que se abren desde el panel de un espacio (Mover, Retirar, Existencia, Ver, Agregar lugar…):
+   el panel queda debajo de la barra de la app, así que se deja su alto arriba. */
+.panel-espacio .modal-fondo:not(:has(> .modal-lista-vitrina)), .vitrinas .modal-fondo:not(:has(> .modal-lista-vitrina)) { padding-top: calc(var(--barra-alto, 57px) + 8px + env(safe-area-inset-top, 0px)); }
+.panel-espacio .modal:not(.modal-lista-vitrina), .vitrinas .modal:not(.modal-lista-vitrina) { max-height: calc(var(--alto-visible, 100dvh) - var(--barra-alto, 57px) - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+.panel-espacio .modal.modal-revision, .vitrinas .modal.modal-revision { min-height: 0; }
+/* Pantallas táctiles y tablet: botones del encabezado de las ventanas (Cerrar, Guardar…) de 44 px. */
+@media (max-width: 1100px), (pointer: coarse) {
+  .modal .modal-cabeza-botones .btn { min-height: 44px; }
+}
+/* Pantallas bajas (celular acostado, teclado abierto): escaneo y "Más opciones" en una fila; casilla y Guardar lado a lado. */
+@media (max-height: 500px) {
+  .modal-lista-vitrina .lista-vitrina-arriba { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-bottom: 6px; }
+  .modal-lista-vitrina .lista-vitrina-arriba > * { flex: 1 1 100%; }
+  .modal-lista-vitrina .lista-vitrina-arriba > .campo-escaneo { flex: 1 1 260px; }
+  .modal-lista-vitrina .lista-vitrina-arriba > .mas-opciones { flex: none; }
+  .modal-lista-vitrina .modal-cabeza { margin-bottom: 6px; }
+  .modal-lista-vitrina .lista-vitrina-renglones { min-height: 88px; padding: 6px 0; }
+  .modal-lista-vitrina .lista-vitrina-pie { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-top: 8px; }
+  .modal-lista-vitrina .lista-vitrina-pie > :not(.check):not(button) { grid-column: 1 / -1; }
+  .modal-lista-vitrina .lista-vitrina-pie .check { font-size: 0.85rem; }
+  .modal-lista-vitrina .lista-vitrina-pie .btn.primario { width: auto; padding: 0 20px; min-height: 48px; }
+}
+@media (max-height: 500px) and (min-width: 601px) {
+  /* "Más opciones" queda a la derecha del campo: el menú abre hacia la izquierda para no salirse. */
+  .modal-lista-vitrina .mas-opciones.abierto .mas-opciones-menu { left: auto; right: 0; }
+}
