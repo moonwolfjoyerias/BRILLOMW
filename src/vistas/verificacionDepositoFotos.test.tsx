@@ -2,7 +2,7 @@
 // Cobrar y miniaturas de la foto de cada variante. Solo cálculos y HTML: nada
 // sale a Firebase. Datos inventados "claude_prueba".
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 vi.mock('../piloto', () => ({ PILOTO: false }));
@@ -49,6 +49,10 @@ describe('ticket de verificación: siempre la etiqueta', () => {
   });
 
   it('ticket de venta, presupuesto y totales NO cambian', () => {
+    // El presupuesto imprime la hora con segundos: reloj fijo para que los dos salgan con la misma.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-27T12:00:00'));
+    onTestFinished(() => { vi.useRealTimers(); });
     const sin = lineaDeApartado(ventana, ventana.apartados[0]);
     expect(lineasVendidas([conEtiqueta], ANA)).toEqual(lineasVendidas([sin], ANA));
     expect(calcularTotales([conEtiqueta, sinProducto], ANA)).toEqual(calcularTotales([sin, lineaDeApartado(ventana, ventana.apartados[1])], ANA));
