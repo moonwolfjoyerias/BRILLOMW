@@ -3,7 +3,7 @@
 // Nivel 2: interior del mueble (repisas con charolas/compartimentos, zona de
 // arriba y cajas de abajo). Nivel 3: panel del espacio con sus artículos,
 // conectados al inventario real (ver ubicaciones/modelo.ts).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../firebase';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -14,6 +14,10 @@ import { LUGARES, PlanoIso } from './PlanoIso';
 import { AccionesModal, MarcoModal } from './Modal';
 import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
+import { MAX_EXISTENCIA, MOTIVOS_VITRINA, guardarAjusteVitrina, problemaAjusteVitrina, puedeAjustarEnVitrina, type MotivoVitrina } from '../stock/ajusteVitrina';
+import { useRevisionAbierta } from '../revision/acciones';
+import type { Revision } from '../revision/modelo';
+const PantallaRevision = lazy(() => import('./RevisionInventario').then(m => ({ default: m.PantallaRevision })));
 import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, puedeSepararLados, resumenSepararLados, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
@@ -494,6 +498,10 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
   const [agregando, setAgregando] = useState(false);
   const [mover, setMover] = useState<{ u: UbicacionPieza; modo: 'mover' | 'retirar' } | null>(null);
   const [ver, setVer] = useState<Producto | null>(null);
+  // "Existencia" (solo Admin): ajustar la existencia desde aquí; con revisión abierta, se sugiere el reporte.
+  const [ajustar, setAjustar] = useState<UbicacionPieza | null>(null);
+  const [reporte, setReporte] = useState(false);
+  const revision = useRevisionAbierta(db);
   const [borrar, setBorrar] = useState(false);
   const [destello, setDestello] = useState<string | null>(null);
   const cambiado = datos.nombre.trim() !== espacio.nombre || datos.etiqueta.trim() !== (espacio.etiqueta ?? '') || datos.tipo !== espacio.tipo;
@@ -535,29 +543,10 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
         <p className="muted vacio">Este espacio está vacío.</p>
       ) : (
         <ul className="articulos-espacio">
-          {piezas.map(u => {
-            const p = porId.get(u.productoId);
-            const v = p?.variantes.find(x => x.id === u.varianteId);
-            const aqui = Number(u.lugares[espacio.id]) || 0;
-            const existencia = v?.stock ?? 0;
-            const ubicadas = totalUbicado(u);
-            return (
-              <li key={idUbicacion(u.productoId, u.varianteId)} className="articulo-espacio">
-                <Miniatura producto={p} className="mini-vit" />
-                <div className="articulo-texto">
-                  <strong>{p?.nombre ?? 'Artículo que ya no está en el inventario'}</strong>
-                  <span className="muted small">{[p?.codigo, v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : ''].filter(Boolean).join(' · ')}</span>
-                  <span className="small">Aquí: <strong>{aqui}</strong>{perfil.rol === 'admin' ? ` · existencia total: ${existencia}${existencia - ubicadas > 0 ? ` · sin ubicar: ${existencia - ubicadas}` : ''}` : ''}</span>
-                  {perfil.rol === 'admin' && ubicadas > existencia && <span className="chip pendiente">Hay {ubicadas} ubicadas y solo {existencia} en existencia: retira las que ya se vendieron.</span>}
-                </div>
-                <div className="articulo-acciones">
-                  {p && <button className="btn mini" onClick={() => setVer(p)}>Ver</button>}
-                  <button className="btn mini" onClick={() => setMover({ u, modo: 'mover' })}>Mover</button>
-                  <button className="btn mini" onClick={() => setMover({ u, modo: 'retirar' })}>Retirar</button>
-                </div>
-              </li>
-            );
-          })}
+          {piezas.map(u => (
+            <ArticuloEspacio key={idUbicacion(u.productoId, u.varianteId)} u={u} espacio={espacio} producto={porId.get(u.productoId)} perfil={perfil}
+              onVer={setVer} onMover={modo => setMover({ u, modo })} onExistencia={() => setAjustar(u)} />
+          ))}
         </ul>
       )}
       <div className="panel-pie">
@@ -574,6 +563,19 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
       {agregando && <AgregarArticulo espacio={espacio} mueble={mueble} productos={productos} perfil={perfil} onCerrar={() => setAgregando(false)} onListo={m => { setAgregando(false); listo(m); }} />}
       {mover && <MoverArticulo plano={plano} espacio={espacio} u={mover.u} modo={mover.modo} producto={porId.get(mover.u.productoId) ?? null} perfil={perfil} onCerrar={() => setMover(null)} onListo={m => { setMover(null); listo(m); }} />}
       {ver && <VerArticulo producto={ver} plano={plano} onCerrar={() => setVer(null)} />}
+      {ajustar && (() => {
+        const p = porId.get(ajustar.productoId);
+        const v = p?.variantes.find(x => x.id === ajustar.varianteId);
+        if (!p || !v) return null;
+        return <AjustarExistencia producto={p} varianteId={v.id} ubicadas={totalUbicado(ajustar)} ruta={rutaEspacio(mueble, espacio)} perfil={perfil}
+          revision={revision ?? null} onIrReporte={() => { setAjustar(null); setReporte(true); }}
+          onCerrar={() => setAjustar(null)} onListo={m => { setAjustar(null); listo(m); }} />;
+      })()}
+      {reporte && revision && (
+        <Suspense fallback={<p className="muted" role="status">Abriendo el reporte…</p>}>
+          <PantallaRevision perfil={perfil} plano={plano} revision={revision} vistaInicial="reporte" onSalir={() => setReporte(false)} />
+        </Suspense>
+      )}
       {borrar && (
         <Reasignar plano={plano} titulo={`Quitar ${espacio.nombre}`} quitar={[espacio.id]} perfil={perfil}
           texto={`Se quita ${espacio.nombre} de ${mueble.nombre}. Los artículos NO se borran del inventario.`}
@@ -585,6 +587,102 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
           }} />
       )}
     </aside>
+  );
+}
+
+/** Un artículo del espacio: foto, cuántas hay aquí y (solo Admin) la existencia. */
+export function ArticuloEspacio({ u, espacio, producto: p, perfil, onVer, onMover, onExistencia }: {
+  u: UbicacionPieza; espacio: Espacio; producto?: Producto; perfil: PerfilUsuario;
+  onVer: (p: Producto) => void; onMover: (modo: 'mover' | 'retirar') => void; onExistencia: () => void;
+}) {
+  const v = p?.variantes.find(x => x.id === u.varianteId);
+  const aqui = Number(u.lugares[espacio.id]) || 0;
+  const existencia = v?.stock ?? 0;
+  const ubicadas = totalUbicado(u);
+  return (
+    <li className="articulo-espacio">
+      <Miniatura producto={p} className="mini-vit" />
+      <div className="articulo-texto">
+        <strong>{p?.nombre ?? 'Artículo que ya no está en el inventario'}</strong>
+        <span className="muted small">{[p?.codigo, v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : ''].filter(Boolean).join(' · ')}</span>
+        <span className="small">Aquí: <strong>{aqui}</strong>{perfil.rol === 'admin' ? ` · existencia total: ${existencia}${existencia - ubicadas > 0 ? ` · sin ubicar: ${existencia - ubicadas}` : ''}` : ''}</span>
+        {perfil.rol === 'admin' && ubicadas > existencia && <span className="chip pendiente">Hay {ubicadas} ubicadas y solo {existencia} en existencia: retira las que ya se vendieron.</span>}
+      </div>
+      <div className="articulo-acciones">
+        {p && <button className="btn mini" onClick={() => onVer(p)}>Ver</button>}
+        <button className="btn mini" onClick={() => onMover('mover')}>Mover</button>
+        <button className="btn mini" onClick={() => onMover('retirar')}>Retirar</button>
+        {p && v && puedeAjustarEnVitrina(perfil) && <button className="btn mini" onClick={onExistencia}>Existencia</button>}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * "Existencia" (solo Administración): fija la existencia de la variante con un
+ * ajuste de Stock (motivo obligatorio). Con una revisión abierta, primero sugiere
+ * ajustar desde el reporte (Diferencias) para no corregir dos veces.
+ */
+export function AjustarExistencia({ producto, varianteId, ubicadas, ruta, perfil, revision, onIrReporte, onCerrar, onListo }: {
+  producto: Producto; varianteId: string; ubicadas: number; ruta: string; perfil: PerfilUsuario; revision: Revision | null;
+  onIrReporte: () => void; onCerrar: () => void; onListo: (msg: string) => void;
+}) {
+  const v = producto.variantes.find(x => x.id === varianteId);
+  const stock = v?.stock ?? 0;
+  const [nueva, setNueva] = useState(String(stock));
+  const [motivo, setMotivo] = useState<MotivoVitrina | ''>('');
+  const [otro, setOtro] = useState('');
+  const [aunAsi, setAunAsi] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const variante = v && etiquetaVariante(v) !== 'Única' ? etiquetaVariante(v) : '';
+  const conRevision = !!revision && !aunAsi;
+  return (
+    <MarcoModal titulo="Existencia" onCerrar={onCerrar} enviando={enviando} clase="modal-existencia-vitrina"
+      onEnviar={async e => {
+        e.preventDefault();
+        if (conRevision) return;
+        const d = { productoId: producto.id, varianteId, nueva, motivo, otro, ruta };
+        const p = problemaAjusteVitrina(d);
+        if (p) return setError(p);
+        setEnviando(true); setError(null);
+        const err = await guardarAjusteVitrina(db, d, perfil, equipoActual());
+        setEnviando(false);
+        if (err) return setError(err);
+        onListo(`Existencia de ${producto.nombre}${variante ? ` · ${variante}` : ''}: ${stock} → ${Number(nueva)}.`);
+      }}>
+      <p className="existencia-titulo"><strong>{producto.nombre}{variante ? ` · ${variante}` : ''}</strong></p>
+      <p className="small">Existencia en sistema: <strong>{stock}</strong> · Ubicadas en la tienda: <strong>{ubicadas}</strong></p>
+      {conRevision ? (
+        <div className="aviso-revision-abierta" role="alert">
+          <p className="small">Hay una revisión abierta. Para no corregir dos veces, ajusta desde el reporte de la revisión (Diferencias).</p>
+          <div className="acciones-en-linea">
+            <button type="button" className="btn primario mini" onClick={onIrReporte}>Ir al reporte</button>
+            <button type="button" className="btn mini" onClick={() => setAunAsi(true)}>Ajustar aquí de todos modos</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <label className="campo"><span>Nueva existencia</span>
+            <input type="number" min={0} max={MAX_EXISTENCIA} step={1} inputMode="numeric" value={nueva} onChange={e => { setNueva(e.target.value); setError(null); }} autoFocus />
+          </label>
+          {ubicadas !== stock && <button type="button" className="btn mini" onClick={() => { setNueva(String(ubicadas)); setError(null); }}>Igualar a las ubicadas ({ubicadas})</button>}
+          <label className="campo"><span>Motivo</span>
+            <select value={motivo} onChange={e => { setMotivo(e.target.value as MotivoVitrina | ''); setError(null); }} required>
+              <option value="">Elige el motivo…</option>
+              {MOTIVOS_VITRINA.map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </label>
+          {motivo === 'Otro' && <label className="campo"><span>¿Cuál?</span><input value={otro} onChange={e => { setOtro(e.target.value); setError(null); }} maxLength={200} /></label>}
+          <p className="muted small">Queda como ajuste en el historial de Stock: Desde Vitrinas · {ruta}.</p>
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        {!conRevision && <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar existencia'}</button>}
+      </AccionesModal>
+    </MarcoModal>
   );
 }
 

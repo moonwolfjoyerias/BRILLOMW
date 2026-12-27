@@ -73,14 +73,14 @@ function filasConNombre(m: Mueble) {
   return filasParaContar(m);
 }
 
-export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil: PerfilUsuario; plano: Plano; revision: Revision; onSalir: () => void }) {
+export function PantallaRevision({ perfil, plano, revision, onSalir, vistaInicial = 'contar' }: { perfil: PerfilUsuario; plano: Plano; revision: Revision; onSalir: () => void; vistaInicial?: 'contar' | 'reporte' }) {
   const catalogo = useCatalogo();
   const productos = useMemo(() => (catalogo.estado === 'listo' ? catalogo.productos : []), [catalogo]);
   const porId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos]);
   const conteos = useConteos(db, revision.id);
   const [muebleId, setMuebleId] = useState<string | null>(() => plano.muebles.find(m => revision.muebles[m.id]?.estado === 'contando')?.id ?? null);
   const mueble = plano.muebles.find(m => m.id === muebleId) ?? null;
-  const [vista, setVista] = useState<'contar' | 'reporte'>('contar');
+  const [vista, setVista] = useState<'contar' | 'reporte'>(vistaInicial);
   const [aviso, setAviso] = useState(false);
   const sinTerminar = plano.muebles.filter(m => revision.muebles[m.id]?.estado !== 'terminada');
 

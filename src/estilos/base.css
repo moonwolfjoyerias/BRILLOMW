@@ -2919,3 +2919,9 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 /* Mueble Morado viejo: separar lado izquierdo y derecho (solo Admin, modo editar). */
 .aviso-separar-lados { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; background: var(--mw-lilac-soft); border: 1px solid var(--mw-border); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
 .vista-separar { margin: 0 0 12px; padding-left: 18px; line-height: 1.7; }
+
+/* Vitrinas → Existencia (solo Admin) */
+.modal-existencia-vitrina .existencia-titulo { margin: 0 0 4px; }
+.aviso-revision-abierta { background: var(--mw-lilac-soft); border: 1px solid var(--mw-border); border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
+.aviso-revision-abierta p { margin: 0 0 8px; }
+.acciones-en-linea { display: flex; flex-wrap: wrap; gap: 8px; }
