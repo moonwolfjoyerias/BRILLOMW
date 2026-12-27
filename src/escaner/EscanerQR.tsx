@@ -14,11 +14,14 @@ export type CorreccionExistenciaSeguida = {
 };
 type VarianteSeguida = { id: string; nombre: string; stock?: number; corregirExistencia?: CorreccionExistenciaSeguida };
 export type ResultadoSeguido =
-  | { ok: true; nombre: string; detalle?: string; foto?: string; variantes?: VarianteSeguida[]; corregirExistencia?: CorreccionExistenciaSeguida }
+  | { ok: true; nombre: string; detalle?: string; foto?: string; variantes?: VarianteSeguida[]; corregirExistencia?: CorreccionExistenciaSeguida;
+      /** Muestra "Otra talla o medida" (también en productos de una sola variante). */
+      otraTalla?: boolean }
   | { ok: false; error: string };
 export interface ModoSeguido {
   resolver: (texto: string) => ResultadoSeguido | Promise<ResultadoSeguido>;
-  onConfirmar: (texto: string, varianteId?: string) => void;
+  /** `talla`: lo escrito en "Otra talla o medida" (entonces no hay varianteId). */
+  onConfirmar: (texto: string, varianteId?: string, talla?: string) => void;
 }
 
 interface DetectorNativo { detect(v: HTMLVideoElement): Promise<{ rawValue: string }[]> }
@@ -187,13 +190,14 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
   const confirmacionRef = useRef(confirmacion);
   confirmacionRef.current = confirmacion;
 
-  function continuar(codigo: string, varianteId?: string) {
+  function continuar(codigo: string, varianteId?: string, talla?: string) {
     const modo = modoSeguido.current;
     const controlActual = control.current;
     if (!modo || !controlActual) return;
     if (temporizadorError.current) { clearTimeout(temporizadorError.current); temporizadorError.current = null; }
     if (!controlActual.confirmar(codigo)) return;
-    modo.onConfirmar(codigo, varianteId);
+    modo.onConfirmar(codigo, varianteId, talla);
+    setOtra(null);
     sonar('aceptado');
     try { navigator.vibrate?.(60); } catch { /* el dispositivo no admite vibración */ }
     setEscaneadas(controlActual.escaneadas);
@@ -201,6 +205,7 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
   }
 
   function rechazar(codigo: string) {
+    setOtra(null);
     control.current?.rechazar(codigo);
     setConfirmacion(null);
   }
@@ -240,6 +245,9 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
     setCorreccion(null);
   }
 
+  // "Otra talla o medida" de la pieza que se está confirmando (código → lo escrito).
+  const [otra, setOtra] = useState<{ codigo: string; texto: string } | null>(null);
+  const otraAbierta = !!confirmacion && otra?.codigo === confirmacion.codigo;
   const accionExistencia = confirmacion?.resultado.ok ? confirmacion.resultado.corregirExistencia : undefined;
 
   return createPortal(
@@ -298,6 +306,15 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
                           </div>
                         </>
                       )}
+                      {confirmacion.resultado.otraTalla && (otraAbierta ? (
+                        <form className="escaner-seguido-otra" onSubmit={e => { e.preventDefault(); const t = otra!.texto.trim(); if (t) continuar(confirmacion.codigo, undefined, t); }}>
+                          <input value={otra!.texto} onChange={e => setOtra({ codigo: confirmacion.codigo, texto: e.target.value })} maxLength={20} placeholder="Ej. 8, 45 cm" aria-label="Otra talla o medida" autoFocus />
+                          <button type="submit" className="btn primario" disabled={!otra!.texto.trim()}>Usar</button>
+                          <button type="button" className="btn" onClick={() => setOtra(null)}>Cancelar</button>
+                        </form>
+                      ) : (
+                        <button type="button" className="btn mini escaner-seguido-otra-boton" onClick={() => setOtra({ codigo: confirmacion.codigo, texto: '' })}>Otra talla o medida</button>
+                      ))}
                       {correccion?.codigo === confirmacion.codigo && (
                         <div className="escaner-seguido-correccion">
                           <label>

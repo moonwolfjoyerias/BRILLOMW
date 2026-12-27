@@ -3060,3 +3060,9 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .recuperar-destino { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 6px; }
 .recuperar-destino select { min-height: 44px; min-width: 220px; }
 @media (max-width: 600px) { .recuperar-destino select { width: 100%; min-width: 0; } }
+
+/* "Otra talla o medida" en renglones de una sola variante. */
+.renglon-variante-unica { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.escaner-seguido-otra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.escaner-seguido-otra input { min-height: 44px; flex: 1 1 120px; min-width: 0; }
+.escaner-seguido-otra-boton { min-height: 44px; }
