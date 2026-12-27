@@ -312,6 +312,81 @@ export function filasDe(m: Mueble, lado?: Lado): { fila: number; espacios: Espac
 /** ¿El mueble está dividido en lado izquierdo y derecho? */
 export const conLados = (m: Mueble) => m.espacios.some(e => e.lado);
 
+// ---------- Mueble Morado viejo (sin lados): separar izquierdo y derecho ----------
+// Los planos creados antes de los dos lados tienen "Parte de arriba" y espacios
+// SIN `lado`: los dos lados del dibujo abrían el mismo interior.
+
+/** ¿Es un mueble de dos lados (Mueble Morado) que todavía no tiene lados? */
+export const puedeSepararLados = (m: Mueble) =>
+  m.tipo === 'mueble' && m.lugar === 'centro' && !m.fueraDelLocal && !conLados(m) && m.espacios.some(e => e.fila !== FILA_ARRIBA && e.tipo !== 'zona');
+
+/** "Espacio 3", "Compartimento 3", "Izquierda 3" o vacío: nombre genérico que se puede cambiar. */
+const NOMBRE_GENERICO = /^\s*(espacio|compartimento|izquierda|derecha)?\s*\d*\s*$/i;
+
+/** Los espacios que se separan (todo menos la parte de arriba), en orden: repisa y posición. */
+const espaciosDeLado = (m: Mueble) => m.espacios.filter(e => e.fila !== FILA_ARRIBA && e.tipo !== 'zona');
+
+/** Cómo quedaría (vista previa): arriba compartida, izquierda con lo de siempre, derecha nueva vacía. */
+export function resumenSepararLados(p: Plano, m: Mueble): { arriba: number; izquierda: number; piezasIzquierda: number; derecha: number } {
+  const lado = espaciosDeLado(m);
+  return {
+    arriba: m.espacios.length - lado.length,
+    izquierda: lado.length,
+    piezasIzquierda: lado.reduce((s, e) => s + (p.conteo[e.id] ?? 0), 0),
+    derecha: lado.length
+  };
+}
+
+/**
+ * Separa el Mueble Morado viejo en dos lados. Pura.
+ * - La parte de arriba (zona) se queda igual, sin lado (compartida).
+ * - Los espacios que ya existen (mismos ids y piezas) pasan al lado izquierdo;
+ *   los de nombre genérico se llaman "Izquierda N" y los de nombre propio se respetan.
+ * - Se crean los mismos en el lado derecho (mismo tipo y fila), ids nuevos, "Derecha N", vacíos.
+ * No toca el conteo ni las ubicaciones: los ids de la izquierda no cambian.
+ */
+export function separarLados(p: Plano, muebleId: string, nuevo: (prefijo: string) => string = nuevoId): Plano | string {
+  const m = p.muebles.find(x => x.id === muebleId);
+  if (!m) return 'Ese mueble ya no existe.';
+  if (conLados(m)) return `${m.nombre} ya tiene lado izquierdo y derecho.`;
+  if (!puedeSepararLados(m)) return `${m.nombre} no se puede separar en dos lados.`;
+  const lado = espaciosDeLado(m);
+  const n = new Map(lado.map((e, i) => [e.id, i + 1]));
+  const izq = (e: Espacio): Espacio => ({ ...e, lado: 'izq', nombre: NOMBRE_GENERICO.test(e.nombre) ? `Izquierda ${n.get(e.id)}` : e.nombre });
+  const usados = new Set(p.muebles.flatMap(x => x.espacios.map(e => e.id)));
+  const der: Espacio[] = lado.map(e => {
+    let id = nuevo(`${m.id}-der`);
+    while (usados.has(id)) id = nuevo(`${m.id}-der`);
+    usados.add(id);
+    return { id, nombre: `Derecha ${n.get(e.id)}`, tipo: e.tipo, fila: e.fila, lado: 'der' };
+  });
+  const espacios = [...m.espacios.map(e => (n.has(e.id) ? izq(e) : e)), ...der];
+  return { ...p, muebles: p.muebles.map(x => (x.id === m.id ? { ...m, espacios } : x)) };
+}
+
+/**
+ * Para contar (Revisión del inventario): repisas con su nombre. Con lados:
+ * Arriba (compartida), luego Izquierda · Piso N y Derecha · Piso N, igual que Vitrinas.
+ */
+export function filasParaContar(m: Mueble): { clave: string; nombre: string; espacios: Espacio[] }[] {
+  const nombre = (fila: number, piso: number) => (fila === FILA_ARRIBA ? 'Arriba' : fila === FILA_ABAJO ? 'Abajo' : `Piso ${piso}`);
+  const conNombres = (filas: { fila: number; espacios: Espacio[] }[], pre: string, clave: string) => {
+    let piso = 0;
+    return filas.map(f => {
+      if (f.fila !== FILA_ARRIBA && f.fila !== FILA_ABAJO) piso++;
+      return { clave: `${clave}${f.fila}`, nombre: `${pre}${nombre(f.fila, piso)}`, espacios: f.espacios };
+    });
+  };
+  if (!conLados(m)) return conNombres(filasDe(m), '', '');
+  const sinLado = filasDe({ ...m, espacios: m.espacios.filter(e => !e.lado) });
+  return [
+    ...conNombres(sinLado.filter(f => f.fila === FILA_ARRIBA), '', ''),
+    ...conNombres(filasDe(m, 'izq'), 'Izquierda · ', 'izq'),
+    ...conNombres(filasDe(m, 'der'), 'Derecha · ', 'der'),
+    ...conNombres(sinLado.filter(f => f.fila !== FILA_ARRIBA), '', 'otro')
+  ];
+}
+
 export const piezasEnMueble = (p: Plano, m: Mueble) => m.espacios.reduce((s, e) => s + (p.conteo[e.id] ?? 0), 0);
 
 export function buscarEspacio(p: Plano, espacioId: string): { mueble: Mueble; espacio: Espacio } | null {

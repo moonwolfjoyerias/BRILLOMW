@@ -10,7 +10,7 @@ import { actorSinPreguntar, conIdentidad } from '../datos/identidad';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, fotoMostrable, type Producto } from '../pagina/producto';
 import { usePlano } from '../ubicaciones/acciones';
-import { FILA_ABAJO, FILA_ARRIBA, esFueraDelLocal, filasDe, gruposDe, type Mueble, type Plano } from '../ubicaciones/modelo';
+import { esFueraDelLocal, filasParaContar, gruposDe, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { elegidaParaConteo, resolverCodigoConteo, type CodigoConteo } from '../apartados/escanear';
 import { ElegirRepetido } from './ElegirRepetido';
 import type { CoincidenciaCodigo } from '../pagina/producto';
@@ -65,12 +65,12 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
   );
 }
 
-/** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo. */
+/** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo (por lado en el Mueble Morado). */
 function filasConNombre(m: Mueble) {
   // Esquina de la caja: por grupo (Mueble junto a la caja, Mueble bajo la caja).
-  if (m.espacios.some(e => e.grupo)) return gruposDe(m).map((g, i) => ({ fila: i, espacios: g.espacios, nombre: g.grupo || 'Otros' }));
-  let piso = 0;
-  return filasDe(m).map(f => ({ ...f, nombre: f.fila === FILA_ARRIBA ? 'Arriba' : f.fila === FILA_ABAJO ? 'Abajo' : `Piso ${++piso}` }));
+  if (m.espacios.some(e => e.grupo)) return gruposDe(m).map((g, i) => ({ clave: `g${i}`, espacios: g.espacios, nombre: g.grupo || 'Otros' }));
+  // Mueble Morado con lados: Arriba / Izquierda · Piso N / Derecha · Piso N (como Vitrinas).
+  return filasParaContar(m);
 }
 
 export function PantallaRevision({ perfil, plano, revision, onSalir }: { perfil: PerfilUsuario; plano: Plano; revision: Revision; onSalir: () => void }) {
@@ -325,7 +325,7 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         <select value={espacioId} onChange={e => setEspacioId(e.target.value)}>
           <option value={todo}>Todo el mueble (sin ir espacio por espacio)</option>
           {filasConNombre(mueble).map(f => (
-            <optgroup key={f.fila} label={f.nombre}>
+            <optgroup key={f.clave} label={f.nombre}>
               {f.espacios.map(e => <option key={e.id} value={e.id}>{e.nombre}{e.etiqueta ? ` · ${e.etiqueta}` : ''}</option>)}
             </optgroup>
           ))}

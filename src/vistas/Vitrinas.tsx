@@ -16,9 +16,9 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { doc, getDoc } from '../datos/firestore';
 import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
-  NOMBRE_LADO, GRUPOS_ESQUINA, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
+  NOMBRE_LADO, GRUPOS_ESQUINA, puedeSepararLados, resumenSepararLados, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, descartarDeMas, editarPlano, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { borrarLugarFuera, descartarDeMas, editarPlano, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
 import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
@@ -314,6 +314,7 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
 }) {
   const [nombre, setNombre] = useState(mueble.nombre);
   const [borrar, setBorrar] = useState(false);
+  const [separar, setSeparar] = useState(false);
   useEffect(() => setNombre(mueble.nombre), [mueble.nombre]);
   const filas = filasDe(mueble);
   const tipoRepisa: TipoEspacio = mueble.tipo === 'mueble' ? 'compartimento' : 'charola';
@@ -367,6 +368,14 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
         ) : <h2>{mueble.nombre}{ladoVisto ? ` · ${NOMBRE_LADO[ladoVisto].toLowerCase()}` : ''} <span className="muted small">· {pz(piezasVistas ?? piezas)}</span></h2>}
         <span className="leyenda"><span className="punto punto-lleno" /> con artículos <span className="punto punto-vacio" /> vacío</span>
       </div>
+      {/* Plano viejo (antes de los dos lados): los dos lados abrían lo mismo. Solo Administración lo separa. */}
+      {editar && perfil.rol === 'admin' && puedeSepararLados(mueble) && (
+        <div className="aviso-separar-lados">
+          <span className="small">Este mueble todavía no tiene lado izquierdo y derecho: los dos lados del dibujo abren lo mismo.</span>
+          <button className="btn" onClick={() => setSeparar(true)}>Separar lado izquierdo y derecho</button>
+        </div>
+      )}
+      {separar && <SepararLados plano={plano} mueble={mueble} perfil={perfil} onCerrar={() => setSeparar(false)} />}
 
       {conGrupos ? (
         <div className="mueble-int grupos">
@@ -415,6 +424,37 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
           }} />
       )}
     </section>
+  );
+}
+
+/** Vista previa y confirmación de "Separar lado izquierdo y derecho" (Mueble Morado viejo). */
+function SepararLados({ plano, mueble, perfil, onCerrar }: { plano: Plano; mueble: Mueble; perfil: PerfilUsuario; onCerrar: () => void }) {
+  const r = resumenSepararLados(plano, mueble);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <MarcoModal titulo={`Separar ${mueble.nombre}`} onCerrar={onCerrar} enviando={enviando} sinConfirmarGuardar
+      onEnviar={async e => {
+        e.preventDefault();
+        setEnviando(true); setError(null);
+        const err = await separarLadosMueble(db, mueble.id, perfil, equipoActual(),
+          `${mueble.nombre}: se separó en lado izquierdo (${r.izquierda} espacios de siempre, ${pz(r.piezasIzquierda)}) y lado derecho (${r.derecha} espacios nuevos, vacíos); la parte de arriba queda compartida`);
+        setEnviando(false);
+        if (err) return setError(err);
+        onCerrar();
+      }}>
+      <ul className="vista-separar">
+        <li><strong>Arriba:</strong> compartida.</li>
+        <li><strong>Izquierda:</strong> {r.izquierda} espacios (con {pz(r.piezasIzquierda)}, se quedan).</li>
+        <li><strong>Derecha:</strong> {r.derecha} espacios nuevos, vacíos.</li>
+      </ul>
+      <p className="nota-apartado small">Las piezas ya ubicadas quedan en el lado izquierdo; si estaban del derecho, muévelas con Mover.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="button" className="btn" onClick={onCerrar}>Cancelar</button>
+        <button type="submit" className="btn primario" disabled={enviando}>{enviando ? 'Guardando…' : 'Separar los dos lados'}</button>
+      </AccionesModal>
+    </MarcoModal>
   );
 }
 
