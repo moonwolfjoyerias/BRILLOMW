@@ -940,10 +940,13 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
             placeholder="Escanea o escribe nombre, NOEM o código" aria-label="Artículo" autoFocus />
         </div>
         {/* Mismo camino que un código escaneado: el código leído de la foto, o el producto elegido por su foto. */}
-        <div className="escaner-foto-botones">
-          <BotonLeerFoto onCodigo={t => escanear(t)} />
-          <BotonBuscarPorFoto productos={productos} etiqueta="Buscar por foto de la pieza" onElegir={elegir} />
-        </div>
+        {/* En celular van juntos en "Más opciones" (menú pequeño); en tablet y compu, a la vista. */}
+        <MasOpciones>
+          <div className="escaner-foto-botones">
+            <BotonLeerFoto onCodigo={t => escanear(t)} />
+            <BotonBuscarPorFoto productos={productos} etiqueta="Buscar por foto de la pieza" onElegir={elegir} />
+          </div>
+        </MasOpciones>
         {aviso && <p className={aviso === TEXTO_NO_ENCONTRE ? 'nota-apartado small' : aviso.startsWith('Código sin registrar') ? 'aviso-sin-alta small' : 'aviso-ok small'} role="status">{aviso === TEXTO_NO_ENCONTRE ? `${aviso}. Puedes buscarlo por nombre.` : aviso}</p>}
         {resultados.length > 0 && (
           <ul className="resultados-donde">
@@ -1016,6 +1019,30 @@ function AgregarArticulo({ espacio, mueble, productos, perfil, onCerrar, onListo
         <button type="submit" className="btn primario ancho" disabled={enviando || !lista.length}>{enviando ? 'Guardando…' : resumen ? `Reintentar (${pz(tot.piezas)})` : `Guardar todo en ${espacio.nombre}`}</button>
       </div>
     </MarcoModal>
+  );
+}
+
+/**
+ * "Más opciones": en pantallas de 600 px o menos junta los botones de foto en un
+ * menú pequeño (en tablet y compu se ven como siempre). El menú NO se desmonta al
+ * cerrarse: las ventanas que abren esos botones siguen vivas.
+ */
+export function MasOpciones({ children }: { children: React.ReactNode }) {
+  const [abierto, setAbierto] = useState(false);
+  const caja = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: PointerEvent) => { if (caja.current && !caja.current.contains(e.target as Node)) setAbierto(false); };
+    window.addEventListener('pointerdown', fuera);
+    return () => window.removeEventListener('pointerdown', fuera);
+  }, [abierto]);
+  return (
+    <div className={`mas-opciones${abierto ? ' abierto' : ''}`} ref={caja}>
+      <button type="button" className="btn mas-opciones-boton" aria-expanded={abierto} onClick={() => setAbierto(a => !a)}>
+        Más opciones <span className="mas-opciones-flecha" aria-hidden="true">▾</span>
+      </button>
+      <div className="mas-opciones-menu" role="group" aria-label="Más opciones">{children}</div>
+    </div>
   );
 }
 

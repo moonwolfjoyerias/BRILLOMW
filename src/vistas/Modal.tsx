@@ -138,6 +138,7 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
   const [ranura, setRanura] = useState<HTMLElement | null>(null);
   const cerrarRef = useRef(cerrar);
   cerrarRef.current = cerrar;
+  useAltoVisible();
   useEffect(() => {
     const alTeclear = (e: KeyboardEvent) => e.key === 'Escape' && !enviando && !sinCerrar && cerrarRef.current();
     window.addEventListener('keydown', alTeclear);
@@ -171,6 +172,36 @@ export function MarcoModal({ titulo, onCerrar, enviando, children, onEnviar, cla
       </RanuraAcciones.Provider>
     </div>
   );
+}
+
+/**
+ * Alto que de verdad se ve (sin el teclado del celular): --alto-visible,
+ * --vv-arriba y --barra-alto en <html>, desde visualViewport. Las ventanas lo usan en lugar
+ * de 100vh para que el campo y Guardar sigan a la vista con el teclado abierto.
+ */
+let ventanasAbiertas = 0;
+export function useAltoVisible() {
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const raiz = document.documentElement;
+    const medir = () => {
+      raiz.style.setProperty('--alto-visible', `${Math.round(vv.height)}px`);
+      raiz.style.setProperty('--vv-arriba', `${Math.round(vv.offsetTop)}px`);
+      // La barra de arriba tapa las ventanas que se abren dentro del panel de Vitrinas.
+      const barra = document.querySelector('header.barra');
+      if (barra) raiz.style.setProperty('--barra-alto', `${Math.round(barra.getBoundingClientRect().height)}px`);
+    };
+    ventanasAbiertas++;
+    medir();
+    vv.addEventListener('resize', medir);
+    vv.addEventListener('scroll', medir);
+    return () => {
+      vv.removeEventListener('resize', medir);
+      vv.removeEventListener('scroll', medir);
+      if (--ventanasAbiertas === 0) ['--alto-visible', '--vv-arriba', '--barra-alto'].forEach(v => raiz.style.removeProperty(v));
+    };
+  }, []);
 }
 
 /**
