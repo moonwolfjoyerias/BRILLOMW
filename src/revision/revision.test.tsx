@@ -106,7 +106,8 @@ describe('ubicación al terminar la vitrina', () => {
     await registrarConteo(null as never, rev, pieza, espacioTodo(v1.id), { fijar: 1 }, v1.id, STAFF);
     expect(await terminarMueble(null as never, rev, v1, STAFF, 'tienda')).toBeNull();
     expect(F.datos.get(`${COL_UBICACION}/p1__v6`)).toMatchObject({ lugares: { [ch1]: 2 }, espacios: [ch1] });
-    expect(F.datos.get(`${COL_UBICACION}/p9__v1`)).toMatchObject({ lugares: { 'v5-ch1': 2 } });
+    // La charola 2 no se contó en esta revisión: lo que estaba ubicado ahí se queda.
+    expect((F.datos.get(`${COL_UBICACION}/p9__v1`) as { lugares: Record<string, number> }).lugares).toEqual({ [ch2]: 1, 'v5-ch1': 2 });
     // Las piezas por espacio van en el documento del mueble (brilloPlanoConteo/v1), no en el plano.
     const c = F.datos.get(`brilloPlanoConteo/${v1.id}`) as never as { conteo: Record<string, number> };
     expect(c.conteo[ch1]).toBe(2);

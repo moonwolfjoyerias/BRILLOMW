@@ -25,7 +25,7 @@ import { moverStock, puedeMoverStock } from '../stock/acciones';
 import { MarcoModal, correrEnvio } from './Modal';
 import { ReporteRevision } from './ReporteRevision';
 import { PersonaIdentificada } from './personaIdentificada';
-import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, registrarSinAlta, terminarMueble, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
+import { iniciarRevision, leerRevisionesAnteriores, puedeContar, reabrirMueble, registrarConteo, registrarSinAlta, terminarMueble, vistaPreviaTerminar, useConteos, useRevisionAbierta, veSistemaEnRevision } from '../revision/acciones';
 import { textoSinAlta, codigoSinAlta } from '../pagina/codigoSinAlta';
 import {
   NOMBRE_ESTADO_MUEBLE, colorConteo, espacioTodo, piezasContadasEnMueble, textoContinuar,
@@ -63,6 +63,12 @@ export function BotonRevisionInventario({ perfil }: { perfil: PerfilUsuario }) {
       {anteriores && <RevisionesAnteriores perfil={perfil} onCerrar={() => setAnteriores(false)} />}
     </>
   );
+}
+
+/** "Se van a quitar N piezas de {espacios} porque no se contaron ahí. ¿Seguro?" */
+export function textoQuitar(n: number, espacios: string[]): string {
+  const lista = espacios.length <= 4 ? espacios.join(', ') : `${espacios.slice(0, 4).join(', ')} y ${espacios.length - 4} más`;
+  return `Se van a quitar ${n} ${n === 1 ? 'pieza' : 'piezas'} de ${lista} porque no se contaron ahí. ¿Seguro?`;
 }
 
 /** Repisas del mueble con su nombre: Arriba, Piso 1, Piso 2…, Abajo (por lado en el Mueble Morado). */
@@ -153,6 +159,18 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
   const [repetidos, setRepetidos] = useState<CoincidenciaCodigo<Producto>[]>([]);
   const [pendientes, setPendientes] = useState(0);
   const [terminando, setTerminando] = useState(false);
+  // Antes de Terminar: si se van a quitar piezas ubicadas que no se contaron ahí, se pide confirmar.
+  const [confirmarQuitar, setConfirmarQuitar] = useState<{ texto: string } | null>(null);
+  async function terminar(soloTodo: boolean) {
+    setTerminando(true);
+    const err = await escribir(() => terminarMueble(db, revision.id, mueble, perfil, equipoActual()));
+    setTerminando(false);
+    const nombre = mueble.nombre;
+    const fin = mueble.tipo === 'vitrina' ? 'terminada' : 'terminado';
+    setAviso(err ? { tipo: 'error', texto: err } : { tipo: 'ok', texto: soloTodo
+      ? `${nombre}: ${fin}. Se contó solo en "Todo el mueble": las ubicaciones en Vitrinas no cambiaron.`
+      : `${nombre}: ${fin}. Los espacios que se contaron uno por uno quedaron como la ubicación de cada pieza; los demás no cambiaron.` });
+  }
   const entrada = useRef<HTMLInputElement>(null);
   const cola = useRef<Promise<unknown>>(Promise.resolve());
   const estado = revision.muebles[mueble.id]?.estado ?? 'pendiente';
@@ -383,13 +401,28 @@ function ContarMueble({ perfil, revision, mueble, conteos, porId, productos, esc
         ) : (
           <button type="button" className="btn primario" disabled={terminando || pendientes > 0 || cargando} onClick={async () => {
             setTerminando(true);
-            const err = await escribir(() => terminarMueble(db, revision.id, mueble, perfil, equipoActual()));
-            setTerminando(false);
-            setAviso(err ? { tipo: 'error', texto: err } : { tipo: 'ok', texto: `${mueble.nombre}: ${mueble.tipo === 'vitrina' ? 'terminada' : 'terminado'}. Lo contado quedó como la ubicación de cada pieza en el plano.` });
+            const v = await vistaPreviaTerminar(db, revision.id, mueble);
+            if (typeof v === 'string') { setTerminando(false); setAviso({ tipo: 'error', texto: v }); return; }
+            if (v.quitar > 0) {
+              setTerminando(false);
+              setConfirmarQuitar({ texto: textoQuitar(v.quitar, Object.keys(v.porEspacio).map(id => mueble.espacios.find(e => e.id === id)?.nombre ?? id)) });
+              return;
+            }
+            await terminar(v.soloTodoElMueble);
           }}>{terminando ? 'Guardando…' : `Terminar ${mueble.tipo === 'vitrina' ? 'esta vitrina' : 'este mueble'}`}</button>
         )}
       </div>
 
+      {confirmarQuitar && (
+        <MarcoModal titulo="¿Terminar?" onCerrar={() => setConfirmarQuitar(null)} sinConfirmar>
+          <p className="aviso-quitar" role="alert">{confirmarQuitar.texto}</p>
+          <p className="muted small">Lo que estaba ubicado ahí y no se contó queda "sin ubicar" (no se borra del inventario). Administración puede regresarlo desde el reporte.</p>
+          <div className="acciones">
+            <button type="button" className="btn" onClick={() => setConfirmarQuitar(null)}>Seguir contando</button>
+            <button type="button" className="btn primario" onClick={() => { setConfirmarQuitar(null); void terminar(false); }}>Sí, terminar</button>
+          </div>
+        </MarcoModal>
+      )}
       {repetidos.length > 0 && <ElegirRepetido opciones={repetidos} onElegir={c => { tomarCodigo(elegidaParaConteo(c)); entrada.current?.focus(); }} onCerrar={() => { setRepetidos([]); entrada.current?.focus(); }} />}
       {elegir && (
         <MarcoModal titulo={`¿Cuál variante de ${elegir.nombre}?`} onCerrar={() => { setElegir(null); setOtraTalla(''); entrada.current?.focus(); }} sinConfirmar>

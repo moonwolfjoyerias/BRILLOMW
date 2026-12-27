@@ -3,7 +3,8 @@
 // leída del producto real en ese instante (para la compensación por ventas).
 import { useEffect, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { collection, doc, getDoc, getDocs, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, type Firestore } from '../datos/firestore';
+import { COL_RESPALDO_UBICACIONES, armarRespaldo, deRespaldo, idRespaldo, planTerminar, quitadasAlTerminar, type RespaldoUbicaciones } from './terminar';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento, leerHistorial } from '../stock/acciones';
 import { cambiarExistencia } from '../stock/modelo';
@@ -19,7 +20,7 @@ import { esSinAlta, idConteoSinAlta, ligarCodigo, sinAltaPendiente, sumarSinAlta
 import { nuevoIdVariante } from '../pagina/edicion';
 import { etiquetaVariante, normalizarProducto } from '../pagina/producto';
 import {
-  COL_REVISIONES, DOC_ACTUAL, SUB_CONTEOS, aplicarCambio, idConteo, normalizarRevision, nuevaRevision, ubicacionesDeMueble,
+  COL_REVISIONES, DOC_ACTUAL, SUB_CONTEOS, aplicarCambio, idConteo, normalizarRevision, nuevaRevision,
   espacioTodo, esEspacioTodo, esTallaPorRevisar, type CambioConteo, type Conteo, type DatosPieza, type Revision
 } from './modelo';
 
@@ -153,17 +154,112 @@ export async function registrarConteo(
  * Termina un mueble: lo contado en sus espacios queda como la ubicación de cada
  * pieza en el plano (src/ubicaciones). No toca existencias.
  */
+/** Piezas ubicadas hoy en esos espacios (las transacciones no consultan: se leen antes). */
+async function ubicacionesEnEspacios(db: Firestore, espacioIds: string[]): Promise<UbicacionPieza[]> {
+  const docs = new Map<string, UbicacionPieza>();
+  for (let i = 0; i < espacioIds.length; i += 30) {
+    const s = await getDocs(query(collection(db, COL_UBICACION), where('espacios', 'array-contains-any', espacioIds.slice(i, i + 30))));
+    s.docs.forEach(d => docs.set(d.id, d.data() as UbicacionPieza));
+  }
+  return [...docs.values()];
+}
+
+/** Muebles con respaldo de ubicaciones en esta revisión (en vivo): muebleId → ¿ya se regresó? */
+export function useRespaldosRevision(db: Firestore, revId: string, activo: boolean): Map<string, boolean> | null {
+  const [mapa, setMapa] = useState<Map<string, boolean> | null>(null);
+  useEffect(() => {
+    if (!activo) return;
+    return onSnapshot(query(collection(db, COL_RESPALDO_UBICACIONES), where('revId', '==', revId)), s => {
+      const m = new Map<string, boolean>();
+      s.docs.forEach(d => { const r = d.data() as RespaldoUbicaciones; m.set(r.muebleId, (m.get(r.muebleId) ?? true) && !!r.regresadoEn); });
+      setMapa(m);
+    }, () => setMapa(new Map()));
+  }, [db, revId, activo]);
+  return mapa;
+}
+
+/** Respaldos de ubicaciones de un mueble en esta revisión (todas las partes). */
+export async function leerRespaldoUbicaciones(db: Firestore, revId: string, muebleId: string): Promise<RespaldoUbicaciones[]> {
+  const s = await getDocs(query(collection(db, COL_RESPALDO_UBICACIONES), where('revId', '==', revId), where('muebleId', '==', muebleId)));
+  return s.docs.map(d => d.data() as RespaldoUbicaciones).sort((a, b) => a.parte - b.parte);
+}
+
+/**
+ * Antes de Terminar: qué espacios se reemplazan y cuántas piezas ubicadas se
+ * quitarían porque no se contaron ahí (para pedir confirmación). Sin existencias.
+ */
+export async function vistaPreviaTerminar(db: Firestore, revId: string, mueble: Mueble): Promise<{ espacios: string[]; soloTodoElMueble: boolean; quitar: number; porEspacio: Record<string, number> } | string> {
+  try {
+    const plan = planTerminar(mueble, await leerConteos(db, revId));
+    if (plan.soloTodoElMueble) return { espacios: [], soloTodoElMueble: true, quitar: 0, porEspacio: {} };
+    const q = quitadasAlTerminar(await ubicacionesEnEspacios(db, plan.espacios), plan.espacios, plan.piezas);
+    return { espacios: plan.espacios, soloTodoElMueble: false, quitar: q.total, porEspacio: q.porEspacio };
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/**
+ * Termina un mueble. Solo los espacios que se contaron uno por uno pasan a ser la
+ * ubicación de cada pieza; lo contado en "Todo el mueble" y los espacios sin
+ * conteo NO cambian ninguna ubicación. Antes de cambiar, se respalda cómo estaban
+ * (brilloRespaldosUbicaciones). No toca existencias.
+ */
 export async function terminarMueble(db: Firestore, revId: string, mueble: Mueble, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
   try {
-    const conteos = await leerConteos(db, revId);
-    const piezas = ubicacionesDeMueble(mueble, conteos);
-    const err = await guardarConteoEnEspacios(db, mueble.espacios.map(e => e.id), piezas, perfil, equipo, `revisión ${revId}: ${mueble.nombre} contado (${piezas.reduce((s, p) => s + Object.values(p.porEspacio).reduce((a, b) => a + b, 0), 0)} piezas ubicadas)`);
-    if (err) return err;
+    const plan = planTerminar(mueble, await leerConteos(db, revId));
+    if (!plan.soloTodoElMueble) {
+      // Respaldo (solo de los espacios que todavía no estaban respaldados: así queda como estaba ANTES del primer Terminar).
+      const previos = await leerRespaldoUbicaciones(db, revId, mueble.id);
+      const yaRespaldados = new Set(previos.flatMap(p => p.espacios));
+      const nuevos = plan.espacios.filter(e => !yaRespaldados.has(e));
+      if (nuevos.length) {
+        const partes = armarRespaldo(revId, mueble.id, nuevos, await ubicacionesEnEspacios(db, nuevos), perfil.nombre, new Date().toISOString(), previos.length ? Math.max(...previos.map(p => p.parte)) + 1 : 0);
+        for (const r of partes) await setDoc(doc(db, COL_RESPALDO_UBICACIONES, idRespaldo(revId, mueble.id, r.parte)), r);
+      }
+      const n = plan.piezas.reduce((s, p) => s + Object.values(p.porEspacio).reduce((a, b) => a + b, 0), 0);
+      const err = await guardarConteoEnEspacios(db, plan.espacios, plan.piezas, perfil, equipo, `revisión ${revId}: ${mueble.nombre} contado (${n} piezas ubicadas en ${plan.espacios.length} espacio(s) contados uno por uno; los demás no cambian)`);
+      if (err) return err;
+    }
     await runTransaction(db, async tx => {
       const sr = await tx.get(refRevision(db, revId));
       if (!sr.exists() || sr.data().estado !== 'abierta') throw new ErrorRevision('La revisión ya no está abierta.');
       tx.update(refRevision(db, revId), { [`muebles.${mueble.id}`]: { estado: 'terminada', por: perfil.nombre, terminadaEn: new Date().toISOString() } });
     });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Vista previa de "Regresar ubicaciones": por espacio, cuántas piezas hay hoy y cuántas había antes de Terminar. */
+export async function vistaPreviaRegresar(db: Firestore, revId: string, mueble: Mueble): Promise<{ espacios: { id: string; nombre: string; ahora: number; antes: number }[]; total: number } | null | string> {
+  try {
+    const partes = await leerRespaldoUbicaciones(db, revId, mueble.id);
+    if (!partes.length) return null;
+    const r = deRespaldo(partes);
+    const hoy = await ubicacionesEnEspacios(db, r.espacios);
+    const suma = (e: string, lista: { lugares?: Record<string, number>; porEspacio?: Record<string, number> }[]) => lista.reduce((s, x) => s + (Number((x.lugares ?? x.porEspacio)?.[e]) || 0), 0);
+    return {
+      espacios: r.espacios.map(id => ({ id, nombre: mueble.espacios.find(e => e.id === id)?.nombre ?? id, ahora: suma(id, hoy), antes: suma(id, r.piezas) })),
+      total: r.total
+    };
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** "Regresar ubicaciones a como estaban antes de Terminar" (solo Administración). No toca existencias. */
+export async function regresarUbicaciones(db: Firestore, revId: string, mueble: Mueble, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (!puedeAjustar(perfil)) return 'Solo Administración regresa las ubicaciones.';
+  try {
+    const partes = await leerRespaldoUbicaciones(db, revId, mueble.id);
+    if (!partes.length) return 'No hay respaldo de ubicaciones de este mueble en esta revisión.';
+    const r = deRespaldo(partes);
+    const err = await guardarConteoEnEspacios(db, r.espacios, r.piezas, perfil, equipo, `revisión ${revId}: ubicaciones de ${mueble.nombre} regresadas a como estaban antes de Terminar (${r.total} piezas en ${r.espacios.length} espacio(s))`);
+    if (err) return err;
+    const en = new Date().toISOString();
+    for (const p of partes) await updateDoc(doc(db, COL_RESPALDO_UBICACIONES, idRespaldo(revId, mueble.id, p.parte)), { regresadoEn: en, regresadoPor: perfil.nombre });
     return null;
   } catch (e) {
     return mensaje(e);

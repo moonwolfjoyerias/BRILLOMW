@@ -104,8 +104,8 @@ describe.skipIf(!correr)('Esquina de la caja (emulador, reglas del portal)', () 
     const leer = async () => normalizarRevision(revId, (await getDoc(doc(db, 'brilloRevisionesInventario', revId))).data()!)!;
     expect((await leer()).muebles[bustos.id]?.estado).toBe('terminada');
     expect((await leer()).muebles[esquina.id]?.estado).not.toBe('terminada');
-    // Lo contado reemplaza lo de la repisa (Busto 1 ya no tenía nada contado); la vitrina no se toca.
-    expect(await lugares(db, COLLAR)).toEqual({ 'v1-ch1': 1, 'bustos-b3': 2 });
+    // Solo Busto 3 se contó uno por uno: se reemplaza ese; Busto 1 (no contado) y la vitrina no se tocan.
+    expect(await lugares(db, COLLAR)).toEqual({ 'v1-ch1': 1, 'bustos-b1': 1, 'bustos-b3': 2 });
     expect(await terminarMueble(db, revId, esquina, staff, 'claude_prueba')).toBeNull();
     expect((await leer()).muebles[esquina.id]?.estado).toBe('terminada');
     expect(await lugares(db, ARETES)).toEqual({ 'caja-u2i': 3 });
