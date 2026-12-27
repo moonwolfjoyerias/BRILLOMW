@@ -11,7 +11,7 @@ import { etiquetaVariante, type Producto } from '../pagina/producto';
 import { AccionesModal, MarcoModal } from './Modal';
 import { aplicarRecuperacion, leerBitacoraInventario } from '../ubicaciones/acciones';
 import type { Mueble, Plano } from '../ubicaciones/modelo';
-import { avisosRenglones, listoParaAplicar, reconstruir, renglonesDe, type RenglonRecuperar, type ResultadoRecuperar } from '../ubicaciones/recuperar';
+import { avisosRenglones, listoParaAplicar, reconstruir, renglonesDe, totalEsperado, type RenglonRecuperar, type ResultadoRecuperar } from '../ubicaciones/recuperar';
 
 const pz = (n: number) => `${n} pieza${n === 1 ? '' : 's'}`;
 const aLocal = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -35,19 +35,29 @@ export function RecuperarUbicaciones({ plano, mueble, productos, perfil, onCerra
   const avisos = avisosRenglones(renglones, productos);
   const aplicables = renglones.filter(listoParaAplicar);
   const total = aplicables.reduce((s, r) => s + r.cantidad, 0);
+  const esperado = res ? totalEsperado(res) : 0;
+  const quitadas = esperado - renglones.reduce((s, r) => s + r.cantidad, 0);
+  const faltan = (f: (r: RenglonRecuperar) => boolean) => renglones.filter(f).reduce((s, r) => s + r.cantidad, 0);
+  const sinEspacio = faltan(r => !r.espacioId);
+  const sinProducto = faltan(r => !!r.espacioId && !r.candidatos.length);
+  const porElegir = faltan(r => !!r.espacioId && r.candidatos.length > 0 && (!r.productoId || !r.varianteId));
+  const fantasmas = res?.espaciosQueNoExisten ?? [];
+  const elegirEspacio = (ruta: string, espacioId: string) => setRenglones(rs => rs.map(r => (r.rutaVieja === ruta ? { ...r, espacioId } : r)));
   const cambiar = (clave: string, c: Partial<RenglonRecuperar>) => setRenglones(rs => rs.map(r => (r.clave === clave ? { ...r, ...c } : r)));
   async function buscar() {
     const a = Date.parse(desde), b = Date.parse(hasta);
     if (!Number.isFinite(a) || !Number.isFinite(b) || a >= b) return setError('Elige un rango de fechas válido (desde antes que hasta).');
     setLeyendo(true); setError(null); setListo(null);
     try {
-      const r = reconstruir(await leerBitacoraInventario(db, a, b), plano, mueble);
+      const r = reconstruir(await leerBitacoraInventario(db, a, Math.max(b, Date.now())), plano, mueble, b);
       setRes(r); setRenglones(renglonesDe(r, productos));
     } catch { setError('No se pudo leer la bitácora. Revisa la conexión.'); }
     setLeyendo(false);
   }
   const orden = (id: string) => mueble.espacios.findIndex(e => e.id === id);
-  const espacios = [...new Set(renglones.map(r => r.espacioId))].sort((x, y) => orden(x) - orden(y));
+  // Cada grupo: un espacio actual, o un espacio que ya no existe (rutaVieja); Admin elige a dónde van.
+  const grupos = [...new Set(renglones.map(r => (r.rutaVieja ? `?${r.rutaVieja}` : r.espacioId)))].sort((x, y) => (x.startsWith('?') ? 1e6 : orden(x)) - (y.startsWith('?') ? 1e6 : orden(y)));
+  const espacios = [...new Set(renglones.filter(r => r.espacioId).map(r => r.espacioId))];
   return (
     <MarcoModal titulo={`Recuperar ubicaciones de ${mueble.nombre}`} onCerrar={onCerrar} enviando={enviando} clase="modal-amplio modal-recuperar" sinConfirmarGuardar
       onEnviar={async e => {
@@ -67,19 +77,46 @@ export function RecuperarUbicaciones({ plano, mueble, productos, perfil, onCerra
       </div>
       {listo ? <p className="aviso-ok" role="status">{listo}</p> : res && (
         <>
-          <p className="small"><strong>{pz(renglones.reduce((s, r) => s + r.cantidad, 0))}</strong> en {espacios.length} espacio(s) · {res.movimientos} movimiento(s) leídos</p>
+          <div className={`recuperar-totales${total < esperado ? ' falta' : ''}`} role="status">
+            <div><span className="muted small">Según la bitácora</span><strong>{pz(esperado)}</strong></div>
+            <div><span className="muted small">Se van a ubicar</span><strong>{pz(total)}</strong></div>
+            {total < esperado && <div><span className="muted small">Faltan</span><strong>{pz(esperado - total)}</strong></div>}
+            <p className="small">
+              {total < esperado ? [
+                sinEspacio && `${pz(sinEspacio)} de espacios que ya no existen (elige a dónde van)`,
+                porElegir && `${pz(porElegir)} sin producto o variante elegidos`,
+                sinProducto && `${pz(sinProducto)} fuera del catálogo`,
+                quitadas > 0 && `${pz(quitadas)} que quitaste`
+              ].filter(Boolean).join(' · ') : 'Todo listo para ubicar.'} · {espacios.length} espacio(s) · {res.movimientos} movimiento(s) leídos
+            </p>
+          </div>
           {(avisos.length > 0 || res.avisos.length > 0 || res.espaciosQueNoExisten.length > 0) && (
             <ul className="recuperar-avisos">
               {avisos.map((a, i) => <li key={`a${i}`}>{a}</li>)}
-              {res.espaciosQueNoExisten.map(x => <li key={x.ruta}>{x.ruta} ya no existe ({pz(x.piezas)}): no se pueden ubicar ahí.</li>)}
+              {res.renombrados.map(x => <li key={x.ruta}>{x.ruta} se renombró: ahora es {nombreEsp(x.espacioId)}.</li>)}
+              {fantasmas.map(x => <li key={x.ruta}>{x.ruta} ya no existe ({pz(x.piezas)}){x.renombradoMs ? `: se renombró el ${new Date(x.renombradoMs).toLocaleDateString('es-MX')} y la bitácora no dice a cuál` : ''}. Elige abajo a qué espacio actual van.</li>)}
               {res.avisos.map(x => <li key={x.id}>{new Date(x.ms).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}: «{x.descripcion}» movió piezas sin decir cuáles; revísalo a mano.</li>)}
             </ul>
           )}
-          {!renglones.length ? <p className="muted">No hay movimientos de {mueble.nombre} en esas fechas.</p> : espacios.map(eid => (
-            <section key={eid} className="recuperar-espacio">
-              <h4>{nombreEsp(eid)}</h4>
+          {!renglones.length ? <p className="muted">No hay movimientos de {mueble.nombre} en esas fechas.</p> : grupos.map(g => {
+            const vieja = g.startsWith('?') ? g.slice(1) : null;
+            const f = vieja ? fantasmas.find(x => x.ruta === vieja) : null;
+            const elegido = vieja ? renglones.find(r => r.rutaVieja === vieja)?.espacioId ?? '' : '';
+            const deGrupo = (r: RenglonRecuperar) => (vieja ? r.rutaVieja === vieja : !r.rutaVieja && r.espacioId === g);
+            const nombreG = vieja ? f?.nombre ?? vieja : nombreEsp(g);
+            return (
+            <section key={g} className={`recuperar-espacio${vieja ? ' vieja' : ''}`}>
+              {vieja ? (
+                <label className="recuperar-destino">
+                  <span><strong>{nombreG}</strong> <span className="chip pendiente">ya no existe</span> →</span>
+                  <select value={elegido} onChange={e => elegirEspacio(vieja, e.target.value)} aria-label={`Espacio actual para ${nombreG}`}>
+                    <option value="">Elegir espacio…</option>
+                    {mueble.espacios.map(e => <option key={e.id} value={e.id}>{e.grupo ? `${e.grupo} › ` : ''}{e.nombre}</option>)}
+                  </select>
+                </label>
+              ) : <h4>{nombreG}</h4>}
               <ul>
-                {renglones.filter(r => r.espacioId === eid).map(r => {
+                {renglones.filter(deGrupo).map(r => {
                   const p = r.productoId ? porId.get(r.productoId) : undefined;
                   return (
                     <li key={r.clave} className={listoParaAplicar(r) ? '' : 'falta'}>
@@ -97,13 +134,14 @@ export function RecuperarUbicaciones({ plano, mueble, productos, perfil, onCerra
                         </select>
                       ) : <span className="muted small">{etiquetaVariante(p.variantes[0])}</span>) : <span />}
                       <span className="recuperar-cantidad">{r.cantidad}</span>
-                      <button type="button" className="btn mini" onClick={() => setRenglones(rs => rs.filter(x => x.clave !== r.clave))} aria-label={`Quitar ${r.nombre} de ${nombreEsp(eid)}`}>Quitar</button>
+                      <button type="button" className="btn mini" onClick={() => setRenglones(rs => rs.filter(x => x.clave !== r.clave))} aria-label={`Quitar ${r.nombre} de ${nombreG}`}>Quitar</button>
                     </li>
                   );
                 })}
               </ul>
             </section>
-          ))}
+            );
+          })}
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}

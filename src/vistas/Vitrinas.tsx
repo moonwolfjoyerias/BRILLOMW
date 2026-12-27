@@ -589,7 +589,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
         </div>
         <button className="btn" onClick={onCerrar} aria-label="Cerrar panel">Cerrar</button>
       </div>
-      {puedeEditarDatos && <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => conDatosDeEspacio(x, datos)), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta`).then(e => !e && listo('Guardado.')); }}>
+      {puedeEditarDatos && <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => conDatosDeEspacio(x, datos)), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta${datos.nombre.trim() !== espacio.nombre ? ` → ${datos.nombre.trim()}` : ''}`).then(e => !e && listo('Guardado.')); }}>
         <label className="campo"><span>Nombre</span><input value={datos.nombre} onChange={e => setDatos(d => ({ ...d, nombre: e.target.value }))} data-sin-confirmar /></label>
         <label className="campo"><span>Etiqueta</span><input value={datos.etiqueta} onChange={e => setDatos(d => ({ ...d, etiqueta: e.target.value }))} list="etiquetas-espacio" placeholder="Ej. Anillos, Exhibidor, Bolsas" data-sin-confirmar /></label>
         <datalist id="etiquetas-espacio">{ETIQUETAS_SUGERIDAS.map(x => <option key={x} value={x} />)}</datalist>

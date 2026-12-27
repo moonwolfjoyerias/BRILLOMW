@@ -13,7 +13,7 @@ import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import {
   COL_PLANO, COL_UBICACION, DOC_PLANO, aplicarLugarFuera, limpiarPlano, sinIndefinidos, separarLados, buscarEspacio, cambiarLugar, idUbicacion, normalizarPlano, planoInicial, quitarLugarFuera, reemplazarLugares,
-  type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, totalUbicado } from './modelo';
+  type DatosLugarFuera, type Plano, type UbicacionPieza, rutaEspacio, textoUbicadasDeMas, totalUbicado } from './modelo';
 import { COL_DE_MAS, MOTIVO_ENCONTRADAS, excesoAlUbicar, idDeMasSinAlta, idDeMasTalla, normalizarDeMas, type UbicadaDeMas } from './deMas';
 import { claveCodigo, codigoSinAlta, ligarCodigo, varianteParaCodigo } from '../pagina/codigoSinAlta';
 import { MOTIVO_TALLA_ENCONTRADA, destinoTalla, esTallaNueva, variantesConTallaNueva } from '../pagina/tallaNueva';
@@ -287,7 +287,7 @@ export async function moverPiezas(
         const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId: d.varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.a, lugar: nombreDe(d.a), por: perfil.nombre, en: ahora.toISOString(), estado: 'pendiente' };
         tx.set(doc(collection(db, COL_DE_MAS)), deMas);
       }
-      const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_piezas', conOrigen(`${d.cantidad} × ${d.nombre}: ${nombreDe(d.de)} → ${nombreDe(d.a)}${exceso > 0 ? ` (${exceso} ubicadas de más: pasan de la existencia)` : ''}`, equipo), equipo, ahora);
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'ubicar_piezas', conOrigen(`${d.cantidad} × ${d.nombre}: ${nombreDe(d.de)} → ${nombreDe(d.a)}${exceso > 0 ? textoUbicadasDeMas(exceso) : ''}`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;

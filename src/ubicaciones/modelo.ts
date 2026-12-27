@@ -196,6 +196,9 @@ export function agregarEsquinaCaja(p: Plano): Plano | string {
 }
 
 /** Cómo se nombra un espacio en "¿Dónde está?": "Repisa de bustos › Busto 3", "Esquina de la caja › Mueble bajo la caja › Repisa 2 izq". */
+/** Lo que moverPiezas agrega a la bitácora cuando se ubican más piezas que la existencia. */
+export const textoUbicadasDeMas = (n: number) => ` (${n} ubicadas de más: pasan de la existencia)`;
+
 export const rutaEspacio = (m: Pick<Mueble, 'nombre'>, e: Pick<Espacio, 'nombre' | 'grupo'>) => `${m.nombre} › ${e.grupo ? `${e.grupo} › ` : ''}${e.nombre}`;
 
 /** Grupos de un mueble en orden (los espacios sin grupo, al final). */

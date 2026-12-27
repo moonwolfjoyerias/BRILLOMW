@@ -1,6 +1,8 @@
 // Recuperar ubicaciones desde la bitácora. Datos "claude_prueba".
 import { describe, expect, it } from 'vitest';
-import { avisosRenglones, msDeRegistro, parsearMovimiento, reconstruir, renglonesDe, type RegistroBitacora } from './recuperar';
+import { avisosRenglones, listoParaAplicar, lugarDe, msDeRegistro, parsearMovimiento, parsearRenombre, reconstruir, renglonesDe, totalEsperado, type RegistroBitacora } from './recuperar';
+import { conOrigen } from '../pagina/actividad';
+import { textoCuentaCompartida } from '../sesion/actor';
 import { planoInicial } from './modelo';
 
 const plano = planoInicial();
@@ -32,7 +34,7 @@ describe('Recuperar ubicaciones', () => {
     ];
     const r = reconstruir([...regs].reverse(), plano, v4);
     expect(Object.fromEntries([...r.porEspacio].map(([e, m]) => [e, Object.fromEntries(m)]))).toEqual({ [ch(2)]: { 'Anillo Luna': 3 }, [ch(5)]: { 'Anillo Luna': 1 } });
-    expect(r.espaciosQueNoExisten).toEqual([{ ruta: 'Vitrina 4 › Charola 99', piezas: 2 }]);
+    expect(r.espaciosQueNoExisten).toEqual([{ ruta: 'Vitrina 4 › Charola 99', nombre: 'Charola 99', piezas: 2, porProducto: [['Dije Corazón', 2]], renombradoMs: null }]);
     expect(r.avisos.map(a => a.descripcion)).toEqual(['12 pieza(s) de Vitrina 4 › Charola 7 pasaron a sin ubicar antes de quitar un espacio']);
     expect(r.movimientos).toBe(6);
   });
@@ -62,5 +64,59 @@ describe('Recuperar ubicaciones', () => {
       '"Pieza Fantasma" no está en el catálogo: no se puede ubicar.',
       'Anillo Luna: se recuperarían 3 y la existencia es 2 (lo que pase irá a "ubicadas de más").'
     ]);
+  });
+
+  // Textos con la forma real de la bitácora (cuenta compartida de prueba, no real).
+  const CUENTA = 'tienda_claude_prueba';
+  const REALES = [
+    `Vitrina 4 › Encima de la vitrina · desde BRILLO (Tablet) · desde la cuenta compartida ${CUENTA}`,
+    `Vitrina 4 › Encima de la vitrina (4 ubicadas de más: pasan de la existencia) · desde BRILLO (Tablet) · desde la cuenta compartida ${CUENTA}`,
+    `Vitrina 4 › Zona 1 · desde BRILLO (Tablet) · desde la cuenta compartida ${CUENTA}`
+  ];
+
+  it('corta lo que agregan conOrigen, la cuenta compartida y "(N ubicadas de más…)"', () => {
+    // Los textos se arman con las mismas funciones que escriben la bitácora.
+    expect(`${conOrigen('Vitrina 4 › Zona 1', 'Tablet')} · ${textoCuentaCompartida(CUENTA)}`).toBe(REALES[2]);
+    expect(REALES.map(lugarDe)).toEqual(['Vitrina 4 › Encima de la vitrina', 'Vitrina 4 › Encima de la vitrina', 'Vitrina 4 › Zona 1']);
+    expect(lugarDe(`sin ubicar · desde BRILLO (PC) · desde la cuenta compartida ${CUENTA}`)).toBeNull();
+    expect(parsearMovimiento(reg(`6 × Anillo Luna claude_prueba: sin ubicar → ${REALES[1]}`))).toMatchObject({ cantidad: 6, nombre: 'Anillo Luna claude_prueba', de: null, a: 'Vitrina 4 › Encima de la vitrina' });
+    expect(parsearMovimiento(reg(`2 × Anillo Luna claude_prueba: Vitrina 4 › Charola 1 → ${REALES[0]}`))).toMatchObject({ de: 'Vitrina 4 › Charola 1', a: 'Vitrina 4 › Encima de la vitrina' });
+    const r = reconstruir([reg(`6 × Anillo Luna claude_prueba: sin ubicar → ${REALES[1]}`), reg(`1 × Anillo Luna claude_prueba: sin ubicar → ${REALES[0]}`)], plano, v4);
+    const encima = v4.espacios.find(e => e.nombre === 'Encima de la vitrina')!.id;
+    expect(r.espaciosQueNoExisten).toEqual([]);
+    expect(Object.fromEntries(r.porEspacio.get(encima)!)).toEqual({ 'Anillo Luna claude_prueba': 7 });
+  });
+
+  it('espacio renombrado: lo encuentra por editar_plano; si no dice a cuál, Admin elige', () => {
+    // Plano de prueba: Charola 6 ahora se llama G1 y Charola 7 se llama G2 (mismo id).
+    const p2 = structuredClone(plano);
+    const m = p2.muebles.find(x => x.nombre === 'Vitrina 4')!;
+    const g1 = m.espacios.find(e => e.nombre === 'Charola 6')!; g1.nombre = 'G1';
+    const g2 = m.espacios.find(e => e.nombre === 'Charola 7')!; g2.nombre = 'G2';
+    const regs = [
+      reg(`3 × Anillo Luna claude_prueba: sin ubicar → ${REALES[2]}`),
+      reg(`2 × Collar Estrella claude_prueba: sin ubicar → Vitrina 4 › Zona 2 · desde BRILLO (PC) · desde la cuenta compartida ${CUENTA}`),
+      // Formato nuevo (dice a cuál) y formato viejo (no lo dice).
+      reg(`Inventario visual: Vitrina 4 › Zona 1: nombre/etiqueta → G1 · desde BRILLO (PC)`, { accion: 'editar_plano' }),
+      reg(`Inventario visual: Vitrina 4 › Zona 2: nombre/etiqueta · desde BRILLO (PC) · desde la cuenta compartida ${CUENTA}`, { accion: 'editar_plano' }),
+      reg(`1 × Anillo Luna claude_prueba: sin ubicar → Vitrina 4 › G1 · desde BRILLO (PC)`)
+    ];
+    expect(parsearRenombre(regs[3])).toMatchObject({ mueble: 'Vitrina 4', viejo: 'Zona 2', nuevo: null });
+    const r = reconstruir(regs, p2, m);
+    expect(Object.fromEntries(r.porEspacio.get(g1.id)!)).toEqual({ 'Anillo Luna claude_prueba': 4 });
+    expect(r.renombrados).toEqual([{ ruta: 'Vitrina 4 › Zona 1', espacioId: g1.id }]);
+    expect(r.espaciosQueNoExisten).toMatchObject([{ ruta: 'Vitrina 4 › Zona 2', nombre: 'Zona 2', piezas: 2, renombradoMs: msDeRegistro(regs[3]) }]);
+    expect(totalEsperado(r)).toBe(6);
+    const prods = [
+      { id: 'claude_prueba_luna', nombre: 'Anillo Luna claude_prueba', variantes: [{ id: 'u', stock: 9 }] },
+      { id: 'claude_prueba_collar', nombre: 'Collar Estrella claude_prueba', variantes: [{ id: 'u', stock: 9 }] }
+    ];
+    const rs = renglonesDe(r, prods);
+    const vieja = rs.find(x => x.rutaVieja === 'Vitrina 4 › Zona 2')!;
+    expect(vieja).toMatchObject({ espacioId: '', cantidad: 2, productoId: 'claude_prueba_collar' });
+    expect(listoParaAplicar(vieja)).toBe(false); // falta elegir espacio
+    expect(listoParaAplicar({ ...vieja, espacioId: g2.id })).toBe(true);
+    // Movimientos después de "hasta" no cuentan; los renombres sí.
+    expect(totalEsperado(reconstruir(regs, p2, m, msDeRegistro(regs[3])))).toBe(5);
   });
 });
