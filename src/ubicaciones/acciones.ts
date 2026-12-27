@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, where, type Firestore, type Transaction } from '../datos/firestore';
+import { COL_RESPALDOS_VACIADO, armarRespaldoVaciado, planDeshacer, type RespaldoVaciado } from './respaldoVaciado';
 import { COL_CONTEO, CambiosConteo, combinarConteo, mueblesDe, normalizarConteo, repartirConteo, type ConteoPorMueble } from './conteo';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
@@ -298,7 +299,9 @@ export async function moverPiezas(
  * Antes de borrar espacios: pasa TODAS sus piezas a `destino` (otro espacio
  * o null = sin ubicar). Nunca borra artículos del inventario.
  */
-export async function vaciarEspacios(db: Firestore, espacioIds: string[], destino: string | null, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+export async function vaciarEspacios(db: Firestore, espacioIds: string[], destino: string | null, perfil: PerfilUsuario, equipo: string, motivo = 'antes de quitar un espacio'): Promise<string | null> {
+  // Quitar muebles o espacios es de Administración (antes Staff podía y las piezas quedaban sin ubicar).
+  if (perfil.rol !== 'admin') return 'Solo Administración quita muebles o espacios.';
   try {
     const docs = new Map<string, UbicacionPieza>();
     for (const id of espacioIds) {
@@ -318,6 +321,10 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
       }
       const conteo = await leerConteoTx(tx, db, plano, [...espacioIds.filter(e => buscarEspacio(plano, e)), destino]);
       const tiene = (e: string) => !!buscarEspacio(plano, e);
+      const ahora = new Date().toISOString();
+      // Respaldo para "Deshacer": cómo estaba cada pieza en esos espacios (brilloUbicacionRespaldos).
+      const respaldo = armarRespaldoVaciado(plano, espacioIds, [...actuales.values()], destino, perfil, ahora, motivo);
+      if (respaldo.total) tx.set(doc(collection(db, COL_RESPALDOS_VACIADO)), respaldo);
       let movidas = 0;
       actuales.forEach((u, id) => {
         const lugares = { ...u.lugares };
@@ -333,7 +340,69 @@ export async function vaciarEspacios(db: Firestore, espacioIds: string[], destin
       });
       escribirConteoTx(tx, db, conteo);
       const dest = destino ? buscarEspacio(plano, destino) : null;
-      const reg = nuevoRegistroActividad(perfil, 'inventario', 'reasignar_ubicacion', conOrigen(`${movidas} pieza(s) pasaron a ${dest ? rutaEspacio(dest.mueble, dest.espacio) : 'sin ubicar'} antes de quitar un espacio`, equipo), equipo);
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'reasignar_ubicacion', conOrigen(`${movidas} pieza(s) de ${respaldo.espacios.map(e => e.ruta).join(', ')} pasaron a ${dest ? rutaEspacio(dest.mueble, dest.espacio) : 'sin ubicar'} ${motivo} (con respaldo para deshacer)`, equipo), equipo);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/** Respaldos de "quitar mueble/espacio" de los últimos `dias` días (solo Administración los usa). */
+export function useRespaldosVaciado(db: Firestore, activo: boolean, dias = 7): RespaldoVaciado[] | null {
+  const [lista, setLista] = useState<RespaldoVaciado[] | null>(null);
+  useEffect(() => {
+    if (!activo) return;
+    const desde = new Date(Date.now() - dias * 86400000).toISOString();
+    return onSnapshot(query(collection(db, COL_RESPALDOS_VACIADO), where('en', '>=', desde)),
+      s => setLista(s.docs.map(d => ({ ...(d.data() as RespaldoVaciado), id: d.id })).sort((a, b) => b.en.localeCompare(a.en))),
+      () => setLista([]));
+  }, [db, activo, dias]);
+  return lista;
+}
+
+/**
+ * "Deshacer" (solo Administración): regresa las piezas de un respaldo a sus
+ * espacios. `cambio` dice a dónde va cada espacio que ya no existe. Lo que se
+ * había pasado a otro lugar se quita de ahí (hasta lo que haya). Queda en auditoría.
+ */
+export async function deshacerVaciado(db: Firestore, id: string, cambio: Record<string, string>, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración deshace.';
+  try {
+    await runTransaction(db, async tx => {
+      const refR = doc(db, COL_RESPALDOS_VACIADO, id);
+      const [sr, sp] = [await tx.get(refR), await tx.get(ref(db))];
+      if (!sr.exists()) throw new ErrorUbicacion('Ese respaldo ya no existe.');
+      const r = sr.data() as RespaldoVaciado;
+      if (r.deshechoEn) throw new ErrorUbicacion('Eso ya se deshizo.');
+      const plano = sp.exists() ? normalizarPlano(sp.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      const plan = planDeshacer(plano, r, cambio);
+      if (typeof plan === 'string') throw new ErrorUbicacion(plan);
+      const refs = r.piezas.map(x => doc(db, COL_UBICACION, idUbicacion(x.productoId, x.varianteId)));
+      const snaps = await Promise.all(refs.map(x => tx.get(x)));
+      const conteo = await leerConteoTx(tx, db, plano, [...Object.values(plan.destinoDe), r.destino && buscarEspacio(plano, r.destino) ? r.destino : null]);
+      const ahora = new Date().toISOString();
+      r.piezas.forEach((x, i) => {
+        const u: UbicacionPieza = snaps[i].exists() ? (snaps[i].data() as UbicacionPieza) : { productoId: x.productoId, varianteId: x.varianteId, lugares: {}, espacios: [] };
+        const lugares = { ...(u.lugares ?? {}) };
+        for (const [e, n] of Object.entries(x.lugares)) {
+          const a = plan.destinoDe[e];
+          lugares[a] = (Number(lugares[a]) || 0) + n;
+          conteo.sumar(a, n);
+          // Lo que se había pasado al destino se quita de ahí (si sigue ahí).
+          if (r.destino && buscarEspacio(plano, r.destino) && r.destino !== a) {
+            const quitar = Math.min(n, Number(lugares[r.destino]) || 0);
+            if (quitar) { lugares[r.destino] -= quitar; if (!lugares[r.destino]) delete lugares[r.destino]; conteo.sumar(r.destino, -quitar); }
+          }
+        }
+        tx.set(refs[i], { ...u, productoId: x.productoId, varianteId: x.varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: ahora });
+      });
+      escribirConteoTx(tx, db, conteo, ahora);
+      tx.update(refR, { deshechoEn: ahora, deshechoPor: perfil.nombre, destinoDeshacer: plan.destinoDe });
+      const otros = Object.entries(plan.destinoDe).filter(([e, a]) => e !== a).length;
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'deshacer_quitar_espacio', conOrigen(`Deshacer: ${r.total} pieza(s) regresaron a ${r.espacios.map(e => e.ruta).join(', ')}${otros ? ` (${otros} espacio(s) ya no existían: a otro lugar elegido)` : ''}. Lo había quitado ${r.por}.`, equipo), equipo);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;

@@ -3027,3 +3027,12 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
   /* "Más opciones" queda a la derecha del campo: el menú abre hacia la izquierda para no salirse. */
   .modal-lista-vitrina .mas-opciones.abierto .mas-opciones-menu { left: auto; right: 0; }
 }
+
+/* Vitrinas → Deshacer (solo Admin) */
+.deshacer-quitados { border: 1px solid var(--mw-border); border-radius: 12px; padding: 10px 14px; margin: 12px 0; background: var(--surface); }
+.deshacer-quitados h3 { margin: 0 0 6px; font-size: 1rem; }
+.deshacer-quitados ul, .lista-deshacer { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.deshacer-quitados li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.deshacer-quitados .btn, .lista-deshacer .btn { min-height: 44px; }
+.lista-deshacer li { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--mw-border); }
+.quitar-sin-ubicar input { text-transform: uppercase; }
