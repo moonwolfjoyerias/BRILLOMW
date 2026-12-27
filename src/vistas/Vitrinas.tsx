@@ -18,7 +18,7 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, puedeSepararLados, resumenSepararLados, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { borrarLugarFuera, descartarDeMas, editarPlano, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
 import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
@@ -92,6 +92,7 @@ export function Vitrinas({ perfil }: { perfil: PerfilUsuario }) {
               const id = nuevoId('v');
               return { ...p, muebles: [...p.muebles, { id, nombre: `Vitrina ${n}`, tipo: 'vitrina', lugar, espacios: interiorVitrina(id) }] };
             }, 'vitrina nueva')} />
+          {esAdmin && plano.conteoViejo && <PasarConteos perfil={perfil} />}
           {esAdmin && !tieneEsquinaCaja(plano) && (
             <div className="aviso-esquina">
               <span className="small">Este plano todavía no tiene la Esquina de la caja (muebles junto y bajo la caja) o la Repisa de bustos.</span>
@@ -424,6 +425,53 @@ export function InteriorMueble({ plano, mueble, editar, seleccionado, resaltar, 
           }} />
       )}
     </section>
+  );
+}
+
+/**
+ * El plano todavía guarda el conteo de piezas por espacio (formato viejo): Admin
+ * lo pasa a cada mueble. Vista previa con totales antes = después.
+ */
+function PasarConteos({ perfil }: { perfil: PerfilUsuario }) {
+  const [vista, setVista] = useState<Awaited<ReturnType<typeof vistaPreviaReparto>> | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const r = vista && typeof vista !== 'string' ? vista : null;
+  return (
+    <div className="aviso-esquina">
+      <span className="small">Las piezas por espacio todavía se guardan dentro del plano. Pásalas a cada mueble para que varios aparatos puedan guardar a la vez sin chocar.</span>
+      <button className="btn primario mini" onClick={async () => setVista(await vistaPreviaReparto(db))}>Pasar conteos a su lugar</button>
+      {vista && (
+        <MarcoModal titulo="Pasar conteos a su lugar" onCerrar={() => setVista(null)} enviando={enviando} sinConfirmarGuardar
+          onEnviar={async e => {
+            e.preventDefault();
+            setEnviando(true); setError(null);
+            const err = await repartirConteoPlano(db, perfil, equipoActual());
+            setEnviando(false);
+            if (err) return setError(err);
+            setVista(null);
+          }}>
+          {typeof vista === 'string' ? <p className="error" role="alert">{vista}</p> : (
+            <>
+              <p><strong>Antes: {pz(r!.antes)}</strong> · <strong>Después: {pz(r!.despues)}</strong> {r!.antes === r!.despues ? <span className="chip ok">cuadra</span> : <span className="chip pendiente">no cuadra</span>}</p>
+              <div className="tabla-scroll">
+                <table className="tabla">
+                  <thead><tr><th>Mueble</th><th className="num">Antes</th><th className="num">Después</th></tr></thead>
+                  <tbody>{r!.porMueble.filter(m => m.antes || m.despues).map(m => <tr key={m.muebleId}><td>{m.nombre}</td><td className="num">{m.antes}</td><td className="num">{m.despues}</td></tr>)}</tbody>
+                </table>
+              </div>
+              {r!.huerfanas.length > 0 && <p className="nota-apartado small">{pz(r!.huerfanas.reduce((s, h) => s + h.n, 0))} anotadas en espacios que ya no existen en el plano (hoy tampoco se ven): se quedan solo en el respaldo.</p>}
+              <p className="muted small">El conteo viejo se guarda como respaldo dentro del plano; nada se borra del inventario ni de la ubicación de las piezas.</p>
+            </>
+          )}
+          {error && <p className="error" role="alert">{error}</p>}
+          <AccionesModal>
+            <button type="button" className="btn" onClick={() => setVista(null)}>Cancelar</button>
+            <button type="submit" className="btn primario" disabled={enviando || !r || r.antes !== r.despues}>{enviando ? 'Guardando…' : 'Pasar conteos'}</button>
+          </AccionesModal>
+        </MarcoModal>
+      )}
+    </div>
   );
 }
 

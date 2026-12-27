@@ -11,7 +11,7 @@ import { COLECCION_VENTAS } from '../venta/registrarVenta';
 import { ESPACIO_FUERA, historialVariante, type ConteoRevision, type Decision, type EventoHistorial } from './reporte';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
-import { guardarConteoEnEspacios } from '../ubicaciones/acciones';
+import { MENSAJE_CHOQUE, escribirConteoTx, esChoque, guardarConteoEnEspacios, leerConteoTx } from '../ubicaciones/acciones';
 import { COL_PLANO, COL_UBICACION, DOC_PLANO, idUbicacion, normalizarPlano, type Mueble, type Plano, type UbicacionPieza } from '../ubicaciones/modelo';
 import { MOTIVO_TALLA_ENCONTRADA, esTallaNueva, variantesConTallaNueva } from '../pagina/tallaNueva';
 import { leerCodigoTalla, mismaTalla } from '../pagina/codigoTalla';
@@ -30,6 +30,7 @@ export const puedeContar = (p: Pick<PerfilUsuario, 'rol'>) => p.rol === 'staff' 
 function mensaje(e: unknown): string {
   if (e instanceof ErrorRevision) return e.message;
   if (e instanceof FirebaseError && e.code === 'permission-denied') return 'Firebase rechazó el cambio: tu cuenta no tiene permiso.';
+  if (esChoque(e)) return MENSAJE_CHOQUE;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sin conexión a internet. Para guardar se necesita conexión.';
   return 'No se pudo guardar. Inténtalo de nuevo.';
 }
@@ -371,6 +372,11 @@ export async function resolverTallaRevision(db: Firestore, revId: string, produc
       const refU = doc(db, COL_UBICACION, idUbicacion(productoId, varianteId));
       const [sd, su] = [await tx.get(refDestino), await tx.get(refU)];
       const partes = accion.tipo === 'crear' ? await partesResumenTx(tx, db) : null;
+      // Muebles ya terminados: lo contado ahí queda ubicado en la variante final (se lee su conteo antes de escribir).
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      const terminado = (espacioId: string) => !!plano && plano.muebles.some(m => m.espacios.some(x => x.id === espacioId) && rev.muebles[m.id]?.estado === 'terminada');
+      const ubicar = Object.entries(prov.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
+      const conteoPlano = plano && ubicar.length ? await leerConteoTx(tx, db, plano, ubicar.map(([e]) => e)) : null;
       // ---- solo escrituras a partir de aquí
       let stockFinal: number;
       let etiqueta: string;
@@ -409,19 +415,12 @@ export async function resolverTallaRevision(db: Firestore, revId: string, produc
         existenciaAlContar: stockFinal
       });
       tx.set(refP, { ...prov, porEspacio: {}, existenciaPorEspacio: {}, contadoEnPorEspacio: {}, total: 0, tallaResuelta: { como: accion.tipo === 'crear' ? 'creada' : 'existente', varianteId, por: perfil.nombre, en } });
-      // Muebles ya terminados: lo contado ahí queda ubicado en la variante final.
-      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
-      if (plano) {
-        const terminado = (espacioId: string) => plano.muebles.some(m => m.espacios.some(x => x.id === espacioId) && rev.muebles[m.id]?.estado === 'terminada');
-        const ubicar = Object.entries(prov.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
-        if (ubicar.length) {
-          const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId, varianteId, lugares: {}, espacios: [] };
-          const lugares = { ...u.lugares };
-          const conteo = { ...plano.conteo };
-          for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteo[e] = (conteo[e] ?? 0) + n; }
-          tx.set(refU, { ...u, productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
-          tx.set(doc(db, COL_PLANO, DOC_PLANO), { ...plano, conteo, actualizadoEn: en, actualizadoPor: perfil.nombre });
-        }
+      if (conteoPlano) {
+        const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId, varianteId, lugares: {}, espacios: [] };
+        const lugares = { ...u.lugares };
+        for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteoPlano.sumar(e, n); }
+        tx.set(refU, { ...u, productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+        escribirConteoTx(tx, db, conteoPlano, en);
       }
       const texto = accion.tipo === 'crear'
         ? `Revisión ${revId}: talla ${talla} creada en ${prov.nombre} con existencia ${prov.total} (${MOTIVO_TALLA_ENCONTRADA}). La contó ${prov.contadoPor}.`
@@ -503,6 +502,11 @@ export async function resolverSinAltaRevision(db: Firestore, revId: string, codi
       const refU = doc(db, COL_UBICACION, idUbicacion(accion.productoId, varianteId));
       const [sd, su] = [await tx.get(refDestino), await tx.get(refU)];
       const partes = cambioCodigo ? await partesResumenTx(tx, db) : null;
+      // Muebles ya terminados: lo contado ahí queda ubicado (se lee su conteo antes de escribir).
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      const terminado = (e: string) => !!plano && plano.muebles.some(m => m.espacios.some(x => x.id === e) && rev.muebles[m.id]?.estado === 'terminada');
+      const ubicar = Object.entries(s.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
+      const conteoPlano = plano && ubicar.length ? await leerConteoTx(tx, db, plano, ubicar.map(([e]) => e)) : null;
       // ---- solo escrituras a partir de aquí
       if (cambioCodigo) {
         const nuevo = { ...cambioCodigo, ultimaAccion: { tipo: 'Editado', empleado: perfil.nombre, fecha: en, origen: `BRILLO (${equipo}) · código ligado en revisión` } };
@@ -525,18 +529,12 @@ export async function resolverSinAltaRevision(db: Firestore, revId: string, codi
         contadoEn: en, contadoPor: destino?.contadoPor ?? s.contadoPor, existenciaAlContar: existencia
       });
       tx.set(sRef, { ...s, resuelto: { como: accion.tipo === 'alta' ? 'alta' : 'ligado', productoId: accion.productoId, varianteId, por: perfil.nombre, en } });
-      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
-      if (plano) {
-        const terminado = (e: string) => plano.muebles.some(m => m.espacios.some(x => x.id === e) && rev.muebles[m.id]?.estado === 'terminada');
-        const ubicar = Object.entries(s.porEspacio).filter(([e, n]) => n > 0 && !esEspacioTodo(e) && terminado(e));
-        if (ubicar.length) {
-          const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: accion.productoId, varianteId, lugares: {}, espacios: [] };
-          const lugares = { ...u.lugares };
-          const conteo = { ...plano.conteo };
-          for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteo[e] = (conteo[e] ?? 0) + n; }
-          tx.set(refU, { ...u, productoId: accion.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
-          tx.set(doc(db, COL_PLANO, DOC_PLANO), { ...plano, conteo, actualizadoEn: en, actualizadoPor: perfil.nombre });
-        }
+      if (conteoPlano) {
+        const u: UbicacionPieza = su.exists() ? (su.data() as UbicacionPieza) : { productoId: accion.productoId, varianteId, lugares: {}, espacios: [] };
+        const lugares = { ...u.lugares };
+        for (const [e, n] of ubicar) { lugares[e] = (Number(lugares[e]) || 0) + n; conteoPlano.sumar(e, n); }
+        tx.set(refU, { ...u, productoId: accion.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+        escribirConteoTx(tx, db, conteoPlano, en);
       }
       const texto = accion.tipo === 'alta'
         ? `Revisión ${revId}: código sin alta ${s.codigo} dado de alta como ${producto.nombre}; ${s.total} pieza(s) pasan a contarse ahí. Lo escaneó ${s.primeraVez.por}.`
