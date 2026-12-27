@@ -532,6 +532,16 @@ function BotonEspacio({ e, n, sel, res, fotos, onClick }: { e: Espacio; n: numbe
   );
 }
 
+/**
+ * Nombre, tipo y etiqueta de un espacio. Con la etiqueta vacía se QUITA la
+ * propiedad (Firestore no acepta valores undefined: antes salía "No se pudo guardar").
+ */
+export function conDatosDeEspacio(x: Espacio, datos: { nombre: string; tipo: TipoEspacio; etiqueta: string }): Espacio {
+  const { etiqueta: _sin, ...resto } = x;
+  const etiqueta = datos.etiqueta.trim();
+  return { ...resto, nombre: datos.nombre.trim(), tipo: datos.tipo, ...(etiqueta ? { etiqueta } : {}) };
+}
+
 const cambiarMueble = (p: Plano, id: string, f: (m: Mueble) => Mueble): Plano => ({ ...p, muebles: p.muebles.map(m => (m.id === id ? f(m) : m)) });
 const cambiarEspacio = (p: Plano, id: string, f: (e: Espacio) => Espacio): Plano => ({ ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.map(e => (e.id === id ? f(e) : e)) })) });
 
@@ -570,7 +580,7 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
         </div>
         <button className="btn" onClick={onCerrar} aria-label="Cerrar panel">Cerrar</button>
       </div>
-      {puedeEditarDatos && <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => ({ ...x, nombre: datos.nombre.trim(), tipo: datos.tipo, ...(datos.etiqueta.trim() ? { etiqueta: datos.etiqueta.trim() } : { etiqueta: undefined }) })), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta`).then(e => !e && listo('Guardado.')); }}>
+      {puedeEditarDatos && <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => conDatosDeEspacio(x, datos)), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta`).then(e => !e && listo('Guardado.')); }}>
         <label className="campo"><span>Nombre</span><input value={datos.nombre} onChange={e => setDatos(d => ({ ...d, nombre: e.target.value }))} data-sin-confirmar /></label>
         <label className="campo"><span>Etiqueta</span><input value={datos.etiqueta} onChange={e => setDatos(d => ({ ...d, etiqueta: e.target.value }))} list="etiquetas-espacio" placeholder="Ej. Anillos, Exhibidor, Bolsas" data-sin-confirmar /></label>
         <datalist id="etiquetas-espacio">{ETIQUETAS_SUGERIDAS.map(x => <option key={x} value={x} />)}</datalist>

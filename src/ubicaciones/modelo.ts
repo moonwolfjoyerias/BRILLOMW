@@ -218,6 +218,24 @@ export function planoInicial(): Plano {
   return { muebles: [...vitrinas, morado], conteo: {} };
 }
 
+/** Copia sin valores undefined (claves de objetos y elementos de listas, a cualquier profundidad). Firestore los rechaza. */
+export function sinIndefinidos<T>(v: T): T {
+  if (Array.isArray(v)) return v.filter(x => x !== undefined).map(x => sinIndefinidos(x)) as unknown as T;
+  if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).map(([k, x]) => [k, sinIndefinidos(x)])) as T;
+  }
+  return v;
+}
+
+/**
+ * El plano listo para guardar: sin valores undefined (red de seguridad) y sin lo
+ * que solo vive en pantalla (conteoViejo). Se usa en todo lo que escribe el plano.
+ */
+export function limpiarPlano<T extends Record<string, unknown>>(p: T): T {
+  const { conteoViejo: _v, ...resto } = p as T & { conteoViejo?: unknown };
+  return sinIndefinidos(resto) as T;
+}
+
 /** Plano leído de Firestore (tolerante a datos incompletos). */
 export function normalizarPlano(crudo: unknown): Plano | null {
   if (!crudo || typeof crudo !== 'object') return null;
