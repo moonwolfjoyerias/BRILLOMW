@@ -12,13 +12,13 @@ import { usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import type { Ventana } from '../apartados/modelo';
 import { descargarXlsx } from '../exportar/xlsx';
 import { Miniatura } from './Miniatura';
-import { correrEnvio } from './Modal';
+import { AccionesModal, MarcoModal, correrEnvio } from './Modal';
 import { PersonaIdentificada } from './personaIdentificada';
-import { cerrarRevision, decidirDiferencia, leerHistorialVariante, puedeAjustar, registrarFuera, useConteos, useDecisiones, resolverTallaRevision, resolverSinAltaRevision, useSinAltaRevision, type ResolverTalla } from '../revision/acciones';
+import { regresarUbicaciones, useRespaldosRevision, vistaPreviaRegresar, cerrarRevision, decidirDiferencia, leerHistorialVariante, puedeAjustar, registrarFuera, useConteos, useDecisiones, resolverTallaRevision, resolverSinAltaRevision, useSinAltaRevision, type ResolverTalla } from '../revision/acciones';
 import { CodigoSinAltaAdmin } from './CodigoSinAltaAdmin';
 import { sinAltaPendiente, type ConteoSinAlta } from '../pagina/codigoSinAlta';
 import { usePlano } from '../ubicaciones/acciones';
-import { buscarEspacio, rutaEspacio, type Plano } from '../ubicaciones/modelo';
+import { buscarEspacio, rutaEspacio, type Mueble, type Plano } from '../ubicaciones/modelo';
 import { SUFIJO_TODO } from '../revision/modelo';
 import { LUGARES_FUERA, armarReporte, hojasExcel, reservasDe, type ConteoRevision, type Decision, type EventoHistorial, type FilaDiferencia, type FilaNoEncontrada } from '../revision/reporte';
 import type { Revision } from '../revision/modelo';
@@ -72,6 +72,7 @@ export function ReporteRevision({ perfil, revision, soloLectura, onVolver }: { p
           </div>
           {mensaje && <p className="aviso-ok" role="status">{mensaje}</p>}
           <CodigosSinAlta revision={revision} productos={productos} perfil={perfil} admin={admin} />
+          {admin && <RegresarUbicaciones revision={revision} perfil={perfil} />}
           {reporte.tallasPorRevisar.length > 0 && <TallasPorRevisar filas={reporte.tallasPorRevisar} productos={productos} revision={revision} perfil={perfil} admin={admin} />}
           <nav className="pestanas" aria-label="Reporte">
             <button className={pestana === 'diferencias' ? 'nav-boton activo' : 'nav-boton'} onClick={() => setPestana('diferencias')}>Diferencias ({reporte.diferencias.length})</button>
@@ -375,6 +376,75 @@ function lugaresSinAlta(plano: Plano | null, porEspacio: Record<string, number>)
     }
     return `${nombre}: ${n}`;
   }).join(' · ');
+}
+
+/**
+ * Solo Administración: por cada mueble que se terminó (y cambió ubicaciones),
+ * regresar las ubicaciones a como estaban antes de Terminar, con vista previa.
+ */
+function RegresarUbicaciones({ revision, perfil }: { revision: Revision; perfil: PerfilUsuario }) {
+  const respaldos = useRespaldosRevision(db, revision.id, true);
+  const plano = usePlano(db);
+  const [abierto, setAbierto] = useState<Mueble | null>(null);
+  if (!respaldos?.size || !plano || plano === 'error') return null;
+  const muebles = plano.muebles.filter(m => respaldos.has(m.id));
+  return (
+    <section className="regresar-ubicaciones" aria-label="Ubicaciones antes de Terminar">
+      <h4>Ubicaciones antes de Terminar</h4>
+      <p className="muted small">Al terminar cada mueble se guardó cómo estaban las piezas en los espacios que se contaron uno por uno. Si algo quedó mal, se puede regresar.</p>
+      <ul>
+        {muebles.map(m => (
+          <li key={m.id}>
+            <button type="button" className="btn" onClick={() => setAbierto(m)}>Regresar ubicaciones de {m.nombre} a como estaban antes de Terminar</button>
+            {respaldos.get(m.id) && <span className="chip ok">Ya se regresaron</span>}
+          </li>
+        ))}
+      </ul>
+      {abierto && <VistaRegresar revision={revision} mueble={abierto} perfil={perfil} onCerrar={() => setAbierto(null)} />}
+    </section>
+  );
+}
+
+function VistaRegresar({ revision, mueble, perfil, onCerrar }: { revision: Revision; mueble: Mueble; perfil: PerfilUsuario; onCerrar: () => void }) {
+  type Vista = Awaited<ReturnType<typeof vistaPreviaRegresar>>;
+  const [vista, setVista] = useState<Vista | undefined>(undefined);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [listo, setListo] = useState(false);
+  useMemo(() => { void vistaPreviaRegresar(db, revision.id, mueble).then(setVista); }, [revision.id, mueble]);
+  const v = vista && typeof vista === 'object' ? vista : null;
+  return (
+    <MarcoModal titulo={`Regresar ubicaciones de ${mueble.nombre}`} onCerrar={onCerrar} enviando={enviando} sinConfirmarGuardar
+      onEnviar={async e => {
+        e.preventDefault();
+        setEnviando(true); setError(null);
+        const err = await regresarUbicaciones(db, revision.id, mueble, perfil, equipoActual());
+        setEnviando(false);
+        if (err) return setError(err);
+        setListo(true);
+      }}>
+      {vista === undefined ? <p className="muted" role="status">Leyendo el respaldo…</p>
+        : typeof vista === 'string' ? <p className="error" role="alert">{vista}</p>
+        : vista === null ? <p className="muted">No hay respaldo de este mueble.</p>
+        : listo ? <p className="aviso-ok" role="status">Listo: las ubicaciones de {mueble.nombre} quedaron como estaban antes de Terminar.</p>
+        : (
+          <>
+            <p className="small">Así quedan los espacios que se contaron uno por uno (la existencia no cambia):</p>
+            <div className="tabla-scroll">
+              <table className="tabla">
+                <thead><tr><th>Espacio</th><th className="num">Hoy</th><th className="num">Antes de Terminar</th></tr></thead>
+                <tbody>{v!.espacios.map(x => <tr key={x.id}><td>{x.nombre}</td><td className="num">{x.ahora}</td><td className="num">{x.antes}</td></tr>)}</tbody>
+              </table>
+            </div>
+          </>
+        )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <AccionesModal>
+        <button type="button" className="btn" onClick={onCerrar}>{listo ? 'Cerrar' : 'Cancelar'}</button>
+        {!listo && <button type="submit" className="btn primario" disabled={enviando || !v}>{enviando ? 'Regresando…' : 'Regresar ubicaciones'}</button>}
+      </AccionesModal>
+    </MarcoModal>
+  );
 }
 
 /** Códigos que no son de ningún producto. No cuentan como producto ni como diferencia. */
