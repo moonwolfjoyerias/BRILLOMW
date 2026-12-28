@@ -1,6 +1,8 @@
 // Lecturas propias de Estadísticas: ventas de caja y Actividad, solo del
 // rango elegido (no se descarga todo el historial).
-import { collection, onSnapshot, query, where, type Firestore } from '../datos/firestore';
+import { collection, doc, onSnapshot, query, runTransaction, where, type Firestore } from '../datos/firestore';
+import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
+import type { PerfilUsuario } from '../sesion/perfil';
 import { useEffect, useState } from 'react';
 import { COLECCION_VENTAS, type VentaRegistrada } from '../venta/registrarVenta';
 import type { Rango } from './modelo';
@@ -36,4 +38,10 @@ export function useActividadRango(db: Firestore, r: Rango): Lectura<RegistroUso>
     );
   }, [db, r.desde]);
   return estado;
+}
+
+/** Auditoría: "Descargó estadísticas en Excel ({periodo}, filtros)" (con authUid). */
+export async function registrarDescargaExcel(db: Firestore, perfil: PerfilUsuario, equipo: string, detalle: string): Promise<void> {
+  const reg = nuevoRegistroActividad(perfil, 'estadisticas', 'descargar_excel', conOrigen(`Descargó estadísticas en Excel (${detalle})`, equipo), equipo);
+  await runTransaction(db, async tx => { tx.set(doc(db, 'auditoria', reg.id), reg); });
 }
