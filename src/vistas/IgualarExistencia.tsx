@@ -17,7 +17,7 @@ import { msDeRegistro } from '../ubicaciones/recuperar';
 import type { UbicadaDeMas } from '../ubicaciones/deMas';
 import type { MovimientoStock } from '../stock/modelo';
 import {
-  CORTE_POR_OMISION, PALABRA_CONFIRMAR, advertenciasVitrinas, calcularIgualar, filtrarFilas, hojasIgualar, localMexico, msHoraMexico,
+  CORTE_POR_OMISION, NOTA_PEDIDOS, PALABRA_CONFIRMAR, advertenciasVitrinas, calcularIgualar, filtrarFilas, hojasIgualar, localMexico, msHoraMexico,
   nombreArchivo, stockAlDeshacer, textoCorte, type FilaCorte
 } from '../stock/igualar';
 import {
@@ -117,7 +117,7 @@ export function IgualarExistencia({ perfil, inicial }: { perfil: PerfilUsuario; 
   return (
     <section className="igualar" aria-label="Igualar existencia a lo contado">
       <h2>Igualar existencia a lo contado</h2>
-      <p className="muted small">Lo ubicado en Vitrinas es el inventario real. Nueva existencia = ubicadas + movimientos desde el corte (ventas, apartados, devoluciones, entradas) + pedidos pagados sin entregar. No cambia ubicaciones, ventas ni cortes de caja.</p>
+      <p className="muted small">Lo ubicado en Vitrinas es el inventario real. Nueva existencia = ubicadas + movimientos desde el corte (ventas, apartados, devoluciones, entradas). Los pedidos pagados sin entregar no se suman: ya se descontaron al pedirse o apartarse. No cambia ubicaciones, ventas ni cortes de caja.</p>
       <p className="igualar-aviso" role="note">Desde el corte hasta Aplicar, no retires, muevas ni agregues piezas en Vitrinas; vender y apartar sí se puede.</p>
 
       <div className="igualar-corte">
@@ -162,20 +162,21 @@ export function IgualarExistencia({ perfil, inicial }: { perfil: PerfilUsuario; 
           </div>
           <div className="igualar-tabla">
             <table>
-              <thead><tr><th>Producto</th><th>Variante</th><th>Sistema</th><th>Ubicadas</th><th>Mov. desde corte</th><th>Pedidos sin entregar</th><th>Nueva</th><th>Diferencia</th></tr></thead>
+              <thead><tr><th>Producto</th><th>Variante</th><th>Sistema</th><th>Ubicadas</th><th>Mov. desde corte</th><th title={NOTA_PEDIDOS}>Pedidos sin entregar <span className="muted small">(info)</span></th><th>Nueva</th><th>Diferencia</th></tr></thead>
               <tbody>
                 {visibles.slice(0, verMas).map(f => (
                   <tr key={`${f.productoId}__${f.varianteId}`} className={f.delta > 0 ? 'sube' : f.delta < 0 ? 'baja' : ''}>
                     <td><strong>{f.nombre}</strong><br /><span className="muted small">{f.codigo}</span></td>
                     <td>{f.variante}</td><td>{f.sistema}</td>
                     <td>{f.ubicadas}{f.fueraApartados > 0 && <span className="muted small"> (+{f.fueraApartados} apartadas)</span>}</td>
-                    <td>{signo(f.movimientos)}</td><td>{f.pedidos || ''}</td><td><strong>{f.nueva}</strong></td>
+                    <td>{signo(f.movimientos)}</td><td className="muted" title={f.pedidos ? NOTA_PEDIDOS : undefined}>{f.pedidos || ''}</td><td><strong>{f.nueva}</strong></td>
                     <td className="igualar-dif">{f.delta ? signo(f.delta) : '='}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {visibles.length > verMas && <button type="button" className="btn" onClick={() => setVerMas(n => n + 300)}>Ver más ({visibles.length - verMas})</button>}
+            <p className="muted small">Pedidos sin entregar: {NOTA_PEDIDOS.replace(/^Solo información: /, 'solo información, ')}</p>
           </div>
 
           {r.pendientes.length > 0 && (

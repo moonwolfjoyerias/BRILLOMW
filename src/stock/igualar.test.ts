@@ -33,14 +33,16 @@ describe('Igualar existencia a lo contado', () => {
   const r = calcularIgualar(datos);
   const f = (p: string, v = 'u') => r.filas.find(x => x.productoId === p && x.varianteId === v)!;
 
-  it('sube, baja, igual; venta después del corte; pedido sin entregar; espacios de apartados fuera', () => {
+  it('sube, baja, igual; venta después del corte; pedido sin entregar (solo información); espacios de apartados fuera', () => {
     expect(f('cp_sube')).toMatchObject({ sistema: 1, ubicadas: 3, movimientos: -1, nueva: 2, delta: 1 });
     expect(f('cp_baja')).toMatchObject({ sistema: 5, ubicadas: 2, movimientos: 0, nueva: 2, delta: -3 });
     expect(f('cp_igual')).toMatchObject({ nueva: 2, delta: 0 });
     expect(f('cp_tallas', 'v6')).toMatchObject({ ubicadas: 1, fueraApartados: 2, nueva: 1, delta: 1 });
-    expect(f('cp_tallas', 'v7')).toMatchObject({ ubicadas: 0, pedidos: 1, nueva: 1, delta: -3 });
+    // El pedido pagado sin entregar ya se descontó: se muestra, pero no cambia la nueva existencia.
+    expect(f('cp_tallas', 'v7')).toMatchObject({ ubicadas: 0, pedidos: 1, nueva: 0, delta: -4 });
+    expect(calcularIgualar({ ...datos, pedidos: new Map() }).filas.find(x => x.varianteId === 'v7')!.nueva).toBe(0);
     expect(r.filas.some(x => x.productoId === 'cp_servicio')).toBe(false);
-    expect(r.totales).toMatchObject({ suben: { variantes: 2, piezas: 2, valor: 400 }, bajan: { variantes: 2, piezas: 6, valor: 1500 }, iguales: 1, fueraApartados: 2 });
+    expect(r.totales).toMatchObject({ suben: { variantes: 2, piezas: 2, valor: 400 }, bajan: { variantes: 2, piezas: 7, valor: 1800 }, iguales: 1, fueraApartados: 2 });
   });
 
   it('nunca negativa', () => {
@@ -58,7 +60,7 @@ describe('Igualar existencia a lo contado', () => {
     expect(filtrarFilas(r.filas, 'arete', 'todas')).toHaveLength(1);
     const h = hojasIgualar(r, msHoraMexico('2026-12-27T21:30'), ['Apartados']);
     expect(h[0].filas).toHaveLength(r.filas.length);
-    expect(h[0].columnas.map(c => c.titulo)).toContain('Pedidos pagados sin entregar');
+    expect(h[0].columnas.map(c => c.titulo)).toContain('Pedidos pagados sin entregar (solo información: ya descontados; si alguna sigue en vitrina, réstala a mano)');
     const muchas = Array.from({ length: 650 }, (_, i) => ({ ...f('cp_igual'), productoId: `p${String(i).padStart(4, '0')}` }));
     expect(partesDe(muchas).map(p => p.length)).toEqual([300, 300, 50]);
   });

@@ -2,7 +2,9 @@
 //
 // Lo ubicado en Vitrinas (brilloUbicacionPiezas) es el inventario real al
 // momento del corte. Por variante:
-//   nueva = max(0, ubicadas + movimientos netos desde el corte + pedidos pagados sin entregar)
+//   nueva = max(0, ubicadas + movimientos netos desde el corte)
+// Los pedidos pagados sin entregar NO se suman: ya se descontaron de la existencia
+// al pedirse o al apartarse. Se muestran solo como información.
 // Los movimientos de esta misma herramienta (tipo 'ajuste_conteo') no cuentan.
 // Tallas por revisar ("nueva__…") y códigos sin alta quedan aparte: no se tocan.
 //
@@ -29,6 +31,9 @@ export const localMexico = (ms: number) => new Date(ms - 6 * 3600000).toISOStrin
 /** "27 dic 2026, 23:30" (hora de México). */
 export const textoCorte = (ms: number) => new Date(ms).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'medium', timeStyle: 'short' });
 export const CORTE_POR_OMISION = '2026-12-28T00:00';
+const NOTA_PEDIDOS_CORTA = 'ya descontados; si alguna sigue en vitrina, réstala a mano';
+/** Nota de la columna de pedidos (tabla y Excel). */
+export const NOTA_PEDIDOS = 'Solo información: ya descontados; si alguna sigue en vitrina, réstala a mano.';
 
 export const claveVariante = (productoId: string, varianteId: string) => `${productoId}__${varianteId}`;
 
@@ -64,7 +69,7 @@ export function calcularIgualar(d: {
   ubicaciones: UbicacionPieza[];
   /** Movimientos con fecha ≥ corte (los de 'ajuste_conteo' se ignoran aquí). */
   movimientos: Pick<MovimientoStock, 'productoId' | 'varianteId' | 'tipo' | 'cantidad'>[];
-  /** Pedidos pagados sin entregar por variante (Reservas.pedidos). */
+  /** Pedidos pagados sin entregar por variante (Reservas.pedidos). Solo información: no cambian la nueva existencia. */
   pedidos: Map<string, number>;
   /** Espacios "Aquí hay piezas apartadas (no contar)". */
   excluir?: Set<string>;
@@ -115,7 +120,7 @@ export function calcularIgualar(d: {
       const sistema = Math.floor(Number(v.stock) || 0);
       const movimientos = mov.get(k) ?? 0;
       const pedidos = d.pedidos.get(k) ?? 0;
-      const nueva = Math.max(0, u.dentro + movimientos + pedidos);
+      const nueva = Math.max(0, u.dentro + movimientos);
       filas.push({
         productoId: p.id, varianteId: v.id, nombre: p.nombre, codigo: String((v as { codigo?: string }).codigo || p.codigo || ''),
         variante: etiquetaVariante(v) || 'Única', precio: Number(p.precioEtiqueta) || 0,
@@ -168,7 +173,7 @@ export function hojasIgualar(r: ResultadoIgualar, corteMs: number, espaciosFuera
       columnas: [
         { titulo: 'Producto', ancho: 34 }, { titulo: 'Código', ancho: 16, texto: true }, { titulo: 'Variante', ancho: 14 }, { titulo: 'Precio de venta', ancho: 14 },
         { titulo: 'Existencia en sistema', ancho: 12 }, { titulo: 'Ubicadas', ancho: 10 }, { titulo: 'En espacios de apartados (no cuentan)', ancho: 14 },
-        { titulo: 'Movimientos desde el corte', ancho: 14 }, { titulo: 'Pedidos pagados sin entregar', ancho: 14 },
+        { titulo: 'Movimientos desde el corte', ancho: 14 }, { titulo: 'Pedidos pagados sin entregar (solo información: ya descontados; si alguna sigue en vitrina, réstala a mano)', ancho: 24 },
         { titulo: 'Nueva existencia', ancho: 12 }, { titulo: 'Diferencia', ancho: 11 }, { titulo: 'Valor de la diferencia', ancho: 16 },
         { titulo: 'Producto id', ancho: 22, texto: true }, { titulo: 'Variante id', ancho: 14, texto: true }
       ],
@@ -187,7 +192,8 @@ export function hojasIgualar(r: ResultadoIgualar, corteMs: number, espaciosFuera
         ['Variantes que suben', t.suben.variantes], ['Piezas que suben', t.suben.piezas], ['Valor que sube', { dinero: t.suben.valor }],
         ['Variantes que bajan', t.bajan.variantes], ['Piezas que bajan', t.bajan.piezas], ['Valor que baja', { dinero: t.bajan.valor }],
         ['Variantes iguales', t.iguales], ['Piezas en sistema', t.sistema], ['Piezas nuevas', t.nueva],
-        ['Piezas en espacios de apartados (no cuentan)', t.fueraApartados], ['Espacios de apartados', espaciosFuera.join(', ') || '—']
+        ['Piezas en espacios de apartados (no cuentan)', t.fueraApartados], ['Espacios de apartados', espaciosFuera.join(', ') || '—'],
+        ['Pedidos pagados sin entregar', `No se suman: ${NOTA_PEDIDOS_CORTA}`]
       ]
     }
   ];
