@@ -10,7 +10,8 @@ export const COL_DE_MAS = 'brilloUbicadasDeMas';
 export const MOTIVO_ENCONTRADAS = 'Encontradas al ubicar';
 
 /** sumada = entró a la existencia (o se creó la talla); pasada = la talla por revisar pasó a una que ya existe. */
-export type EstadoDeMas = 'pendiente' | 'sumada' | 'descartada' | 'pasada';
+/** cerrada_por_conteo = se cerró al igualar la existencia a lo contado (no cambia la existencia). */
+export type EstadoDeMas = 'pendiente' | 'sumada' | 'descartada' | 'pasada' | 'cerrada_por_conteo';
 
 export interface UbicadaDeMas {
   id: string;
@@ -47,7 +48,7 @@ export function excesoAlUbicar(existencia: number, ubicadas: number, cantidad: n
 
 /** Documento leído de Firestore (tolerante). */
 export function normalizarDeMas(id: string, x: Record<string, unknown>): UbicadaDeMas {
-  const estado = x.estado === 'sumada' || x.estado === 'descartada' || x.estado === 'pasada' ? x.estado : 'pendiente';
+  const estado = x.estado === 'sumada' || x.estado === 'descartada' || x.estado === 'pasada' || x.estado === 'cerrada_por_conteo' ? x.estado : 'pendiente';
   const t = x.tallaNueva as Record<string, unknown> | undefined;
   return {
     id,

@@ -21,7 +21,9 @@ export type TipoMovimiento =
   | 'regreso_cambio'
   | 'apartado'
   | 'cancelacion_apartado'
-  | 'devolucion_concesion';
+  | 'devolucion_concesion'
+  /** "Igualar existencia a lo contado" (y su Deshacer). */
+  | 'ajuste_conteo';
 
 export const NOMBRES_MOVIMIENTO: Record<TipoMovimiento, string> = {
   entrada: 'Entrada de mercancía',
@@ -32,7 +34,8 @@ export const NOMBRES_MOVIMIENTO: Record<TipoMovimiento, string> = {
   regreso_cambio: 'Regresó de cambio físico',
   apartado: 'Apartado',
   cancelacion_apartado: 'Apartado cancelado',
-  devolucion_concesion: 'Devolución de concesión'
+  devolucion_concesion: 'Devolución de concesión',
+  ajuste_conteo: 'Igualado al conteo físico'
 };
 
 export const MOTIVOS_AJUSTE = ['Conteo físico', 'Merma', 'Pieza dañada', 'Robo o extravío', 'Corrección de captura', 'Otro'] as const;

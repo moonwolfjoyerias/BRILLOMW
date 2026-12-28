@@ -3066,3 +3066,29 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .escaner-seguido-otra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .escaner-seguido-otra input { min-height: 44px; flex: 1 1 120px; min-width: 0; }
 .escaner-seguido-otra-boton { min-height: 44px; }
+
+/* Inventario → Igualar existencia a lo contado (Admin). */
+.igualar { display: grid; gap: 14px; }
+.igualar-aviso { margin: 0; padding: 10px 14px; border-radius: 12px; background: #fff6e8; border: 1px solid #f0cf96; }
+.igualar-corte, .igualar-aplicar, .igualar-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.igualar-corte .btn, .igualar-aplicar .btn, .igualar-filtros .nav-boton { min-height: 44px; }
+.igualar-filtros input { min-height: 44px; flex: 1 1 220px; min-width: 0; }
+.igualar-totales { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.igualar-totales > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e6dff0; background: #fcfaf8; }
+.igualar-totales > div.sube { background: #eef7f0; border-color: #b9dcc2; }
+.igualar-totales > div.baja { background: #fdeeee; border-color: #efc0c0; }
+.igualar-totales strong { font-size: 1.25rem; color: #5E1A8A; }
+.igualar-advertencia { padding: 10px 14px; border-radius: 12px; background: #fdeeee; border: 1px solid #efc0c0; }
+.igualar-advertencia ul, .igualar-pendientes ul, .igualar-cortes ul, .igualar-apartados ul { margin: 6px 0 0; padding-left: 18px; }
+.igualar-apartados summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
+.igualar-apartados li { list-style: none; margin-left: -18px; }
+.igualar-apartados label.check { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.igualar-tabla { overflow-x: auto; }
+.igualar-tabla table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.igualar-tabla th, .igualar-tabla td { padding: 6px 8px; border-bottom: 1px solid #eee6f4; text-align: left; vertical-align: top; }
+.igualar-tabla tr.sube .igualar-dif { color: #1f7a3a; font-weight: 700; }
+.igualar-tabla tr.baja .igualar-dif { color: #b3261e; font-weight: 700; }
+.igualar-pendientes { padding: 10px 14px; border-radius: 12px; background: #f4eefb; }
+.igualar-avance { display: grid; gap: 6px; }
+.igualar-avance progress { width: 100%; height: 14px; accent-color: #5E1A8A; }
+.igualar-cortes li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; }

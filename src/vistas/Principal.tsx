@@ -44,6 +44,7 @@ const Usuarios = lazy(() => import('./Usuarios').then(m => ({ default: m.Usuario
 const Promociones = lazy(() => import('./Promociones').then(m => ({ default: m.Promociones })));
 const Stock = lazy(() => import('./Stock').then(m => ({ default: m.Stock })));
 const Vitrinas = lazy(() => import('./Vitrinas').then(m => ({ default: m.Vitrinas })));
+const IgualarExistencia = lazy(() => import('./IgualarExistencia').then(m => ({ default: m.IgualarExistencia })));
 const Vender = lazy(() => import('./Vender').then(m => ({ default: m.Vender })));
 const ListaDeseos = lazy(() => import('./ListaDeseos').then(m => ({ default: m.ListaDeseos })));
 const Actividad = lazy(() => import('./Actividad').then(m => ({ default: m.Actividad })));
@@ -143,8 +144,10 @@ export function menuPara(perfil: PerfilUsuario): { titulo: string | null; items:
 function Inventario({ perfil }: { perfil: PerfilUsuario }) {
   const base = ([['productos', 'Productos'], ['stock', 'Stock']] as const).filter(([k]) => veModulo(perfil, k));
   // Vitrinas: el inventario recorrido como el local (lo ve quien ve el inventario).
-  const opciones: (readonly ['productos' | 'stock' | 'vitrinas', string])[] = base.length ? [...base, ['vitrinas', 'Vitrinas'] as const] : [];
-  const [sub, setSub] = useState<'productos' | 'stock' | 'vitrinas'>(opciones[0]?.[0] ?? 'productos');
+  // Igualar existencia a lo contado: solo Administración.
+  const opciones: (readonly ['productos' | 'stock' | 'vitrinas' | 'igualar', string])[] = base.length
+    ? [...base, ['vitrinas', 'Vitrinas'] as const, ...(perfil.rol === 'admin' ? [['igualar', 'Igualar a lo contado'] as const] : [])] : [];
+  const [sub, setSub] = useState<'productos' | 'stock' | 'vitrinas' | 'igualar'>(opciones[0]?.[0] ?? 'productos');
   return (
     <section className="inventario">
       <div className="encabezado-seccion con-accion">
@@ -166,7 +169,7 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
           {opciones.map(([k, t]) => <button key={k} className={sub === k ? 'nav-boton activo' : 'nav-boton'} aria-current={sub === k ? 'page' : undefined} onClick={() => setSub(k)}>{t}</button>)}
         </nav>
       )}
-      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : sub === 'stock' ? <Stock perfil={perfil} embebido /> : <Vitrinas perfil={perfil} />}
+      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : sub === 'stock' ? <Stock perfil={perfil} embebido /> : sub === 'igualar' ? <IgualarExistencia perfil={perfil} /> : <Vitrinas perfil={perfil} />}
     </section>
   );
 }
