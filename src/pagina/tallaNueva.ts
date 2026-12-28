@@ -55,3 +55,6 @@ export function variantesConTallaNueva(
   if (!Number.isInteger(stock) || stock < 0) return { error: 'Revisa la cantidad.' };
   return [...crudas, { id: varianteId, color: '', talla: t, stock, fotoId: null, ...(codigo ? { codigo } : {}) }];
 }
+
+/** Confirmación de "Es una talla que ya existe": "Pasar 3 piezas de talla 8 a talla 7 de Anillo Luna". */
+export const textoPasarTalla = (n: number, de: string, a: string, producto: string) => `Pasar ${n} ${n === 1 ? 'pieza' : 'piezas'} de talla ${de} a talla ${a} de ${producto}`;

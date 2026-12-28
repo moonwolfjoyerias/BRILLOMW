@@ -53,6 +53,11 @@ import {
   marcarRevisado,
   piezasActivas,
   quitarPieza,
+  corregirMotivoQuitada,
+  mensajeQuitarPieza,
+  pareceEntregada,
+  AVISO_ENTREGADA,
+  MOTIVOS_QUITAR,
   descancelarPieza,
   type Reemplazo,
   referenciaUsada,
@@ -199,6 +204,7 @@ type Modal =
   | { tipo: 'liquidar'; v: Ventana }
   | { tipo: 'mandar'; v: Ventana }
   | { tipo: 'quitar'; v: Ventana; pieza: Pieza }
+  | { tipo: 'corregirMotivo'; v: Ventana; pieza: Pieza }
   | { tipo: 'comprobante'; v: Ventana }
   | { tipo: 'vencida'; v: Ventana }
   | { tipo: 'fechas'; v: Ventana }
@@ -360,6 +366,7 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
                   onAlternar={() => alternarFila(v)}
                   onModal={setModal}
                   onConfirmar={confirmar}
+                  esAdmin={perfil.rol === 'admin'}
                 />
               ))}
             </ul>
@@ -384,6 +391,7 @@ export function Apartados({ perfil, pestanas }: { perfil: PerfilUsuario; pestana
       {modal?.tipo === 'liquidar' && <Liquidar v={modal.v} ventanas={ventanas} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'mandar' && <MandarACaja v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'quitar' && <QuitarPieza v={modal.v} pieza={modal.pieza} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === 'corregirMotivo' && <QuitarPieza v={modal.v} pieza={modal.pieza} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} corregir />}
       {modal?.tipo === 'comprobante' && <PedirComprobante v={modal.v} perfil={perfil} correr={correr} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'vencida' && <ContactoVencida v={modal.v} onCerrar={() => setModal(null)} />}
       {modal?.tipo === 'fechas' && <FechasApartado v={ventanas.find(x => x.id === modal.v.id) ?? modal.v} onCerrar={() => setModal(null)} />}
@@ -402,7 +410,8 @@ function FilaVentana({
   productos,
   onAlternar,
   onModal,
-  onConfirmar
+  onConfirmar,
+  esAdmin = false
 }: {
   v: Ventana;
   abierta: boolean;
@@ -410,6 +419,8 @@ function FilaVentana({
   onAlternar: () => void;
   onModal: (m: Modal) => void;
   onConfirmar: (c: Confirmacion) => void;
+  /** "Corregir motivo" de piezas quitadas: solo Administración. */
+  esAdmin?: boolean;
 }) {
   const estado = ESTADO_VENTANA[v.estado] ?? { texto: v.estado, clase: 'neutro' };
   const cat = regla(v.categoria);
@@ -478,7 +489,7 @@ function FilaVentana({
           onClick={() =>
             onConfirmar({
               titulo: 'Cancelar apartado',
-              mensaje: `Se cancelará el apartado completo de ${v.usuarioNombre} (${n} ${plural(n, 'pieza')}). Las piezas regresan al inventario${v.depositoApartadoDisponible > 0 ? ` y el depósito de ${dinero(v.depositoApartadoDisponible)} se guarda como crédito` : ''}.`,
+              mensaje: `Se cancelará el apartado completo de ${v.usuarioNombre} (${n} ${plural(n, 'pieza')}). ${n === 1 ? 'La pieza regresa a la existencia (+1)' : `Las ${n} piezas regresan a la existencia (+1 cada una)`}${v.depositoApartadoDisponible > 0 ? ` y el depósito de ${dinero(v.depositoApartadoDisponible)} se guarda como crédito` : ''}.`,
               textoBoton: 'Cancelar apartado',
               peligrosa: true,
               ventanaId: v.id,
@@ -674,7 +685,11 @@ function FilaVentana({
                   {p.enBolsita && <span className="muted small bloque">En bolsita desde {fechaHora(p.enBolsita.fecha)} · {p.enBolsita.usuario}</span>}
                   {pendienteDeSacarDeBolsita(p) && <span className="small bloque peligro-texto">Se canceló y sigue en su bolsita: sácala y confirma aquí.</span>}
                   {p.sacadaDeBolsita && <span className="muted small bloque">Sacada de la bolsita {fechaHora(p.sacadaDeBolsita.fecha)} · {p.sacadaDeBolsita.usuario}</span>}
-                  {p.retiro && <span className="small bloque peligro-texto">Quitada del apartado: {p.retiro.motivo} · {p.retiro.usuario} · {fechaHora(p.retiro.fecha)}</span>}
+                  {p.retiro && <span className="small bloque peligro-texto">Quitada del apartado: {p.retiro.motivo} · {p.retiro.usuario} · {fechaHora(p.retiro.fecha)}{p.retiro.sinAviso ? ' · no se avisó a la clienta' : ''}</span>}
+                  {p.retiro?.corregido && <span className="muted small bloque">Motivo corregido por {p.retiro.corregido.usuario} · {fechaHora(p.retiro.corregido.fecha)} (antes: {p.retiro.motivoOriginal})</span>}
+                  {p.retiro && p.estado === 'cancelada' && esAdmin && (
+                    <button className="btn mini" onClick={() => onModal({ tipo: 'corregirMotivo', v, pieza: p })}>Corregir motivo</button>
+                  )}
                   {p.retiro && p.estado === 'cancelada' && v.estado !== 'vencida' && (
                     <button className="btn mini descancelar" onClick={() => onConfirmar(confirmacionDescancelar(v, p))}>↺ Descancelar (llegó de nuevo)</button>
                   )}
@@ -1436,32 +1451,70 @@ function MandarACaja({ v, perfil, correr, onCerrar }: { v: Ventana; perfil: Perf
 
 // ------------------------------------------------------------ quitar pieza
 
-function QuitarPieza({ v, pieza, perfil, correr, onCerrar }: { v: Ventana; pieza: Pieza; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void }) {
-  const [motivo, setMotivo] = useState('');
+function QuitarPieza({ v, pieza, perfil, correr, onCerrar, corregir = false }: { v: Ventana; pieza: Pieza; perfil: PerfilUsuario; correr: Correr; onCerrar: () => void; corregir?: boolean }) {
+  const [opcion, setOpcion] = useState('');
+  const [otro, setOtro] = useState('');
+  const [noAvisar, setNoAvisar] = useState(false);
   const { enviando, error, setError, enviar } = useEnvio();
+  const puedeNoAvisar = perfil.rol === 'admin' || perfil.rol === 'encargado';
+  const motivo = opcion === 'Otro' ? otro.trim() : opcion;
+  const entregada = opcion === 'Otro' && pareceEntregada(otro);
   function guardar(e: FormEvent) {
     e.preventDefault();
-    const m = motivo.trim();
-    if (!m) return setError('Escribe el motivo.');
+    if (!opcion) return setError('Elige el motivo.');
+    if (!motivo) return setError('Escribe el motivo.');
+    if (entregada) return setError(AVISO_ENTREGADA);
     void enviar(() =>
-      correr(
-        { ventanaId: v.id, accion: a => (a ? quitarPieza(a, pieza.id, m, perfil.nombre) : { ok: false, error: 'Ese apartado ya no existe.' }) },
-        `Se quitó "${pieza.producto}" y se le avisó a ${v.usuarioNombre}.`
-      )
+      corregir
+        ? correr(
+          { ventanaId: v.id, accion: a => (a ? corregirMotivoQuitada(a, pieza.id, motivo, perfil.nombre) : { ok: false, error: 'Ese apartado ya no existe.' }) },
+          'Motivo corregido. No se le volvió a avisar a la clienta.'
+        )
+        : correr(
+          { ventanaId: v.id, accion: a => (a ? quitarPieza(a, pieza.id, motivo, perfil.nombre, new Date(), { avisar: !(puedeNoAvisar && noAvisar) }) : { ok: false, error: 'Ese apartado ya no existe.' }) },
+          puedeNoAvisar && noAvisar ? `Se quitó "${pieza.producto}". No se le avisó a ${v.usuarioNombre}.` : `Se quitó "${pieza.producto}" y se le avisó a ${v.usuarioNombre}.`
+        )
     );
   }
   return (
-    <MarcoModal titulo="Quitar pieza del apartado" onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
-      <p>
-        <strong>{pieza.producto}</strong> de {v.usuarioNombre}. Se le avisará en la página con el motivo. Lo que ya abonó a esta pieza regresa a su depósito.
-      </p>
-      <label className="campo">
-        <span>Motivo *</span>
-        <textarea value={motivo} onChange={e => setMotivo(e.target.value)} rows={3} placeholder="Ej. Ya no hay existencia física" autoFocus />
-      </label>
-      {error && <p className="error" role="alert">{error}</p>}
+    <MarcoModal titulo={corregir ? 'Corregir motivo' : 'Quitar pieza del apartado'} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
+      <p><strong>{pieza.producto}</strong> de {v.usuarioNombre}.</p>
+      {corregir ? (
+        <p className="muted small">Motivo guardado: «{pieza.retiro?.motivo}». Se cambia aquí y en el historial; a la clienta no se le vuelve a avisar.</p>
+      ) : (
+        <>
+          <p className="aviso-quitar"><strong>Quitar pieza NO regresa la pieza a la existencia.</strong> Si la pieza sí está y vuelve a la venta, usa <strong>Cancelar apartado</strong>.</p>
+          <p className="muted small">Lo que ya abonó a esta pieza regresa a su depósito.</p>
+        </>
+      )}
+      <fieldset className="campo motivos-quitar">
+        <legend>Motivo *</legend>
+        {MOTIVOS_QUITAR.map(m => (
+          <label key={m} className="opcion-radio">
+            <input type="radio" name="motivo-quitar" value={m} checked={opcion === m} onChange={() => { setOpcion(m); setError(null); }} />
+            <span>{m}</span>
+          </label>
+        ))}
+      </fieldset>
+      {opcion === 'Otro' && (
+        <label className="campo">
+          <span>Escribe el motivo *</span>
+          <textarea value={otro} onChange={e => setOtro(e.target.value)} rows={2} autoFocus placeholder="Ej. La pieza llegó dañada" />
+        </label>
+      )}
+      {entregada && <p className="error" role="alert">{AVISO_ENTREGADA}</p>}
+      {!corregir && motivo && !entregada && (
+        <div className="mensaje-clienta" aria-live="polite">
+          <span className="muted small">{puedeNoAvisar && noAvisar ? 'No se le avisará a la clienta.' : `Mensaje que le llegará a ${v.usuarioNombre}:`}</span>
+          {!(puedeNoAvisar && noAvisar) && <blockquote>{mensajeQuitarPieza(pieza.producto, motivo)}</blockquote>}
+        </div>
+      )}
+      {!corregir && puedeNoAvisar && (
+        <label className="check"><input type="checkbox" checked={noAvisar} onChange={e => setNoAvisar(e.target.checked)} /> No avisar a la clienta</label>
+      )}
+      {error && !entregada && <p className="error" role="alert">{error}</p>}
       <AccionesModal>
-        <button type="submit" className="btn peligro-lleno" disabled={enviando}>{enviando ? 'Guardando…' : 'Quitar pieza'}</button>
+        <button type="submit" className={corregir ? 'btn primario' : 'btn peligro-lleno'} disabled={enviando || !motivo || entregada}>{enviando ? 'Guardando…' : corregir ? 'Guardar motivo' : 'Quitar pieza'}</button>
       </AccionesModal>
     </MarcoModal>
   );

@@ -54,6 +54,7 @@ export const COLECCIONES_DATOS: ColeccionRespaldo[] = [
   c('brilloPlanoConteo', 'piezas por espacio de cada mueble'),
   c('brilloRespaldosProductos', 'respaldos de productos'),
   c('brilloRevisionesInventario', 'revisiones de inventario', { sub: ['conteos', 'ajustes'] }),
+  c('brilloCortesInventario', 'cortes de inventario (igualar a lo contado)', { sub: ['partes'] }),
   c('brilloConfig', 'configuración de BRILLO'),
   c('brilloArbol', 'árbol de equipo', { soloDocs: ['arbol', 'meta'] }),
   c('linksPieza', 'links para apartar piezas'),

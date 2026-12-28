@@ -3092,3 +3092,26 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .igualar-avance { display: grid; gap: 6px; }
 .igualar-avance progress { width: 100%; height: 14px; accent-color: #5E1A8A; }
 .igualar-cortes li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; }
+
+/* Apartados → Quitar pieza: aviso, motivos y el mensaje exacto a la clienta. */
+.aviso-quitar { padding: 10px 14px; border-radius: 12px; background: #fff6e8; border: 1px solid #f0cf96; margin: 8px 0; }
+.motivos-quitar { border: 0; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.motivos-quitar legend { font-weight: 600; margin-bottom: 4px; }
+.opcion-radio { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border: 1px solid #e6dff0; border-radius: 12px; cursor: pointer; }
+.opcion-radio:has(input:checked) { border-color: #5E1A8A; background: #f4eefb; }
+.mensaje-clienta { margin: 10px 0; }
+.mensaje-clienta blockquote { margin: 6px 0 0; padding: 10px 14px; border-left: 3px solid #5E1A8A; background: #fcfaf8; border-radius: 0 12px 12px 0; }
+.fila-talla-confirmar { padding: 10px 14px; border-radius: 12px; background: #f4eefb; border: 1px solid #c5abf6; display: grid; gap: 6px; }
+.fila-talla-confirmar p { margin: 0; }
+
+/* Ayuda: botón "?" de la barra, ventana "Cómo usar esta pantalla" y sección Ayuda. */
+.boton-ayuda { min-width: 44px; min-height: 44px; border-radius: 999px; font-weight: 700; font-size: 1.05rem; color: #5E1A8A; padding: 0; }
+.ayuda { display: grid; gap: 16px; max-width: 900px; }
+.ayuda-buscar input { min-height: 44px; }
+.ayuda-pantalla { padding: 14px 16px; border: 1px solid #e6dff0; border-radius: 14px; background: #fcfaf8; }
+.ayuda-pantalla h2 { margin: 0 0 4px; color: #5E1A8A; }
+.ayuda-botones { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ayuda-botones li { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 4px 12px; padding: 8px 0; border-top: 1px solid #eee6f4; }
+.ayuda-botones li strong { color: #3D1159; }
+@media (max-width: 600px) { .ayuda-botones li { grid-template-columns: 1fr; } }
+.modal-ayuda .ayuda-botones { max-height: 60vh; overflow-y: auto; }

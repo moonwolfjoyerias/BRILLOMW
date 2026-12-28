@@ -7,6 +7,7 @@ import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { useCatalogo } from '../pagina/useCatalogo';
 import { etiquetaVariante, type Producto } from '../pagina/producto';
+import { textoPasarTalla } from '../pagina/tallaNueva';
 import { useApartados } from '../apartados/acciones';
 import { usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import type { Ventana } from '../apartados/modelo';
@@ -319,10 +320,12 @@ function TallasPorRevisar({ filas, productos, revision, perfil, admin }: { filas
 function FilaTalla({ c, producto, revision, perfil, admin }: { c: ConteoRevision; producto: Producto | undefined; revision: Revision; perfil: PerfilUsuario; admin: boolean }) {
   const [accion, setAccion] = useState<'existente' | 'descartar' | null>(null);
   const [varianteId, setVarianteId] = useState('');
+  const [confirmar, setConfirmar] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const persona = useContext(PersonaIdentificada);
+  const destino = producto?.variantes.find(v => v.id === varianteId);
   const talla = c.tallaNueva?.texto ?? c.variante;
   const hacer = async (a: ResolverTalla) => {
     setEnviando(true); setError(null);
@@ -344,8 +347,17 @@ function FilaTalla({ c, producto, revision, perfil, admin }: { c: ConteoRevision
           <button type="button" className="btn mini" disabled={enviando} onClick={() => setAccion('descartar')}>Descartar</button>
         </div>
       )}
-      {admin && accion === 'existente' && (
-        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (varianteId) void hacer({ tipo: 'existente', varianteId }); }}>
+      {admin && accion === 'existente' && confirmar && destino && (
+        <div className="fila-talla-confirmar" role="alertdialog" aria-label="Confirmar cambio de talla">
+          <p><strong>{textoPasarTalla(c.total, talla, destino.talla || etiquetaVariante(destino) || 'Única', c.nombre)}</strong></p>
+          <div className="fila-talla-acciones">
+            <button type="button" className="btn mini primario" disabled={enviando} onClick={() => void hacer({ tipo: 'existente', varianteId })}>{enviando ? 'Guardando…' : 'Sí, pasar'}</button>
+            <button type="button" className="btn mini" disabled={enviando} onClick={() => setConfirmar(false)}>Cambiar talla</button>
+          </div>
+        </div>
+      )}
+      {admin && accion === 'existente' && !confirmar && (
+        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (varianteId) setConfirmar(true); }}>
           <select value={varianteId} onChange={e => setVarianteId(e.target.value)} aria-label={`Talla que ya existe para ${c.nombre}`}>
             <option value="">¿Cuál talla es?</option>
             {(producto?.variantes ?? []).map(v => <option key={v.id} value={v.id}>{etiquetaVariante(v) || 'Única'} · existencia {v.stock}</option>)}
