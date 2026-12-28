@@ -89,7 +89,7 @@ describe.skipIf(!correr)('Igualar existencia a lo contado (emulador)', () => {
   it('Staff no puede; Admin aplica: sube, baja, igual, venta después del corte y pedido sin entregar', async () => {
     const r = await vistaPrevia();
     expect(r.filas.map(f => [f.productoId, f.nueva, f.delta])).toEqual([
-      ['claude_prueba_baja', 2, -3], ['claude_prueba_pedido', 2, -1], ['claude_prueba_igual', 2, 0], ['claude_prueba_sube', 2, 1]
+      ['claude_prueba_baja', 2, -3], ['claude_prueba_pedido', 1, -2], ['claude_prueba_igual', 2, 0], ['claude_prueba_sube', 2, 1]
     ].sort((a, b) => PRODUCTOS.find(p => p.id === a[0])!.nombre.localeCompare(PRODUCTOS.find(p => p.id === b[0])!.nombre)));
     expect(await crearCorte(como('claude-uid-staff'), { corteMs, filas: r.filas, totales: r.totales, espaciosApartados: [] }, staff)).toEqual({ error: 'Solo Administración iguala la existencia.' });
     // Una venta entre la vista previa y Aplicar: se respeta (delta, no número fijo).
@@ -100,7 +100,7 @@ describe.skipIf(!correr)('Igualar existencia a lo contado (emulador)', () => {
     const x = await aplicarCorte(db, c.corte.id, admin, 'claude_prueba', h => avance.push(h));
     expect(x).toEqual({ error: null, aplicadas: 3, fallidas: [] });
     expect(avance.at(-1)).toBe(3); // 3 productos con cambio (el igual no se toca)
-    expect([await stock(db, 'claude_prueba_sube'), await stock(db, 'claude_prueba_baja'), await stock(db, 'claude_prueba_igual'), await stock(db, 'claude_prueba_pedido')]).toEqual([2, 1, 2, 2]);
+    expect([await stock(db, 'claude_prueba_sube'), await stock(db, 'claude_prueba_baja'), await stock(db, 'claude_prueba_igual'), await stock(db, 'claude_prueba_pedido')]).toEqual([2, 1, 2, 1]);
     expect((await getDoc(doc(db, 'productos', 'claude_prueba_baja'))).data()!.disponible).toBe(true);
     const movs = (await getDocs(query(collection(db, 'brilloMovimientosStock'), where('tipo', '==', 'ajuste_conteo')))).docs.map(d => d.data());
     expect(movs).toHaveLength(3);
@@ -130,7 +130,7 @@ describe.skipIf(!correr)('Igualar existencia a lo contado (emulador)', () => {
     expect((await deshacerCorte(como('claude-uid-staff'), 'CORTE-' + corteMs, staff, 'claude_prueba')).error).toBe('Solo Administración iguala la existencia.');
     const x = await deshacerCorte(db, 'CORTE-' + corteMs, admin, 'claude_prueba');
     expect(x.error).toBeNull();
-    // sube: 1 → 2 al aplicar, venta → 1, deshacer −1 → 0. baja: 4 → 1, deshacer +3 → 4. pedido: 3 → 2 → 3.
+    // sube: 1 → 2 al aplicar, venta → 1, deshacer −1 → 0. baja: 4 → 1, deshacer +3 → 4. pedido (el pedido sin entregar no se suma): 3 → 1 → 3.
     expect([await stock(db, 'claude_prueba_sube'), await stock(db, 'claude_prueba_baja'), await stock(db, 'claude_prueba_igual'), await stock(db, 'claude_prueba_pedido')]).toEqual([0, 4, 2, 3]);
     expect((await getDoc(doc(db, 'brilloCortesInventario', 'CORTE-' + corteMs))).data()!.estado).toBe('deshecho');
     expect((await getDoc(doc(db, 'brilloUbicadasDeMas', 'claude-dm-1'))).data()!.estado).toBe('pendiente');
