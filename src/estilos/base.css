@@ -426,13 +426,11 @@ textarea {
 .totales .total { font-size: 1.3rem; font-weight: 600; color: var(--mw-purple-dark); }
 .btn.cobrar { min-height: 52px; font-size: 1.05rem; padding: 0 24px; }
 .btn.boton-confirmar-cobro { margin-top: 12px; min-height: 48px; }
-.fila-pago { display: grid; grid-template-columns: 150px 140px 1fr auto; gap: 8px; align-items: center; margin-bottom: 10px; }
+.fila-pago { display: grid; grid-template-columns: 190px 130px 1fr auto; gap: 8px; align-items: center; margin-bottom: 10px; }
 .resumen-cobro { font-size: 1.15rem; font-weight: 600; color: var(--ok); margin: 14px 0 8px; }
 .resumen-cobro.falta { color: var(--danger); }
-.fila-pago.sin-metodo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.etiqueta-metodos { font-weight: 600; width: 100%; }
-.metodos-cobro { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; }
-.metodo-cobro { min-height: 48px; min-width: 120px; font-weight: 600; }
+/* Fila sin método: igual que las demás; la lista se resalta hasta elegir. */
+.fila-pago.sin-metodo select { border-color: #B597E5; color: #5E1A8A; padding-left: 10px; padding-right: 26px; text-overflow: clip; }
 .aviso-cambio { border: 2px solid var(--danger); background: var(--mw-lilac-soft); border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
 .aviso-cambio p { margin: 0 0 10px; font-size: 1.1rem; }
 .aviso-cambio .acciones { display: flex; gap: 8px; flex-wrap: wrap; }
