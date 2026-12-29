@@ -1,9 +1,11 @@
+import { Fragment } from 'react';
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
 import { alfabetico, esDeApartado, fechaTicket, renglonCantidad, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
+import { garantiaTicket, TEXTO_GARANTIA_SIN_COBRO } from './ticketGarantia';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 
@@ -41,6 +43,35 @@ function CodigoQR({ texto }: { texto: string }) {
 }
 
 export type AnchoTicket = 58 | 80;
+
+/**
+ * Un cambio por garantía: Se lleva (valor de la pieza nueva) → Regresa (valor
+ * que ya pagó) → Diferencia a pagar. Solo cómo se imprime (ver ticketGarantia.ts).
+ */
+function BloqueGarantia({ l }: { l: VentaRegistrada['lineas'][number] }) {
+  const g = garantiaTicket(l);
+  if (!g) return null;
+  const varias = g.regresan.length > 1;
+  return (
+    <div className="t-art t-garantia">
+      <div>Folio cert.: {g.folio} · {g.cambio} cambio</div>
+      <div>Se lleva: {renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
+      <div className="t-fila t-sangria">
+        <span>Valor de la pieza nueva{g.etiqueta !== null && <> <span className="t-chico">(etiqueta {MXN.format(g.etiqueta)})</span></>}</span>
+        <span>{MXN.format(g.valorNueva)}</span>
+      </div>
+      {g.regresan.map((r, j) => (
+        <Fragment key={j}>
+          <div>Regresa: {r.nombre}{r.codigo ? ` (${r.codigo})` : ''}</div>
+          {varias && <div className="t-fila t-sangria t-chico"><span>Valor</span><span>{MXN.format(r.valor)}</span></div>}
+        </Fragment>
+      ))}
+      <div className="t-fila t-sangria"><span>Valor que ya pagó</span><span>−{MXN.format(g.valorYaPagado)}</span></div>
+      <Fila izq="Diferencia a pagar" der={MXN.format(g.diferencia)} fuerte />
+      {g.sinCobro && <div className="t-chico">{TEXTO_GARANTIA_SIN_COBRO}</div>}
+    </div>
+  );
+}
 
 /** Primer renglón de la pieza; si es de apartado, "(apartado)" al final y más chico. */
 export function RenglonPieza({ l }: { l: { categoria?: string; colorOro?: string; nombre: string; variante?: string; apartado?: unknown } }) {
@@ -100,13 +131,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
           {normales.length > 0 && <div className="t-linea" />}
           <div className="t-centro t-fuerte">GARANTIA</div>
           {garantias.map((l, i) => (
-            <div key={i} className="t-art">
-              <div>Folio cert.: {l.garantia!.folio} · {l.garantia!.numero === 1 ? '1er' : '2o'} cambio</div>
-              <div>{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
-              <Fila izq="Precio etiqueta" der={MXN.format(l.precioEtiqueta)} />
-              <Fila izq="Diferencia a pagar" der={MXN.format(l.importe)} />
-              <div className="t-sangria">Regresa: {l.garantia!.regresada.nombre}{l.garantia!.regresada.codigo ? ` (${l.garantia!.regresada.codigo})` : ''}</div>
-            </div>
+            <BloqueGarantia key={i} l={l} />
           ))}
         </>
       )}
