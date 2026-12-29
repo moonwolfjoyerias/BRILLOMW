@@ -38,34 +38,43 @@ export function ApartadosDeClienta({ nombre, grupos, carrito, onAgregar }: {
         <span className="chip pendiente">{grupos.reduce((s, g) => s + g.piezas.length, 0)} por pagar</span>
       </button>
       {abierto && (
-        pendientes.length === 0 ? <p className="muted small">Todas sus piezas apartadas ya están en este cobro.</p> : (
-          <>
+        <>
+          {pendientes.length === 0 && <p className="muted small">Todas sus piezas apartadas ya están en este cobro.</p>}
+          {pendientes.length > 0 && (
             <label className="check elegir-todas">
               <input type="checkbox" checked={todas} onChange={() => setElegidas(todas ? [] : pendientes.map(x => clave(x.g.ventana.id, x.p.id)))} /> Elegir todas
             </label>
-            <ul className="apartados-caja-lista">
-              {grupos.map(g => {
-                const ps = g.piezas.filter(p => !enCarrito.has(clave(g.ventana.id, p.id)));
-                if (!ps.length) return null;
-                return ps.map(p => {
-                  const k = clave(g.ventana.id, p.id);
-                  return (
-                    <li key={k}>
-                      <label className="check">
-                        <input type="checkbox" checked={elegidas.includes(k)} onChange={() => alternar(k)} />
-                        <span className="ap-pieza"><strong>{p.producto}</strong><span className="muted small">{p.variante || 'Única'} · vence {fecha(g.ventana.fechaVencimiento)}</span></span>
-                        <span className="ap-saldo">{dinero(p.saldo)}<small className="muted">falta</small></span>
-                      </label>
-                    </li>
-                  );
-                });
-              })}
-            </ul>
+          )}
+          <ul className="apartados-caja-lista">
+            {grupos.map(g => g.piezas.map(p => {
+              const k = clave(g.ventana.id, p.id);
+              const detalle = <span className="ap-pieza"><strong>{p.producto}</strong><span className="muted small">{p.variante || 'Única'} · vence {fecha(g.ventana.fechaVencimiento)}</span></span>;
+              const saldo = <span className="ap-saldo">{dinero(p.saldo)}<small className="muted">falta</small></span>;
+              // Ya en el cobro (con "Agregar al cobro" o escaneada): se ve marcada.
+              if (enCarrito.has(k)) {
+                return (
+                  <li key={k} className="agregada">
+                    <span className="agregada-fila"><span className="chip ok" aria-label="Ya agregada">✓ En el cobro</span>{detalle}{saldo}</span>
+                  </li>
+                );
+              }
+              return (
+                <li key={k}>
+                  <label className="check">
+                    <input type="checkbox" checked={elegidas.includes(k)} onChange={() => alternar(k)} />
+                    {detalle}
+                    {saldo}
+                  </label>
+                </li>
+              );
+            }))}
+          </ul>
+          {pendientes.length > 0 && (
             <button type="button" className="btn primario" disabled={!elegidas.length} onClick={agregar}>
               Agregar al cobro{elegidas.length ? ` (${elegidas.length} · ${dinero(total)})` : ''}
             </button>
-          </>
-        )
+          )}
+        </>
       )}
     </section>
   );
