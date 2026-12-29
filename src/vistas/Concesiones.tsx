@@ -24,7 +24,7 @@ import {
 } from '../concesiones/acciones';
 import { MarcoModal, useEnvio } from './Modal';
 import { PasarAEmprendedora, SeccionReventa, aRenglones, problemaRenglones, type RenglonEnPantalla } from './ReventaConcesion';
-import { abonosPorFolio, renglonesLlenos, type AbonoDeTitular } from '../concesiones/reventa';
+import { abonosPorFolio, renglonesLlenos, textoLeCuenta, type AbonoDeTitular } from '../concesiones/reventa';
 import { useReventaAbonos } from '../concesiones/acciones';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -339,7 +339,7 @@ function PasarAnteriores({ perfil, onCerrar, onListo }: { perfil: PerfilUsuario;
   );
 }
 
-function ImprimirAbono({ t, onCerrar }: { t: DatosTicketAbono; onCerrar: () => void }) {
+export function ImprimirAbono({ t, onCerrar }: { t: DatosTicketAbono; onCerrar: () => void }) {
   const ticket: ReactNode = <TicketAbono t={t} ancho={anchoGuardado()} />;
   return (
     <MarcoModal titulo={`Ticket del abono ${t.folioAbono}`} onCerrar={onCerrar} sinConfirmar>
@@ -359,7 +359,7 @@ function ImprimirAbono({ t, onCerrar }: { t: DatosTicketAbono; onCerrar: () => v
 export function AbonosTitular({ personaId, personaNombre, perfil, onAviso }: { personaId: string; personaNombre: string; perfil: PerfilUsuario; onAviso?: (m: string) => void }) {
   const e = useConcesionesDe(db, personaId);
   const asignados = useReventaAbonos(db, personaId);
-  const [pasar, setPasar] = useState<AbonoDeTitular | null>(null);
+  const [pasar, setPasar] = useState<{ abono: AbonoDeTitular; ellaMisma: boolean } | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   if (e.estado !== 'listo' || !asignados) return e.estado === 'error' ? <p className="error small">No se pudieron leer sus abonos.</p> : <p className="muted small">Cargando abonos…</p>;
   const abonos = abonosPorFolio(e.concesiones);
@@ -376,17 +376,22 @@ export function AbonosTitular({ personaId, personaNombre, perfil, onAviso }: { p
             <li key={a.folioAbono}>
               <div className="fila-titulo">
                 <span><strong>{a.folioAbono}</strong> · {fecha(a.fecha)} · venta {a.foliosVenta.join(', ')}
-                  <span className="muted small bloque">{r?.renglones.length ? `Venta de: ${r.renglones.map(x => `${x.personaNombre} ${$(x.monto)}`).join(', ')}` : 'Sin emprendedora: no cuenta para nadie'}</span>
+                  <span className="muted small bloque">{r?.renglones.length ? textoLeCuenta(r.renglones, $) : 'Sin emprendedora: no cuenta para nadie'}</span>
                 </span>
                 <strong>{$(a.monto)}</strong>
               </div>
-              {esAdmin && asignado < a.monto - 0.005 && <button className="btn mini" onClick={() => setPasar(a)}>Pasar a emprendedora</button>}
+              {esAdmin && asignado < a.monto - 0.005 && (
+                <span className="en-linea">
+                  <button className="btn mini" onClick={() => setPasar({ abono: a, ellaMisma: false })}>Pasar a emprendedora</button>
+                  <button className="btn mini" onClick={() => setPasar({ abono: a, ellaMisma: true })}>Le cuenta a ella misma</button>
+                </span>
+              )}
             </li>
           );
         })}
       </ul>
       {pasar && (
-        <PasarAEmprendedora titularId={personaId} titularNombre={personaNombre} abono={pasar} asignado={asignados.get(pasar.folioAbono)?.asignado ?? 0} perfil={perfil}
+        <PasarAEmprendedora titularId={personaId} titularNombre={personaNombre} abono={pasar.abono} ellaMisma={pasar.ellaMisma} asignado={asignados.get(pasar.abono.folioAbono)?.asignado ?? 0} perfil={perfil}
           onCerrar={() => setPasar(null)} onListo={m => { setPasar(null); if (onAviso) onAviso(m); else setAviso(m); }} />
       )}
     </div>
