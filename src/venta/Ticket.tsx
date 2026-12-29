@@ -48,13 +48,13 @@ export type AnchoTicket = 58 | 80;
  * Un cambio por garantía: Se lleva (valor de la pieza nueva) → Regresa (valor
  * que ya pagó) → Diferencia a pagar. Solo cómo se imprime (ver ticketGarantia.ts).
  */
-function BloqueGarantia({ l }: { l: VentaRegistrada['lineas'][number] }) {
+function BloqueGarantia({ l, onVerCertificado }: { l: VentaRegistrada['lineas'][number]; onVerCertificado?: (folio: string) => void }) {
   const g = garantiaTicket(l);
   if (!g) return null;
   const varias = g.regresan.length > 1;
   return (
     <div className="t-art t-garantia">
-      <div>Folio cert.: {g.folio} · {g.cambio} cambio</div>
+      <div>Folio cert.: {onVerCertificado ? <button type="button" className="boton-enlace t-enlace" onClick={() => onVerCertificado(g.folio)}>{g.folio}</button> : g.folio} · {g.cambio} cambio</div>
       <div>Se lleva: {renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
       <div className="t-fila t-sangria">
         <span>Valor de la pieza nueva{g.etiqueta !== null && <> <span className="t-chico">(etiqueta {MXN.format(g.etiqueta)})</span></>}</span>
@@ -98,7 +98,12 @@ export function EncabezadoTienda() {
   );
 }
 
-export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho?: AnchoTicket }) {
+export function Ticket({ venta: v, ancho = 80, onVerCertificado }: {
+  venta: VentaRegistrada;
+  ancho?: AnchoTicket;
+  /** Solo en pantalla: el folio del certificado se vuelve un enlace a "Ver certificado". */
+  onVerCertificado?: (folio: string) => void;
+}) {
   const ahorro = Math.round((v.totales.totalEtiqueta - v.totales.total) * 100) / 100;
   // En orden alfabético (como pidió la tienda), en todos los tickets.
   const normales = alfabetico(v.lineas.filter(l => !l.garantia));
@@ -131,7 +136,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
           {normales.length > 0 && <div className="t-linea" />}
           <div className="t-centro t-fuerte">GARANTIA</div>
           {garantias.map((l, i) => (
-            <BloqueGarantia key={i} l={l} />
+            <BloqueGarantia key={i} l={l} onVerCertificado={onVerCertificado} />
           ))}
         </>
       )}

@@ -24,6 +24,7 @@ import { fechaTicket } from '../venta/ticketFormato';
 import { devolucionesCancelacion } from '../venta/devolucion';
 import { EditarTicket } from './EditarTicket';
 import { FechaPlanMWTicket } from './FechaPlanMWTicket';
+import { CertificadoPorFolio } from './CertificadoGarantia';
 import { puedeEditarVentas } from '../venta/editarVenta';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -169,6 +170,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectu
   const [regresar, setRegresar] = useState(false);
   const [editando, setEditando] = useState(false);
   const [editado, setEditado] = useState(false);
+  const [certificado, setCertificado] = useState<string | null>(null);
   const ediciones = (venta as VentaRegistrada & { ediciones?: { por: string; en: string; motivo: string; cambios: string[] }[] }).ediciones ?? [];
   const recargar = async () => { const v = await leerVenta(db, venta.folio); if (v) onCambio(v); };
 
@@ -193,7 +195,8 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectu
           </details>
         )}
         {editando && <EditarTicket venta={venta} perfil={perfil} onCerrar={() => setEditando(false)} onListo={v => { setEditando(false); setEditado(true); onCambio(v); }} onComision={onCambio} />}
-        <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} /></div>
+        <div className="ticket-vista"><Ticket venta={venta} ancho={ancho} onVerCertificado={setCertificado} /></div>
+        {certificado && <CertificadoPorFolio folio={certificado} onCerrar={() => setCertificado(null)} />}
         {error && <p className="error">{error}</p>}
         {regresar && <RegresarInventarioModal perfil={perfil} folio={venta.folio} onCerrar={() => setRegresar(false)} onListo={() => void recargar()} />}
         {cancelando ? (

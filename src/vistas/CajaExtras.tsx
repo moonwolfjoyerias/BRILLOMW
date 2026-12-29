@@ -22,6 +22,7 @@ import { doc, getDoc } from '../datos/firestore';
 import { BotonCamara } from '../escaner/EscanerQR';
 import { limpiarCodigo } from '../pagina/codigoProducto';
 import type { ResultadoPromos } from '../promociones/modelo';
+import { CertificadoGarantia } from './CertificadoGarantia';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
@@ -345,6 +346,9 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
   const [devueltas, setDevueltas] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
+  // Certificado que ya existe con ese folio (para "Ver certificado").
+  const [existente, setExistente] = useState<Garantia | null>(null);
+  const [verCert, setVerCert] = useState(false);
 
   const clienteG = numero === 2 && previa ? previa.cliente : cliente;
   const valorOriginal = numero === 2 && previa ? previa.valorOriginal : regresada?.valor ?? null;
@@ -363,6 +367,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
     setNuevas([]);
     setDevueltas([]);
     setError(null);
+    setExistente(null);
   }
 
   async function buscarFolio() {
@@ -372,6 +377,7 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
     try {
       const s = await getDoc(doc(db, COL_GARANTIAS, f));
       const g = s.exists() ? (s.data() as Garantia) : null;
+      setExistente(g);
       const err = validarCambio(numero, g, numero === 2 && g ? piezasDelUltimoCambio(g).map(x => x.codigo) : '');
       if (err) return setError(err);
       setError(null);
@@ -421,11 +427,14 @@ export function GarantiaModal({ cliente, productos, onAgregar, onCerrar }: {
           <label className="campo">
             <span>Folio del certificado</span>
             <span className="en-linea">
-              <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setDevueltas([]); }} autoFocus />
+              <input value={folio} onChange={e => { setFolio(e.target.value); setPrevia(null); setDevueltas([]); setExistente(null); }} autoFocus />
               <button className="btn" onClick={() => void buscarFolio()} disabled={buscando}>{buscando ? 'Revisando…' : numero === 1 ? 'Validar' : 'Buscar'}</button>
+              {existente && <button type="button" className="btn" onClick={() => setVerCert(true)}>Ver certificado</button>}
             </span>
           </label>
         </div>
+
+        {verCert && existente && <CertificadoGarantia g={existente} onCerrar={() => setVerCert(false)} />}
 
         <p className={`garantia-siguiente${lineas.length && regresaOk ? ' listo' : ''}`} role="status">{siguiente}</p>
 

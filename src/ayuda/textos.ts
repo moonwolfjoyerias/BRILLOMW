@@ -77,7 +77,7 @@ export const PANTALLAS: PantallaAyuda[] = [
       { boton: 'Saldo a favor', texto: 'Agrega saldo a favor a una persona. Es dinero que entra a la caja.', quien: { accion: 'abonarSaldo' } },
       { boton: 'Retiro de efectivo', texto: 'Anota dinero que sale de la caja. Cambia el corte.' },
       { boton: 'Depósito de efectivo', texto: 'Anota dinero que entra a la caja sin ser venta. Cambia el corte.' },
-      { boton: 'Garantía', texto: 'Registra una pieza que regresa por garantía.' },
+      { boton: 'Garantía', texto: 'Registra una pieza que regresa por garantía. Si el folio ya tiene cambios, "Ver certificado" muestra sus piezas, el valor que cubre y los cambios que le quedan (solo consulta; se puede imprimir).' },
       { boton: 'Cambio físico', texto: 'Una pieza regresa y otra sale en su lugar: cambia la existencia de las dos.' },
       { boton: 'Cambios abiertos', texto: 'Lista los cambios físicos que todavía no se terminan.' },
       { boton: 'Cobrar en pantalla completa', tambien: ['⛶', 'Salir'], texto: 'Muestra la caja a pantalla completa; "Salir" regresa a la vista normal.' },
@@ -162,7 +162,7 @@ export const PANTALLAS: PantallaAyuda[] = [
 export const PANTALLAS_GENERALES: { id: string; titulo: string; intro: string; quien?: Quien }[] = [
   { id: 'inicio', titulo: 'Inicio', intro: 'Resumen del día y avisos.' },
   { id: 'checar', titulo: 'Checar', intro: 'Registra tu entrada, comida y salida con foto.' },
-  { id: 'documentos', titulo: 'Documentos', intro: 'Buscar, reimprimir o cancelar tickets. En Ventas, si escribes un folio de abono de concesión (AB-000004, ab-4 o AB4) también busca ese abono y puedes ver y reimprimir su ticket; si no existe dice "No hay un abono con ese folio."' },
+  { id: 'documentos', titulo: 'Documentos', intro: 'Buscar, reimprimir o cancelar tickets. En Ventas, si escribes un folio de abono de concesión (AB-000004, ab-4 o AB4) también busca ese abono y puedes ver y reimprimir su ticket; si no existe dice "No hay un abono con ese folio." En Garantías, toca un certificado (o el folio del certificado en un ticket) para ver su ventana con los cambios usados y los que le quedan; se puede imprimir.' },
   { id: 'catalogo', titulo: 'Catálogo', intro: 'Las piezas como se ven en la página.' },
   { id: 'deseos', titulo: 'Lista de deseos', intro: 'Piezas que las clientas pidieron.' },
   { id: 'emprendedoras', titulo: 'Emprendedoras y Líderes', intro: 'Contacto y saldo a favor de cada persona.' },
