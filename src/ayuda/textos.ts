@@ -134,6 +134,7 @@ export const PANTALLAS: PantallaAyuda[] = [
       // Vitrinas
       { boton: '+ Agregar artículo', tambien: ['Descartar lista', 'Seguir con la lista anterior'], texto: 'Escanea piezas para ponerlas en este espacio. No cambia la existencia (salvo que marques "Son piezas nuevas que llegaron").' },
       { boton: 'Otra talla o medida', tambien: ['Usar', 'Única'], texto: 'Cuando la pieza es de una talla que el producto no tiene: queda como "talla por revisar" para Administración.' },
+      { boton: 'Guardar nombre', texto: 'Cambia el nombre o la etiqueta del espacio. No mueve piezas ni existencia.' },
       { boton: 'Ver', texto: 'Muestra la ficha de la pieza. No cambia nada.' },
       { boton: 'Mover', texto: 'Pasa piezas de este lugar a otro. La existencia no cambia. Se deshace moviéndolas de regreso.' },
       { boton: 'Retirar', texto: 'Quita la pieza de este lugar; sigue en la existencia. No se puede deshacer, vuelve a agregarla.' },

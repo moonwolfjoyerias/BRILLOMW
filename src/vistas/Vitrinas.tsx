@@ -550,12 +550,37 @@ export function conDatosDeEspacio(x: Espacio, datos: { nombre: string; tipo: Tip
   return { ...resto, nombre: datos.nombre.trim(), tipo: datos.tipo, ...(etiqueta ? { etiqueta } : {}) };
 }
 
+export const LARGO_NOMBRE_ESPACIO = 40;
+const sinAcentos = (t: string) => t.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+
+/**
+ * Nombre y etiqueta de un espacio (Staff, Encargado y Admin). El tipo solo lo
+ * cambia Administración (`puedeTipo`). Error si falta el nombre, si pasa de 40
+ * caracteres o si ya hay otro espacio con ese nombre en el mismo mueble.
+ */
+export function renombrarEspacio(p: Plano, espacioId: string, datos: { nombre: string; etiqueta: string; tipo?: TipoEspacio }, puedeTipo: boolean): Plano | string {
+  const nombre = datos.nombre.trim().replace(/\s+/g, ' ');
+  const etiqueta = datos.etiqueta.trim();
+  if (!nombre) return 'Escribe el nombre del espacio.';
+  if (nombre.length > LARGO_NOMBRE_ESPACIO) return `El nombre puede tener hasta ${LARGO_NOMBRE_ESPACIO} caracteres.`;
+  if (etiqueta.length > LARGO_NOMBRE_ESPACIO) return `La etiqueta puede tener hasta ${LARGO_NOMBRE_ESPACIO} caracteres.`;
+  const mueble = p.muebles.find(m => m.espacios.some(e => e.id === espacioId));
+  const actual = mueble?.espacios.find(e => e.id === espacioId);
+  if (!mueble || !actual) return 'Ese espacio ya no existe.';
+  if (mueble.espacios.some(e => e.id !== espacioId && sinAcentos(e.nombre) === sinAcentos(nombre))) return `Ya hay un espacio llamado ${nombre} en ${mueble.nombre}`;
+  const tipo = puedeTipo && datos.tipo ? datos.tipo : actual.tipo;
+  return cambiarEspacio(p, espacioId, x => conDatosDeEspacio(x, { nombre, etiqueta, tipo }));
+}
+
+/** Bitácora: "{mueble} › {nombre viejo}: nombre/etiqueta → {nombre nuevo}". "Recuperar ubicaciones" lo usa para seguir espacios renombrados: no cambiar. */
+export const textoRenombreEspacio = (mueble: string, viejo: string, nuevo: string) => `${mueble} › ${viejo}: nombre/etiqueta${nuevo.trim() !== viejo ? ` → ${nuevo.trim()}` : ''}`;
+
 const cambiarMueble = (p: Plano, id: string, f: (m: Mueble) => Mueble): Plano => ({ ...p, muebles: p.muebles.map(m => (m.id === id ? f(m) : m)) });
 const cambiarEspacio = (p: Plano, id: string, f: (e: Espacio) => Espacio): Plano => ({ ...p, muebles: p.muebles.map(m => ({ ...m, espacios: m.espacios.map(e => (e.id === id ? f(e) : e)) })) });
 
 // ------------------------------------------------------------ nivel 3
 
-function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerrar, onEditar, onBorrado }: {
+export function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerrar, onEditar, onBorrado }: {
   plano: Plano; mueble: Mueble; espacio: Espacio; perfil: PerfilUsuario; porId: Map<string, Producto>; productos: Producto[];
   onCerrar: () => void; onEditar: (f: (p: Plano) => Plano | string, desc: string) => Promise<string | null>; onBorrado: () => void;
 }) {
@@ -571,12 +596,20 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
   const [borrar, setBorrar] = useState(false);
   const [destello, setDestello] = useState<string | null>(null);
   const cambiado = datos.nombre.trim() !== espacio.nombre || datos.etiqueta.trim() !== (espacio.etiqueta ?? '') || datos.tipo !== espacio.tipo;
+  const guardarDatos = async () => {
+    setErrorDatos(null);
+    const prueba = renombrarEspacio(plano, espacio.id, datos, puedeTipo);
+    if (typeof prueba === 'string') return setErrorDatos(prueba);
+    const e = await onEditar(p => renombrarEspacio(p, espacio.id, datos, puedeTipo), textoRenombreEspacio(mueble.nombre, espacio.nombre, datos.nombre.trim().replace(/\s+/g, ' ')));
+    if (e) setErrorDatos(e); else listo('Guardado.');
+  };
   const n = plano.conteo[espacio.id] ?? 0;
   const listo = (msg: string) => { setDestello(msg); setTimeout(() => setDestello(null), 2600); };
   // Lugar fuera del local: solo Admin cambia sus espacios, y solo se quita uno vacío.
   const fuera = seEditaComoLugar(mueble);
-  // Renombrar o cambiar el tipo de un espacio: solo Administración.
-  const puedeEditarDatos = perfil.rol === 'admin';
+  // Nombre y etiqueta: Staff, Encargado y Admin. El tipo: solo Administración.
+  const puedeTipo = perfil.rol === 'admin';
+  const [errorDatos, setErrorDatos] = useState<string | null>(null);
   const conPiezas = n > 0 || (piezas?.length ?? 0) > 0;
 
   return (
@@ -589,17 +622,18 @@ function PanelEspacio({ plano, mueble, espacio, perfil, porId, productos, onCerr
         </div>
         <button className="btn" onClick={onCerrar} aria-label="Cerrar panel">Cerrar</button>
       </div>
-      {puedeEditarDatos && <form className="panel-datos" onSubmit={e => { e.preventDefault(); if (!datos.nombre.trim()) return; void onEditar(p => cambiarEspacio(p, espacio.id, x => conDatosDeEspacio(x, datos)), `${mueble.nombre} › ${espacio.nombre}: nombre/etiqueta${datos.nombre.trim() !== espacio.nombre ? ` → ${datos.nombre.trim()}` : ''}`).then(e => !e && listo('Guardado.')); }}>
-        <label className="campo"><span>Nombre</span><input value={datos.nombre} onChange={e => setDatos(d => ({ ...d, nombre: e.target.value }))} data-sin-confirmar /></label>
-        <label className="campo"><span>Etiqueta</span><input value={datos.etiqueta} onChange={e => setDatos(d => ({ ...d, etiqueta: e.target.value }))} list="etiquetas-espacio" placeholder="Ej. Anillos, Exhibidor, Bolsas" data-sin-confirmar /></label>
+      <form className="panel-datos" onSubmit={e => { e.preventDefault(); void guardarDatos(); }}>
+        <label className="campo"><span>Nombre</span><input value={datos.nombre} maxLength={LARGO_NOMBRE_ESPACIO} onChange={e => { setDatos(d => ({ ...d, nombre: e.target.value })); setErrorDatos(null); }} data-sin-confirmar /></label>
+        <label className="campo"><span>Etiqueta</span><input value={datos.etiqueta} maxLength={LARGO_NOMBRE_ESPACIO} onChange={e => { setDatos(d => ({ ...d, etiqueta: e.target.value })); setErrorDatos(null); }} list="etiquetas-espacio" placeholder="Ej. Anillos, Exhibidor, Bolsas" data-sin-confirmar /></label>
         <datalist id="etiquetas-espacio">{ETIQUETAS_SUGERIDAS.map(x => <option key={x} value={x} />)}</datalist>
-        <label className="campo"><span>Tipo</span>
+        {puedeTipo && <label className="campo"><span>Tipo</span>
           <select value={datos.tipo} onChange={e => setDatos(d => ({ ...d, tipo: e.target.value as TipoEspacio }))} data-sin-confirmar>
             {(Object.keys(NOMBRE_TIPO) as TipoEspacio[]).map(t => <option key={t} value={t}>{NOMBRE_TIPO[t]}</option>)}
           </select>
-        </label>
-        {cambiado && <button className="btn mini primario" type="submit">Guardar</button>}
-      </form>}
+        </label>}
+        {cambiado && <button className="btn mini primario" type="submit" disabled={!datos.nombre.trim()}>Guardar nombre</button>}
+        {errorDatos && <p className="error small" role="alert">{errorDatos}</p>}
+      </form>
       {destello && <p className="aviso-ok destello" role="status">{destello}</p>}
 
       <div className="panel-articulos-cabeza">
