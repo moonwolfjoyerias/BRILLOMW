@@ -68,9 +68,10 @@ export function lineaDeApartado(v: Ventana, p: Pieza, usarDeposito = true, etiqu
     productoId: null,
     varianteId: null,
     descripcion: `Apartado · ${p.producto}${p.variante ? ` · ${p.variante}` : ''}`,
-    nombre: `APARTADO ${p.producto}`,
+    // Sin "APARTADO " al inicio: el ticket pone "(apartado)" al final, más chico (usa `apartado`).
+    nombre: p.producto,
     categoria: '',
-    // Sin color: el ticket lo abreviaría al inicio ("DO APARTADO…"); ya va en la variante.
+    // Sin color: el ticket lo abreviaría al inicio; ya va en la variante.
     colorOro: '',
     variante: p.variante || '',
     codigo: '',

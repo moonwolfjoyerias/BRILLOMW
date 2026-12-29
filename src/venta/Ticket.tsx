@@ -1,7 +1,7 @@
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
-import { alfabetico, fechaTicket, renglonCantidad, renglonPieza, textoDescuentoManual } from './ticketFormato';
+import { alfabetico, esDeApartado, fechaTicket, renglonCantidad, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
 
@@ -42,6 +42,16 @@ function CodigoQR({ texto }: { texto: string }) {
 
 export type AnchoTicket = 58 | 80;
 
+/** Primer renglón de la pieza; si es de apartado, "(apartado)" al final y más chico. */
+export function RenglonPieza({ l }: { l: { categoria?: string; colorOro?: string; nombre: string; variante?: string; apartado?: unknown } }) {
+  return (
+    <>
+      {renglonPieza({ categoria: l.categoria ?? '', colorOro: l.colorOro ?? '', nombre: l.nombre, variante: l.variante ?? '' })}
+      {esDeApartado(l) && <> <span className="t-apartado">(apartado)</span></>}
+    </>
+  );
+}
+
 /** Ticket con el formato de la tienda, para papel de 58 u 80 mm. */
 /** Encabezado de la tienda (lema, logo y datos), igual en todos los tickets. */
 export function EncabezadoTienda() {
@@ -80,7 +90,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
       <div className="t-linea" />
       {normales.map((l, i) => (
         <div key={i} className="t-art">
-          <div>{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
+          <div><RenglonPieza l={l} /></div>
           <Fila izq={renglonCantidad(l)} der={MXN.format(l.importe)} />
           {l.descuentoManual && <div>{textoDescuentoManual(l)} · {l.descuentoManual.motivo}</div>}
         </div>

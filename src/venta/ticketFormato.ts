@@ -91,12 +91,26 @@ export interface DatosPieza {
   variante: string;
 }
 
+/** Tickets viejos guardaban las piezas de apartado como "APARTADO <pieza>". */
+const PREFIJO_APARTADO = /^\s*APARTADO\s+/i;
+
+/** Nombre sin el "APARTADO " del inicio (tickets viejos); los nuevos ya no lo llevan. */
+export function nombreSinApartado(nombre: string): string {
+  return nombre.replace(PREFIJO_APARTADO, '');
+}
+
+/** ¿La línea es una pieza de apartado? (campo `apartado`, o un ticket viejo con "APARTADO " al inicio). */
+export function esDeApartado(l: { nombre: string; apartado?: unknown }): boolean {
+  return !!l.apartado || PREFIJO_APARTADO.test(l.nombre);
+}
+
 /** Primer renglón de la pieza: TIPO COLOR NOMBRE MEDIDA, en mayúsculas. */
 export function renglonPieza(d: DatosPieza): string {
+  const nombre = nombreSinApartado(d.nombre);
   // Los nombres que vienen de Aronium ya traen "AA AM …": no se repiten las abreviaturas.
-  const inicio = d.nombre.trim().toUpperCase().split(/\s+/).slice(0, 3);
+  const inicio = nombre.trim().toUpperCase().split(/\s+/).slice(0, 3);
   const prefijo = (a: string) => (a && inicio.includes(a.toUpperCase()) ? '' : a);
-  return [prefijo(abreviatura(d.categoria)), prefijo(abreviaturaColor(d.colorOro)), d.nombre, d.variante]
+  return [prefijo(abreviatura(d.categoria)), prefijo(abreviaturaColor(d.colorOro)), nombre, d.variante]
     .map(s => s.trim())
     .filter(Boolean)
     .join(' ')

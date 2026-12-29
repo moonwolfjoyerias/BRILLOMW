@@ -16,7 +16,7 @@ import { certificadosAEntregar, conPrecioCambio, otraIgual, piezaDeCambio, pieza
 import { puede } from '../sesion/permisos';
 import { COL_GARANTIAS, lineasDeGarantia, normalizarFolio, piezaGarantia, piezasDelUltimoCambio, validarCambio, valorPara, type Garantia, type PiezaGarantia } from '../venta/garantias';
 import { descartarCambio, guardarCambio } from '../venta/accionesVenta';
-import { Fila, type AnchoTicket } from '../venta/Ticket';
+import { Fila, RenglonPieza, type AnchoTicket } from '../venta/Ticket';
 import { fechaTicket, renglonPieza, alfabetico } from '../venta/ticketFormato';
 import { doc, getDoc } from '../datos/firestore';
 import { BotonCamara } from '../escaner/EscanerQR';
@@ -577,7 +577,7 @@ export function TicketPresupuesto({ cliente, carrito, cambio, saldo, ancho, prom
           <div className="t-fuerte">Artículos:</div>
           {alfabetico(carrito).map((l, i) => (
             <div key={i} className="t-art">
-              <div>{l.garantia ? 'GARANTIA · ' : ''}{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
+              <div>{l.garantia ? 'GARANTIA · ' : ''}<RenglonPieza l={l} /></div>
               <Fila izq={`${l.cantidad} PZ x ${MXN.format(precioUnitario(l, cliente))}`} der={MXN.format(precioUnitario(l, cliente) * l.cantidad)} />
             </div>
           ))}
@@ -617,7 +617,7 @@ export function TicketVerificacion({ cliente, carrito, cambio = [], ancho }: { c
       <div className="t-linea" />
       {piezas.map((l, i) => (
         <div key={i} className="t-fila t-verifica">
-          <span><span className="t-casilla">☐</span> {renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</span>
+          <span><span className="t-casilla">☐</span> <RenglonPieza l={l} /></span>
           <span>{(() => { const e = etiquetaVerificacion(l); return e === null ? '' : MXN.format(e); })()}</span>
         </div>
       ))}
