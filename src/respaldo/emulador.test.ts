@@ -62,6 +62,8 @@ describe.skipIf(!correr)('respaldo en el emulador (reglas del portal)', () => {
       ['brilloRevisionesInventario/claude_prueba_r1', { fecha: '2026-12-23', claude_prueba: true }],
       ['brilloRevisionesInventario/claude_prueba_r1/conteos/c1', { productoId: 'claude_prueba_p0000', cantidad: 3 }],
       ['brilloRevisionesInventario/claude_prueba_r1/conteos/c2', { productoId: 'claude_prueba_p0001', cantidad: 1 }],
+      ['brilloCortesInventario/CORTE-claude_prueba', { estado: 'aplicado', claude_prueba: true }],
+      ['brilloCortesInventario/CORTE-claude_prueba/partes/000', { filas: [{ productoId: 'claude_prueba_p0000', varianteId: 'u', antes: 2, nueva: 3, delta: 1 }] }],
       ['brilloArbol/arbol', { value: '[]' }],
       ['comisionesPagos/claude_prueba_cp1', { monto: 120 }],
       ['productosFotos/claude_prueba_p0000', { dataUrl: 'data:image/webp;base64,AAAA' }]
@@ -78,6 +80,7 @@ describe.skipIf(!correr)('respaldo en el emulador (reglas del portal)', () => {
     expect(r.meta.conteos.users).toBe(2);
     expect(r.meta.conteos.brilloArbol).toBe(1);
     expect(r.meta.conteos['brilloRevisionesInventario/*/conteos']).toBe(2);
+    expect(r.meta.conteos['brilloCortesInventario/*/partes']).toBe(1);
     expect(r.colecciones['brilloRevisionesInventario/*/conteos'][0].id).toBe('claude_prueba_r1/c1');
     expect(r.colecciones.productosFotos).toBeUndefined();
     expect(Object.keys(r.colecciones)).toEqual(expect.arrayContaining(COLECCIONES_DATOS.map(c => c.nombre)));

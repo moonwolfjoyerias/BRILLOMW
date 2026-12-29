@@ -1,3 +1,4 @@
+import { Ayuda, BotonAyudaPantalla } from './Ayuda';
 import { AvisarPiezasNuevas } from './AvisarPiezasNuevas';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -58,7 +59,7 @@ const PlanMW = lazy(() => import('./Arbol').then(m => ({ default: m.PlanMW })));
 const Estadisticas = lazy(() => import('./Estadisticas').then(m => ({ default: m.Estadisticas })));
 const Pedidos = lazy(() => import('./Pagados').then(m => ({ default: m.Pedidos })));
 
-export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador' | 'avisarPiezas' | 'alertasSeguridad';
+export type Seccion = 'inicio' | 'vender' | 'documentos' | 'tarjetas' | 'tiposPago' | 'promociones' | 'usuarios' | 'catalogo' | 'inventario' | 'apartados' | 'deseos' | 'actividad' | 'actividadesStaff' | 'calendario' | 'nomina' | 'emprendedoras' | 'solicitudes' | 'planmw' | 'estadisticas' | 'cuenta' | 'configuracion' | 'checar' | 'horarios' | 'registroChecador' | 'avisarPiezas' | 'alertasSeguridad' | 'ayuda';
 
 interface Item { id: Seccion; nombre: string }
 
@@ -244,8 +245,8 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
   }, [menuAbierto]);
   const miFoto = useFotoPerfil(db, claveFotoInterna(perfil));
   const grupos = menuPara(perfil);
-  const disponibles = new Set<Seccion>([...grupos.flatMap(g => g.items.map(i => i.id)), 'cuenta']);
-  const actual = [...grupos.flatMap(g => g.items), { id: 'cuenta', nombre: 'Mi cuenta' }].find(i => i.id === seccion);
+  const disponibles = new Set<Seccion>([...grupos.flatMap(g => g.items.map(i => i.id)), 'cuenta', 'ayuda']);
+  const actual = [...grupos.flatMap(g => g.items), { id: 'cuenta', nombre: 'Mi cuenta' }, { id: 'ayuda', nombre: 'Ayuda' }].find(i => i.id === seccion);
   // Solo se abre lo que está en el menú de este rol (aunque se llegue desde Inicio o un aviso).
   const vista: Seccion = disponibles.has(seccion) ? seccion : 'inicio';
   const ir = (s: Seccion) => {
@@ -277,6 +278,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           {PILOTO && <span className="chip-piloto" title="Práctica: nada se guarda">PILOTO</span>}
         </div>
         <span className="barra-seccion">{actual?.nombre}</span>
+        <BotonAyudaPantalla pantalla={vista} perfil={perfil} onVerTodo={() => ir('ayuda')} />
         <div className="barra-usuario">
           <div className="quien">
             <strong>{esCuentaCompartida(perfil) ? 'Cuenta compartida' : perfil.nombre}</strong>
@@ -313,7 +315,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
               {g.items.map(boton)}
             </div>
           ))}
-          <div className="menu-grupo menu-pie">{boton({ id: 'cuenta', nombre: 'Mi cuenta' })}</div>
+          <div className="menu-grupo menu-pie">{boton({ id: 'ayuda', nombre: 'Ayuda' })}{boton({ id: 'cuenta', nombre: 'Mi cuenta' })}</div>
         </nav>
         <main className="contenido">
           <QuienHace perfil={perfil} />
@@ -322,6 +324,7 @@ export function Principal({ perfil }: { perfil: PerfilUsuario }) {
           {(perfil.rol === 'admin' || perfil.rol === 'encargado') && !PILOTO && <CuentasNuevasAlArbol perfil={perfil} />}
           <AvisoIndice perfil={perfil} />
           {vista === 'inicio' && <Inicio perfil={perfil} onIr={ir} />}
+          {vista === 'ayuda' && <Ayuda perfil={perfil} />}
           {vista === 'checar' && <Checar perfil={perfil} />}
           {vista === 'horarios' && <HorariosPersonal perfil={perfil} />}
           {vista === 'registroChecador' && <RegistroChecador perfil={perfil} />}

@@ -38,6 +38,13 @@ export interface UbicadaDeMas {
   codigo?: string;
   /** Producto al que se dio de alta o ligó el código sin alta. */
   productoFinal?: string;
+  /** Renglón que salió de pasar una talla por revisar a una que ya existe: quién la resolvió. */
+  resolvioTalla?: string;
+  /** Al pasar a una talla existente: cuántas se ubicaron y el renglón de "ubicadas de más" que salió (para Deshacer). */
+  pasadas?: number;
+  excesoId?: string;
+  /** Deshecho por Administración (la talla volvió a la lista). */
+  deshecha?: { por: string; en: string };
 }
 
 /** Cuántas de `cantidad` pasan de lo que queda sin ubicar (existencia − ya ubicadas). Pura. */
@@ -68,7 +75,10 @@ export function normalizarDeMas(id: string, x: Record<string, unknown>): Ubicada
     ...(x.varianteFinal ? { varianteFinal: String(x.varianteFinal) } : {}),
     ...(x.tipo === 'sin_alta' ? { tipo: 'sin_alta' as const } : {}),
     ...(x.codigo ? { codigo: String(x.codigo) } : {}),
-    ...(x.productoFinal ? { productoFinal: String(x.productoFinal) } : {})
+    ...(x.productoFinal ? { productoFinal: String(x.productoFinal) } : {}),
+    ...(x.resolvioTalla ? { resolvioTalla: String(x.resolvioTalla) } : {}),
+    ...(Number(x.pasadas) > 0 ? { pasadas: Math.floor(Number(x.pasadas)) } : {}),
+    ...(x.excesoId ? { excesoId: String(x.excesoId) } : {})
   };
 }
 

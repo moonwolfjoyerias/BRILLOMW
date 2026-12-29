@@ -68,7 +68,14 @@ export interface Pieza {
   sacadaDeBolsita?: MarcaPersona;
   /** Pieza cancelada que el equipo quitó de la vista (×): no se lista en ningún lado; sigue en la auditoría. */
   ocultaDeLaVista?: MarcaPersona;
-  retiro?: MarcaPersona & { motivo: string };
+  retiro?: MarcaPersona & {
+    motivo: string;
+    /** No se le avisó a la clienta (lo decidió Administración o Encargado). */
+    sinAviso?: boolean;
+    /** "Corregir motivo": el motivo que se guardó primero y quién lo corrigió. */
+    motivoOriginal?: string;
+    corregido?: MarcaPersona;
+  };
   [extra: string]: unknown;
 }
 
@@ -642,22 +649,32 @@ export function cancelarCompleta(ventana: Ventana, usuario: string, ahora = new 
  * existencia al catálogo; lo abonado regresa al excedente del depósito;
  * avisa a la clienta. Si era la última, se cierra la ventana.
  */
-export function quitarPieza(ventana: Ventana, piezaId: string, motivo: string, usuario: string, ahora = new Date()): Resultado {
+/** Motivos de "Quitar pieza" (con "Otro" se escribe el texto). */
+export const MOTIVOS_QUITAR = ['No hay pieza física', 'Error al capturar el apartado', 'La clienta ya no la quiere', 'Otro'] as const;
+/** El texto EXACTO que le llega a la clienta al quitar una pieza. */
+export const mensajeQuitarPieza = (producto: string, motivo: string) => `Quitamos "${producto}" de tu pedido. Motivo: ${motivo.trim().replace(/[.\s]+$/, '')}.`;
+/** "Ya se lo llevó" no es para Quitar pieza: si se entregó, es Liquidar o Mandar a caja. */
+export const pareceEntregada = (texto: string) => /llev[oó]|entregu|se la di/i.test(texto);
+export const AVISO_ENTREGADA = 'Si la clienta ya se llevó la pieza, no la quites: cóbrala con Mandar a caja o Liquidar.';
+
+export function quitarPieza(ventana: Ventana, piezaId: string, motivo: string, usuario: string, ahora = new Date(), opciones: { avisar?: boolean } = {}): Resultado {
   if (!motivo.trim()) return { ok: false, error: 'Escribe el motivo.' };
+  if (pareceEntregada(motivo)) return { ok: false, error: AVISO_ENTREGADA };
+  const avisar = opciones.avisar !== false;
   const v = copia(ventana);
   const p = piezasActivas(v).find(x => x.id === piezaId);
   if (!p) return { ok: false, error: 'Esa pieza ya no está activa en el apartado.' };
   const abonado = sumarPagos(p.pagos);
   p.estado = 'cancelada';
-  p.retiro = { motivo, fecha: ahoraISO(ahora), usuario };
-  v.auditoria.push(historial(`Pieza quitada del apartado: ${p.producto} — motivo: ${motivo}`, usuario, ahora));
+  p.retiro = { motivo, fecha: ahoraISO(ahora), usuario, ...(avisar ? {} : { sinAviso: true }) };
+  v.auditoria.push(historial(`Pieza quitada del apartado: ${p.producto} — motivo: ${motivo}${avisar ? '' : ' (no se avisó a la clienta)'}`, usuario, ahora));
   if (abonado > 0) {
     v.depositoExcedente = Number(v.depositoExcedente || 0) + abonado;
     v.depositoApartadoDisponible = Number(v.depositoPiso || 0) + v.depositoExcedente;
     v.auditoria.push(historial(`$${abonado} ya abonados a esa pieza regresaron al depósito`, usuario, ahora));
   }
   const efectos: Efectos = {
-    avisos: [{ texto: `Quitamos "${p.producto}" de tu pedido. Motivo: ${motivo.replace(/[.\s]+$/, '')}.`, link: 'apartados', paraId: v.usuarioId, rolDestino: 'emprendedora_lider' }],
+    avisos: avisar ? [{ texto: mensajeQuitarPieza(p.producto, motivo), link: 'apartados', paraId: v.usuarioId, rolDestino: 'emprendedora_lider' }] : [],
     actividad: { accion: 'quitar_pieza_apartado', descripcion: `Pieza ${p.producto} quitada del apartado de ${v.usuarioNombre} — motivo: ${motivo}` }
   };
   if (!piezasActivas(v).length) {
@@ -674,6 +691,23 @@ export function quitarPieza(ventana: Ventana, piezaId: string, motivo: string, u
     }
   }
   return { ok: true, ventana: v, efectos };
+}
+
+/**
+ * "Corregir motivo" (solo Administración) de una pieza ya quitada: cambia el
+ * motivo guardado y deja en el historial quién y cuándo. No vuelve a avisar.
+ */
+export function corregirMotivoQuitada(ventana: Ventana, piezaId: string, motivo: string, usuario: string, ahora = new Date()): Resultado {
+  const m = motivo.trim();
+  if (!m) return { ok: false, error: 'Escribe el motivo.' };
+  const v = copia(ventana);
+  const p = v.apartados.find(x => x.id === piezaId);
+  if (!p || p.estado !== 'cancelada' || !p.retiro) return { ok: false, error: 'Esa pieza no está quitada del apartado.' };
+  if (p.retiro.motivo === m) return { ok: false, error: 'Es el mismo motivo.' };
+  const anterior = p.retiro.motivo;
+  p.retiro = { ...p.retiro, motivo: m, motivoOriginal: p.retiro.motivoOriginal ?? anterior, corregido: { fecha: ahoraISO(ahora), usuario } };
+  v.auditoria.push(historial(`Motivo corregido de "${p.producto}": "${anterior}" → "${m}" (no se avisó a la clienta)`, usuario, ahora));
+  return { ok: true, ventana: v, efectos: { actividad: { accion: 'corregir_motivo_quitada', descripcion: `Motivo corregido de la pieza ${p.producto} (apartado de ${v.usuarioNombre}): "${anterior}" → "${m}"` } } };
 }
 
 /**

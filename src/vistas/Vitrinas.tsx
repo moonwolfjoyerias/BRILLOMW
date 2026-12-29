@@ -22,11 +22,11 @@ import {
   COL_UBICACION, ETIQUETAS_SUGERIDAS, FILA_ABAJO, FILA_ARRIBA, NOMBRE_TIPO, buscarEspacio, filasDe, idUbicacion, interiorVitrina,
   NOMBRE_LADO, GRUPOS_ESQUINA, puedeSepararLados, resumenSepararLados, TIPOS_FUERA, agregarEsquinaCaja, conLados, esEsquinaCaja, esFueraDelLocal, gruposDe, seEditaComoLugar, tieneEsquinaCaja, rutaEspacio, tiposPermitidos, nuevoId, piezasEnMueble, type EspacioFuera, type Lado, siguienteNombre, totalUbicado, type Espacio, type LugarMueble, type Mueble, type Plano, type TipoEspacio, type UbicacionPieza
 } from '../ubicaciones/modelo';
-import { deshacerVaciado, useRespaldosVaciado, borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
+import { deshacerVaciado, useRespaldosVaciado, borrarLugarFuera, descartarDeMas, editarPlano, repartirConteoPlano, vistaPreviaReparto, separarLadosMueble, guardarLugarFuera, moverPiezas, registrarSinAltaVitrina, resolverSinAltaVitrina, resolverTallaVitrina, deshacerTallaVitrina, useTallasPasadas, sumarDeMas, ubicarTallaNueva, ubicacionesDeProducto, useUbicadasDeMas, usePiezasDeEspacio, usePiezasDeMueble, usePlano, vaciarEspacios } from '../ubicaciones/acciones';
 import { MOTIVO_ENCONTRADAS, type UbicadaDeMas } from '../ubicaciones/deMas';
 import { RecuperarUbicaciones } from './RecuperarUbicaciones';
 import { PALABRA_QUITAR, espaciosFaltantes, problemaQuitar, type RespaldoVaciado } from '../ubicaciones/respaldoVaciado';
-import { LARGO_TALLA, destinoTalla, esTallaNueva } from '../pagina/tallaNueva';
+import { LARGO_TALLA, destinoTalla, esTallaNueva, textoPasarTalla } from '../pagina/tallaNueva';
 import { tallaFaltante } from '../pagina/codigoTalla';
 import { codigoSinAlta, pareceCodigo, textoSinAlta } from '../pagina/codigoSinAlta';
 import { CodigoSinAltaAdmin } from './CodigoSinAltaAdmin';
@@ -1265,6 +1265,7 @@ function UbicadasDeMas({ perfil, productos }: { perfil: PerfilUsuario; productos
   const lista = (todas ?? []).filter(d => !d.tallaNueva && d.tipo !== 'sin_alta');
   const tallas = (todas ?? []).filter(d => !!d.tallaNueva);
   const sinAlta = (todas ?? []).filter(d => d.tipo === 'sin_alta');
+  const pasadas = useTallasPasadas(db, perfil.rol === 'admin');
   return (
     <>
       {sinAlta.length > 0 && (
@@ -1284,6 +1285,13 @@ function UbicadasDeMas({ perfil, productos }: { perfil: PerfilUsuario; productos
           <ul>{tallas.map(d => <RenglonTallaVitrina key={d.id} d={d} producto={productos.find(p => p.id === d.productoId)} perfil={perfil} />)}</ul>
         </section>
       )}
+      {pasadas.length > 0 && (
+        <section className="tallas-por-revisar tallas-pasadas" aria-label="Tallas pasadas a una talla existente">
+          <h3>Tallas pasadas a otra talla <span className="muted small">· últimos 30 días</span></h3>
+          <p className="muted small">Si se eligió la talla equivocada, "Deshacer" regresa la talla a la lista y quita las piezas de ese lugar. No se puede si las piezas de más ya se sumaron a la existencia.</p>
+          <ul>{pasadas.map(d => <RenglonTallaPasada key={d.id} d={d} producto={productos.find(p => p.id === d.productoId)} perfil={perfil} />)}</ul>
+        </section>
+      )}
       {lista.length > 0 && (
         <section className="ubicadas-de-mas" aria-label="Ubicadas de más">
           <h3>Ubicadas de más <span className="muted small">· {lista.length} {lista.length === 1 ? 'renglón' : 'renglones'}</span></h3>
@@ -1298,10 +1306,12 @@ function UbicadasDeMas({ perfil, productos }: { perfil: PerfilUsuario; productos
 function RenglonTallaVitrina({ d, producto, perfil }: { d: UbicadaDeMas; producto: Producto | undefined; perfil: PerfilUsuario }) {
   const [accion, setAccion] = useState<'existente' | 'descartar' | null>(null);
   const [varianteId, setVarianteId] = useState('');
+  const [confirmar, setConfirmar] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const talla = d.tallaNueva?.texto ?? '';
+  const destino = producto?.variantes.find(v => v.id === varianteId);
   const hacer = async (a: Parameters<typeof resolverTallaVitrina>[2]) => {
     setEnviando(true); setError(null);
     const err = await resolverTallaVitrina(db, d.id, a, perfil, equipoActual());
@@ -1322,8 +1332,8 @@ function RenglonTallaVitrina({ d, producto, perfil }: { d: UbicadaDeMas; product
           <button type="button" className="btn mini" disabled={enviando} onClick={() => setAccion('descartar')}>Descartar</button>
         </div>
       )}
-      {accion === 'existente' && (
-        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (varianteId) void hacer({ tipo: 'existente', varianteId }); }}>
+      {accion === 'existente' && !confirmar && (
+        <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (varianteId) setConfirmar(true); }}>
           <select value={varianteId} onChange={e => setVarianteId(e.target.value)} aria-label={`Talla que ya existe para ${d.nombre}`}>
             <option value="">¿Cuál talla es?</option>
             {(producto?.variantes ?? []).map(v => <option key={v.id} value={v.id}>{etiquetaVariante(v) || 'Única'} · existencia {v.stock}</option>)}
@@ -1332,6 +1342,16 @@ function RenglonTallaVitrina({ d, producto, perfil }: { d: UbicadaDeMas; product
           <button type="button" className="btn mini" onClick={() => setAccion(null)} disabled={enviando}>Cancelar</button>
         </form>
       )}
+      {accion === 'existente' && confirmar && destino && (
+        <div className="fila-talla-confirmar" role="alertdialog" aria-label="Confirmar cambio de talla">
+          <p><strong>{textoPasarTalla(d.cantidad, talla, destino.talla || etiquetaVariante(destino) || 'Única', d.nombre)}</strong></p>
+          <p className="muted small">Quedan ubicadas en {d.lugar}. Si pasan de la existencia, quedan como "ubicadas de más".</p>
+          <div className="fila-talla-acciones">
+            <button type="button" className="btn mini primario" disabled={enviando} onClick={() => void hacer({ tipo: 'existente', varianteId })}>{enviando ? 'Guardando…' : 'Sí, pasar'}</button>
+            <button type="button" className="btn mini" disabled={enviando} onClick={() => setConfirmar(false)}>Cambiar talla</button>
+          </div>
+        </div>
+      )}
       {accion === 'descartar' && (
         <form className="fila-talla-acciones" onSubmit={e => { e.preventDefault(); if (motivo.trim()) void hacer({ tipo: 'descartar', motivo }); }}>
           <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo" aria-label={`Motivo para descartar la talla ${talla} de ${d.nombre}`} data-sin-confirmar />
@@ -1339,6 +1359,25 @@ function RenglonTallaVitrina({ d, producto, perfil }: { d: UbicadaDeMas; product
           <button type="button" className="btn mini" onClick={() => setAccion(null)} disabled={enviando}>Cancelar</button>
         </form>
       )}
+      {error && <p className="error small" role="alert">{error}</p>}
+    </li>
+  );
+}
+
+function RenglonTallaPasada({ d, producto, perfil }: { d: UbicadaDeMas; producto: Producto | undefined; perfil: PerfilUsuario }) {
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const v = producto?.variantes.find(x => x.id === d.varianteFinal);
+  return (
+    <li className="fila-talla">
+      <div className="fila-talla-datos">
+        <strong>{d.pasadas ?? d.cantidad} × {d.nombre} · talla {d.tallaNueva?.texto} → {v ? etiquetaVariante(v) || 'Única' : 'otra talla'}</strong>
+        <span className="small">{d.lugar}</span>
+        <span className="muted small">La ubicó {d.por} · La resolvió {d.resueltaPor ?? '—'}{d.resueltaEn ? ` · ${new Date(d.resueltaEn).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</span>
+      </div>
+      <div className="fila-talla-acciones">
+        <button type="button" className="btn mini" disabled={enviando} onClick={async () => { setEnviando(true); setError(null); const e = await deshacerTallaVitrina(db, d.id, perfil, equipoActual()); setEnviando(false); if (e) setError(e); }}>{enviando ? 'Deshaciendo…' : 'Deshacer'}</button>
+      </div>
       {error && <p className="error small" role="alert">{error}</p>}
     </li>
   );
@@ -1362,7 +1401,7 @@ function RenglonDeMas({ d, perfil }: { d: UbicadaDeMas; perfil: PerfilUsuario })
       <div className="renglon-de-mas-datos">
         <strong>{d.cantidad} × {d.nombre}</strong>
         <span className="small">{d.lugar}</span>
-        <span className="muted small">Las ubicó {d.por} · {d.en ? new Date(d.en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>
+        <span className="muted small">{d.resolvioTalla ? 'La ubicó' : 'Las ubicó'} {d.por}{d.resolvioTalla ? ` · La resolvió ${d.resolvioTalla}` : ''} · {d.en ? new Date(d.en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>
       </div>
       {!accion ? (
         <div className="renglon-de-mas-acciones">

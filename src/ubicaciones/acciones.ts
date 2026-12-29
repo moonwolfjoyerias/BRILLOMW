@@ -533,6 +533,19 @@ export async function guardarConteoEnEspacios(
 
 // ---------- Ubicadas de más (solo Administración decide) ----------
 
+/** Tallas por revisar que se pasaron a una talla existente en los últimos 30 días (para "Deshacer"). */
+export function useTallasPasadas(db: Firestore, activo: boolean): UbicadaDeMas[] {
+  const [lista, setLista] = useState<UbicadaDeMas[]>([]);
+  useEffect(() => {
+    if (!activo) return;
+    const desde = new Date(Date.now() - 30 * 86400000).toISOString();
+    return onSnapshot(query(collection(db, COL_DE_MAS), where('estado', '==', 'pasada')),
+      s => setLista(s.docs.map(d => normalizarDeMas(d.id, d.data())).filter(d => d.tallaNueva && (d.resueltaEn ?? '') >= desde).sort((a, b) => (b.resueltaEn ?? '').localeCompare(a.resueltaEn ?? ''))),
+      () => setLista([]));
+  }, [db, activo]);
+  return lista;
+}
+
 /** Ubicadas de más sin decidir (en vivo). `undefined` = cargando; solo se escucha si `activo`. */
 export function useUbicadasDeMas(db: Firestore, activo: boolean): UbicadaDeMas[] | undefined {
   const [lista, setLista] = useState<UbicadaDeMas[] | undefined>(undefined);
@@ -724,15 +737,69 @@ export async function resolverTallaVitrina(db: Firestore, id: string, accion: Re
       tx.set(refU, { ...u, productoId: d.productoId, varianteId, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
       conteo.sumar(d.espacioId, d.cantidad);
       escribirConteoTx(tx, db, conteo, en);
+      let excesoId = '';
       if (exceso > 0) {
-        const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente' };
-        tx.set(doc(collection(db, COL_DE_MAS)), deMas);
+        const deMas: Omit<UbicadaDeMas, 'id'> = { productoId: d.productoId, varianteId, nombre: d.nombre, cantidad: exceso, espacioId: d.espacioId, lugar: d.lugar, por: d.por, en, estado: 'pendiente', resolvioTalla: perfil.nombre };
+        const refE = doc(collection(db, COL_DE_MAS));
+        excesoId = refE.id;
+        tx.set(refE, deMas);
       }
-      tx.update(refD, { estado: accion.tipo === 'crear' ? 'sumada' : 'pasada', resueltaPor: perfil.nombre, resueltaEn: en, varianteFinal: varianteId });
+      tx.update(refD, { estado: accion.tipo === 'crear' ? 'sumada' : 'pasada', resueltaPor: perfil.nombre, resueltaEn: en, varianteFinal: varianteId, ...(accion.tipo === 'existente' ? { pasadas: d.cantidad, excesoId } : {}) });
       const texto = accion.tipo === 'crear'
         ? `Talla ${talla} creada en ${d.nombre} con existencia ${d.cantidad} (${MOTIVO_TALLA_ENCONTRADA}); quedan ubicadas en ${d.lugar}. Las ubicó ${d.por}.`
         : `Talla por revisar ${talla} de ${d.nombre} (${d.cantidad} pza) pasó a la talla ${etiqueta} en ${d.lugar}${exceso ? ` (${exceso} ubicadas de más)` : ''}. Las ubicó ${d.por}.`;
       const reg = nuevoRegistroActividad(perfil, 'inventario', accion.tipo === 'crear' ? 'crear_talla_vitrina' : 'pasar_talla_vitrina', conOrigen(texto, equipo), equipo, ahora);
+      tx.set(doc(db, 'auditoria', reg.id), reg);
+    });
+    return null;
+  } catch (e) {
+    return mensaje(e);
+  }
+}
+
+/**
+ * "Deshacer" (solo Administración) una talla por revisar que se pasó a una talla
+ * que ya existe: la talla vuelve a la lista y se quitan las piezas que se
+ * ubicaron. No se deshace si las "ubicadas de más" que salieron ya se sumaron
+ * a la existencia (o ya se resolvieron), ni si las piezas ya se movieron de ahí.
+ * Una talla creada ("Crear talla") ya cambió la existencia: no se deshace aquí.
+ */
+export async function deshacerTallaVitrina(db: Firestore, id: string, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+  if (perfil.rol !== 'admin') return 'Solo Administración deshace.';
+  try {
+    await runTransaction(db, async tx => {
+      const refD = doc(db, COL_DE_MAS, id);
+      const sd = await tx.get(refD);
+      if (!sd.exists()) throw new ErrorUbicacion('Ese renglón ya no existe.');
+      const d = normalizarDeMas(id, sd.data());
+      if (d.estado === 'sumada') throw new ErrorUbicacion('Esa talla ya se creó y se sumó a la existencia: no se puede deshacer aquí.');
+      if (d.estado !== 'pasada' || !d.varianteFinal || !d.tallaNueva) throw new ErrorUbicacion('Ese renglón no se pasó a otra talla.');
+      const cantidad = d.pasadas ?? d.cantidad;
+      const refE = d.excesoId ? doc(db, COL_DE_MAS, d.excesoId) : null;
+      const refU = doc(db, COL_UBICACION, idUbicacion(d.productoId, d.varianteFinal));
+      const [se, su, spl] = [refE ? await tx.get(refE) : null, await tx.get(refU), await tx.get(ref(db))];
+      if (se?.exists()) {
+        const e = normalizarDeMas(se.id, se.data());
+        if (e.estado === 'sumada') throw new ErrorUbicacion('Las piezas de más ya se sumaron a la existencia: no se puede deshacer.');
+        if (e.estado !== 'pendiente') throw new ErrorUbicacion('Las piezas de más ya se resolvieron: no se puede deshacer.');
+      }
+      const u = su.exists() ? (su.data() as UbicacionPieza) : null;
+      const hay = Number(u?.lugares?.[d.espacioId]) || 0;
+      if (!u || hay < cantidad) throw new ErrorUbicacion(`Las piezas ya no están en ${d.lugar} (se movieron o se retiraron): no se puede deshacer.`);
+      const plano = spl.exists() ? normalizarPlano(spl.data()) : null;
+      if (!plano) throw new ErrorUbicacion('El plano no se pudo leer.');
+      const conteo = await leerConteoTx(tx, db, plano, [d.espacioId]);
+      // ---- solo escrituras
+      const ahora = new Date();
+      const en = ahora.toISOString();
+      const lugares = { ...u.lugares };
+      if (hay - cantidad > 0) lugares[d.espacioId] = hay - cantidad; else delete lugares[d.espacioId];
+      tx.set(refU, { ...u, lugares, espacios: Object.keys(lugares), actualizadoEn: en });
+      conteo.sumar(d.espacioId, -cantidad);
+      escribirConteoTx(tx, db, conteo, en);
+      if (refE && se?.exists()) tx.update(refE, { estado: 'descartada', resueltaPor: perfil.nombre, resueltaEn: en, motivo: 'Se deshizo el paso de talla (las piezas volvieron a talla por revisar)' });
+      tx.update(refD, { estado: 'pendiente', resueltaPor: null, resueltaEn: null, varianteFinal: null, pasadas: null, excesoId: null, deshecha: { por: perfil.nombre, en } });
+      const reg = nuevoRegistroActividad(perfil, 'inventario', 'deshacer_talla_vitrina', conOrigen(`Se deshizo: ${cantidad} × ${d.nombre} talla ${d.tallaNueva.texto} volvió a talla por revisar (se quitaron de ${d.lugar}). La existencia no cambia.`, equipo), equipo, ahora);
       tx.set(doc(db, 'auditoria', reg.id), reg);
     });
     return null;
