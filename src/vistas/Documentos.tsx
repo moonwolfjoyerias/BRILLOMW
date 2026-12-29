@@ -22,6 +22,7 @@ import { tiposPago } from '../pagos/tipos';
 import { fechaTicket } from '../venta/ticketFormato';
 import { AvisoDobles, DetalleVenta } from './HistorialVentas';
 import { Reportes } from './Reportes';
+import { CertificadoGarantia } from './CertificadoGarantia';
 import { AbonoPorFolio } from './AbonoDocumentos';
 import { leerFolioAbono } from '../concesiones/buscarAbono';
 import {
@@ -67,6 +68,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
   const [res, setRes] = useState<Resultado | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
+  const [certificado, setCertificado] = useState<Garantia | null>(null);
   const [abierta, setAbierta] = useState<VentaRegistrada | null>(null);
   const [referencia, setReferencia] = useState('');
   const admin = perfil.rol === 'admin';
@@ -253,7 +255,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
             {lista.map(g => (
               <li key={g.folio} className="linea">
                 <div>
-                  <strong>Certificado {g.folio}</strong> · {g.cliente.nombre} <span className={`chip ${g.estado === 'terminada' ? 'neutro' : 'ok'}`}>{g.estado === 'terminada' ? 'Dos cambios usados' : `${g.cambios.length} de 2 cambios`}</span>
+                  <button type="button" className="boton-enlace" onClick={() => setCertificado(g)}><strong>Certificado {g.folio}</strong></button> · {g.cliente.nombre} <span className={`chip ${g.estado === 'terminada' ? 'neutro' : 'ok'}`}>{g.estado === 'terminada' ? 'Dos cambios usados' : `${g.cambios.length} de 2 cambios`}</span>
                   {g.cambios.map(c => (
                     <span key={c.numero} className="muted small bloque">
                       {c.numero === 1 ? 'Primer' : 'Segundo'} cambio · {fechaTicket(c.fecha)} · regresó {c.regresada.nombre} → se llevó {c.nueva.nombre} · diferencia {dinero(c.diferencia)} · ticket {c.folioVenta} · {c.por}
@@ -265,6 +267,8 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
           </ul>
         );
       })()}
+
+      {certificado && <CertificadoGarantia g={certificado} onCerrar={() => setCertificado(null)} />}
 
       {res?.tipo === 'cortes' && (() => {
         const t = texto.trim().toLowerCase();

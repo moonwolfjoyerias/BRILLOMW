@@ -67,7 +67,12 @@ export function EncabezadoTienda() {
   );
 }
 
-export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho?: AnchoTicket }) {
+export function Ticket({ venta: v, ancho = 80, onVerCertificado }: {
+  venta: VentaRegistrada;
+  ancho?: AnchoTicket;
+  /** Solo en pantalla: el folio del certificado se vuelve un enlace a "Ver certificado". */
+  onVerCertificado?: (folio: string) => void;
+}) {
   const ahorro = Math.round((v.totales.totalEtiqueta - v.totales.total) * 100) / 100;
   // En orden alfabético (como pidió la tienda), en todos los tickets.
   const normales = alfabetico(v.lineas.filter(l => !l.garantia));
@@ -101,7 +106,7 @@ export function Ticket({ venta: v, ancho = 80 }: { venta: VentaRegistrada; ancho
           <div className="t-centro t-fuerte">GARANTIA</div>
           {garantias.map((l, i) => (
             <div key={i} className="t-art">
-              <div>Folio cert.: {l.garantia!.folio} · {l.garantia!.numero === 1 ? '1er' : '2o'} cambio</div>
+              <div>Folio cert.: {onVerCertificado ? <button type="button" className="boton-enlace t-enlace" onClick={() => onVerCertificado(l.garantia!.folio)}>{l.garantia!.folio}</button> : l.garantia!.folio} · {l.garantia!.numero === 1 ? '1er' : '2o'} cambio</div>
               <div>{renglonPieza({ categoria: l.categoria, colorOro: l.colorOro, nombre: l.nombre, variante: l.variante })}</div>
               <Fila izq="Precio etiqueta" der={MXN.format(l.precioEtiqueta)} />
               <Fila izq="Diferencia a pagar" der={MXN.format(l.importe)} />

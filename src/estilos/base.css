@@ -3127,3 +3127,11 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .abono-documento { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 12px; background: var(--surface); }
 .abono-documento .fila-titulo { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .abono-documento .btn { min-height: 44px; }
+
+/* Certificado de garantía (ventana de solo consulta). */
+.ticket .t-enlace { color: inherit; font-weight: inherit; text-decoration: underline; }
+.certificado-garantia .cert-cambios { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 12px; }
+.certificado-garantia .cert-cambios > li { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 12px; background: var(--surface); }
+.certificado-garantia .cert-cambios h3 { font-size: 1rem; margin: 0 0 8px; }
+.certificado-garantia .cert-piezas ul { list-style: none; padding: 0; margin: 2px 0 8px; }
+.certificado-garantia .cert-piezas li { display: flex; justify-content: space-between; gap: 12px; }
