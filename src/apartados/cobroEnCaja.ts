@@ -198,3 +198,27 @@ export function mandadosACaja(ventanas: Ventana[]): MandadoACaja[] {
   }
   return out.sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
+
+/**
+ * Pieza apartada que corresponde a un código escaneado (producto + variante),
+ * de la e/l elegida y que todavía no está en el carrito. Si hay varias iguales,
+ * primero la que vence antes (sin vencimiento = al final); si vencen igual, la
+ * más vieja. null si no hay ninguna: entonces se vende normal (como siempre).
+ */
+export function piezaApartadaPorEscaneo(
+  grupos: ApartadosDeCliente[],
+  carrito: Pick<LineaCarrito, 'clave'>[],
+  productoId: string,
+  varianteId: string | null
+): { ventana: Ventana; pieza: Pieza } | null {
+  const enCarrito = new Set(carrito.map(l => l.clave));
+  const vence = (v: Ventana) => (v.fechaVencimiento ? new Date(v.fechaVencimiento).getTime() : Number.POSITIVE_INFINITY);
+  const candidatas = grupos
+    .flatMap(g => g.piezas.map(pieza => ({ ventana: g.ventana, pieza })))
+    .filter(x => x.pieza.productoId === productoId)
+    // Código del producto (sin variante): cualquier variante; código de variante: esa.
+    .filter(x => !varianteId || !x.pieza.varianteId || x.pieza.varianteId === varianteId)
+    .filter(x => !enCarrito.has(claveApartado(x.ventana.id, x.pieza.id)));
+  candidatas.sort((a, b) => vence(a.ventana) - vence(b.ventana) || (a.pieza.fechaSolicitud || '').localeCompare(b.pieza.fechaSolicitud || ''));
+  return candidatas[0] ?? null;
+}

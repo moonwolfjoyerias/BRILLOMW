@@ -2671,6 +2671,11 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .apartados-caja .ap-pieza { display: flex; flex-direction: column; min-width: 0; }
 .apartados-caja .ap-saldo { display: flex; flex-direction: column; align-items: flex-end; font-weight: 600; font-variant-numeric: tabular-nums; }
 .apartados-caja .elegir-todas { margin-top: 6px; }
+.apartados-caja-lista li.agregada { opacity: 0.75; }
+.apartados-caja-lista .agregada-fila { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.buscar-cuenta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.buscar-cuenta input { flex: 1 1 220px; min-height: 44px; }
+.buscar-cuenta .btn { min-height: 44px; min-width: 44px; }
 .deposito-caja { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--mw-gold-soft); border-left: 3px solid var(--mw-gold); }
 .se-lleva { margin: 6px 0; }
 .linea-apartado .sin-foto { display: inline-flex; align-items: center; justify-content: center; color: var(--mw-purple); }

@@ -1,13 +1,14 @@
 import { Miniatura } from './Miniatura';
 import { doc, getDoc, setDoc } from '../datos/firestore';
 import { ejecutarAccion, useApartadosParaCaja } from '../apartados/acciones';
-import { apartadosDeCliente, conDeposito, depositosDelCarrito, mandadosACaja, METODO_DEPOSITO, totalDepositoAplicado, lineaDeApartado, etiquetaDeProducto, conEtiquetaOriginal, type MandadoACaja } from '../apartados/cobroEnCaja';
+import { apartadosDeCliente, piezaApartadaPorEscaneo, conDeposito, depositosDelCarrito, mandadosACaja, METODO_DEPOSITO, totalDepositoAplicado, lineaDeApartado, etiquetaDeProducto, conEtiquetaOriginal, type MandadoACaja } from '../apartados/cobroEnCaja';
 import { ApartadosDeClienta, DepositosEnCaja, MandadosACaja } from './ApartadosEnCaja';
 import { bloqueadas, piezasEnApartado, textoPiezaEnApartado, type PiezaEnApartado } from '../apartados/enCaja';
 import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import { COL_TARJETAS, leerCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta } from '../tarjetas/modelo';
 import { pagosEnCaja, terminarPagoEnCaja, usePedidosPagados, type PedidoPagado } from '../pedidos/pagados';
 import { sonar } from '../caja/sonidos';
+import { filtrarCuenta, PIEZAS_PARA_BUSCAR } from '../venta/buscarEnCuenta';
 import { AltaRapida, CambiarPrecio, ElegirTalla } from './CajaAltas';
 import { puedeAltaDesdeCaja, puedeCambiarPrecio } from '../venta/altaCaja';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
@@ -123,6 +124,10 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const setCambio = cambiarVenta('cambio');
   const setCupones = cambiarVenta('cupones');
   const [aviso, setAviso] = useState<string | null>(null);
+  // Aviso verde corto: "Se agregó de su apartado: …".
+  const [nota, setNota] = useState<string | null>(null);
+  // "Buscar en la cuenta": solo filtra lo que se ve en "Lo que lleva".
+  const [qCuenta, setQCuenta] = useState('');
   const [reasignandoCambio, setReasignandoCambio] = useState(false);
   const reasignacionEnCurso = useRef(false);
   const [cobrando, setCobrando] = useState(false);
@@ -238,6 +243,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       }
     }
     setCliente(c);
+    setNota(null);
     if (carrito.some(l => l.garantia)) setCarrito(cs => repartirGarantias(cs.map(l => garantiaParaCliente(l, c, productos))));
     // Las piezas de apartado son de su dueña: si cambia la clienta, se quitan.
     if (carrito.some(l => l.apartado && l.apartado.usuarioId !== c.personaId)) setCarrito(cs => cs.filter(l => !l.apartado || l.apartado.usuarioId === c.personaId));
@@ -289,7 +295,31 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
     }
   }
 
+  // Carrito al día entre dos escaneos seguidos (antes de que se vuelva a pintar).
+  const carritoAhora = useRef(carrito);
+  carritoAhora.current = carrito;
+  useEffect(() => { if (!carrito.length) setQCuenta(''); }, [carrito.length]);
+
+  /**
+   * Se escaneó un código: si la e/l elegida tiene esa pieza en sus apartados (y
+   * no está ya en el cobro), entra como su pieza de apartado (lo que falta), igual
+   * que "Agregar al cobro". Si no, false y se vende normal (como siempre).
+   */
+  function escaneoDeApartado(productoId: string, varianteId: string | null): boolean {
+    if (cliente.tipo === 'publico') return false;
+    const x = piezaApartadaPorEscaneo(apartadosClienta, carritoAhora.current, productoId, varianteId);
+    if (!x) return false;
+    const l = lineaDeApartado(x.ventana, x.pieza, true, etiquetaDeProducto(productos, x.pieza.productoId));
+    carritoAhora.current = [...carritoAhora.current, l];
+    setCarrito(cs => (cs.some(c => c.clave === l.clave) ? cs : [...cs, l]));
+    sonar('aceptado');
+    setAviso(null);
+    setNota(`Se agregó de su apartado: ${x.pieza.producto}${x.pieza.variante ? ` · ${x.pieza.variante}` : ''} (falta ${dinero(x.pieza.saldo)})`);
+    return true;
+  }
+
   function agregar(l: LineaCarrito) {
+    setNota(null);
     const r = agregarLinea(carrito, l);
     const ap = r.error ? undefined : enApartado([l])[0];
     sonar(r.error || ap?.mismaPersona ? 'error' : 'aceptado');
@@ -360,14 +390,23 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       {pestanas}
         <div className="vender-columnas">
           <div className="col-venta">
-            <BuscadorProductos perfil={perfil} productos={productos} cargando={catalogo.estado === 'cargando'} enCarrito={carrito} onAgregar={agregar} onTarjeta={tarjetaEscaneada} />
+            <BuscadorProductos perfil={perfil} productos={productos} cargando={catalogo.estado === 'cargando'} enCarrito={carrito} onAgregar={agregar} onTarjeta={tarjetaEscaneada} onApartado={escaneoDeApartado} />
             <section className="panel-carrito" aria-label="Lo que lleva">
               <div className="panel-carrito-cabeza"><h2>Lo que lleva</h2><span className="chip neutro">{totales.piezas} pieza{totales.piezas === 1 ? '' : 's'}</span></div>
+            {nota && <p className="aviso-ok" role="status">{nota}</p>}
+            {totales.piezas >= PIEZAS_PARA_BUSCAR && (
+              <div className="buscar-cuenta">
+                <input type="text" placeholder="Buscar en la cuenta" aria-label="Buscar en la cuenta" value={qCuenta} onChange={e => setQCuenta(e.target.value)} />
+                {qCuenta && <button type="button" className="btn mini" aria-label="Limpiar búsqueda en la cuenta" onClick={() => setQCuenta('')}>×</button>}
+                {qCuenta.trim() && <span className="muted small">Mostrando {filtrarCuenta(carrito, qCuenta).length} de {carrito.length}</span>}
+              </div>
+            )}
             {carrito.length === 0 ? (
               <p className="muted vacio carrito-vacio">{cambio ? 'Agrega lo que se lleva, o cobra para guardar todo como saldo a favor.' : 'Agrega productos para empezar la venta.'}</p>
             ) : (
               <ul className="lineas">
-                {[...carrito].reverse().map(l => {
+                {qCuenta.trim() && !filtrarCuenta(carrito, qCuenta).length && <li className="muted small">Ninguna pieza de la cuenta coincide con «{qCuenta.trim()}».</li>}
+                {filtrarCuenta([...carrito].reverse(), qCuenta).map(l => {
                   const pu = precioUnitario(l, cliente);
                   if (l.apartado) {
                     return (
@@ -869,7 +908,8 @@ function BuscadorProductos({
   cargando,
   enCarrito,
   onAgregar,
-  onTarjeta
+  onTarjeta,
+  onApartado
 }: {
   perfil: PerfilUsuario;
   productos: Producto[];
@@ -878,6 +918,8 @@ function BuscadorProductos({
   onAgregar: (l: LineaCarrito) => void;
   /** Se escaneó la tarjeta virtual de una e/l en el buscador de productos. */
   onTarjeta?: (texto: string) => void;
+  /** Código escaneado: si es una pieza de los apartados de la e/l elegida, la agrega como apartado y da true. */
+  onApartado?: (productoId: string, varianteId: string | null) => boolean;
 }) {
   const [q, setQ] = useState('');
   // Encargado no ve existencias: vende aunque esté en 0 (queda en negativo y se avisa a Admin).
@@ -940,7 +982,7 @@ function BuscadorProductos({
       sonar('advertencia');
       setQ('');
     } else if (exacto) {
-      tomar(exacto.producto, exacto.varianteId);
+      if (!onApartado?.(exacto.producto.id, exacto.varianteId)) tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else if (falta) {
       sonar('advertencia');
@@ -968,7 +1010,7 @@ function BuscadorProductos({
       sonar('advertencia');
       setQ('');
     } else if (exacto) {
-      tomar(exacto.producto, exacto.varianteId);
+      if (!onApartado?.(exacto.producto.id, exacto.varianteId)) tomar(exacto.producto, exacto.varianteId);
       setQ('');
     } else if (falta) {
       sonar('advertencia');
