@@ -63,7 +63,7 @@ import {
   precioOriginal
 } from '../venta/carrito';
 import { registrarVenta, type VentaRegistrada } from '../venta/registrarVenta';
-import { cambioRaro, elegirMetodo, filaVacia, textoAvisoCambio, todasConMetodo, type FilaCobro } from '../venta/cobroMetodo';
+import { cambioRaro, elegirMetodo, ELIGE_COMO_PAGA, filaVacia, resumenCobro, textoAvisoCambio, textoResumenCobro, todasConMetodo, type FilaCobro } from '../venta/cobroMetodo';
 import { aplicarPreciosVigentesAlCarrito, type PrecioDesactualizado } from '../venta/preciosVigentes';
 import { ModalComisionVenta, ResumenComisionVenta } from './ComisionVenta';
 import { Ticket, type AnchoTicket } from '../venta/Ticket';
@@ -1318,12 +1318,15 @@ export function Cobro({
 
   // Sin nada que cobrar en dinero no se pide método (como antes: efectivo en 0).
   const conMetodo = total <= 0 || todasConMetodo(filas);
+  // Solo se cobra con todas las filas con método (conMetodo); armarCobro recibe lo mismo que antes.
   const capturados: PagoCaptura[] = total <= 0
     ? [{ metodo: 'efectivo', monto: 0, referencia: '' }]
     : filas.map(f => ({ metodo: (f.metodo || 'efectivo') as MetodoPago, monto: f.metodo ? leerMonto(f.monto) ?? NaN : NaN, referencia: f.referencia }));
-  const montosValidos = capturados.every(p => Number.isFinite(p.monto));
-  const recibido = montosValidos ? capturados.reduce((s, p) => s + p.monto, 0) : 0;
-  const diferencia = Math.round((recibido - total) * 100) / 100;
+  // Resumen: una fila sin método no cuenta en lo recibido, pero no invalida las demás.
+  const resumen = total <= 0 ? { recibido: 0, montosValidos: true, sinMetodo: [] as number[], diferencia: 0 } : resumenCobro(total, filas);
+  const montosValidos = resumen.montosValidos;
+  const recibido = resumen.recibido;
+  const diferencia = resumen.diferencia;
 
   const cambiarFila = (i: number, cambio: Partial<FilaCobro>) => {
     cambioConfirmado.current = false;
@@ -1340,7 +1343,8 @@ export function Cobro({
   async function confirmar(e: FormEvent) {
     e.preventDefault();
     // Sin método no se cobra (tampoco con Enter en el monto).
-    if (!conMetodo) return setError('Elige cómo paga: toca un método de pago.');
+    if (!conMetodo) return setError(`Elige cómo paga en la lista (${resumen.sinMetodo.length === 1 ? `fila ${resumen.sinMetodo[0]}` : `filas ${resumen.sinMetodo.join(', ')}`}).`);
+    if (!capturados.every(p => Number.isFinite(p.monto))) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
     if (!montosValidos) return setError('Revisa los montos: escribe cantidades como 500 o 1,250.50.');
     if (filas.some(f => f.metodo === METODO_CONCESION) && !puedeGuardarSaldo) return setError('La concesión queda a nombre de una emprendedora o líder registrada: elige a la persona antes de cobrar.');
     // Mismo armado de siempre (cambio físico, saldo y demás pagos), con la parte del saldo que se eligió.
@@ -1407,27 +1411,18 @@ export function Cobro({
           </dl>
         )}
         {total <= 0 && <p className="nota-apartado small">No hay nada que cobrar en dinero.</p>}
-        {total > 0 && filas.map((f, i) => !f.metodo ? (
-          <div key={i} className="fila-pago sin-metodo">
-            <span className="etiqueta-metodos">¿Cómo paga?</span>
-            <div className="metodos-cobro" role="group" aria-label="Método de pago">
-              {metodosCapturables().filter(m => m !== METODO_CONCESION || puedeConcesion).map(m => (
-                <button key={m} type="button" className="btn metodo-cobro" onClick={() => tocarMetodo(i, m)}>{nombreMetodo(m)}</button>
-              ))}
-            </div>
-            {filas.length > 1 && (
-              <button type="button" className="btn mini" onClick={() => setFilas(fs => fs.filter((_, j) => j !== i))}>Quitar</button>
-            )}
-          </div>
-        ) : (
-          <div key={i} className="fila-pago">
-            <select value={f.metodo} onChange={e => tocarMetodo(i, e.target.value as MetodoPago)} aria-label="Método de pago">
+        {total > 0 && filas.map((f, i) => (
+          <div key={i} className={f.metodo ? 'fila-pago' : 'fila-pago sin-metodo'}>
+            <select value={f.metodo} onChange={e => { if (e.target.value) tocarMetodo(i, e.target.value as MetodoPago); }} aria-label={`Método de pago${filas.length > 1 ? ` (fila ${i + 1})` : ''}`}>
+              <option value="" disabled>{ELIGE_COMO_PAGA}</option>
               {metodosCapturables().filter(m => m !== METODO_CONCESION || puedeConcesion).map(m => (
                 <option key={m} value={m}>{nombreMetodo(m)}</option>
               ))}
             </select>
-            <input inputMode="decimal" value={f.monto} onChange={e => cambiarFila(i, { monto: e.target.value })} aria-label="Monto" placeholder="Monto" />
-            {f.metodo === METODO_TARJETA ? (
+            <input inputMode="decimal" value={f.monto} disabled={!f.metodo} onChange={e => cambiarFila(i, { monto: e.target.value })} aria-label="Monto" placeholder="Monto" />
+            {!f.metodo ? (
+              <span className="muted small">Elige el método en la lista.</span>
+            ) : f.metodo === METODO_TARJETA ? (
               <CampoTarjetaRegalo valor={f.referencia} falta={Math.max(0, Math.round((total - (recibido - (leerMonto(f.monto) ?? 0))) * 100) / 100)}
                 onCodigo={t => cambiarFila(i, { referencia: t })} onMonto={m => cambiarFila(i, { monto: String(m) })} />
             ) : llevaReferencia(f.metodo) ? (
@@ -1455,8 +1450,8 @@ export function Cobro({
             Concesión: {dinero(filas.filter(f => f.metodo === METODO_CONCESION).reduce((x, f) => x + (leerMonto(f.monto) ?? 0), 0))} quedan como crédito a nombre de la persona. No cuentan para Plan MW, comisiones ni rangos.
           </p>
         )}
-        <p className={diferencia < 0 ? 'resumen-cobro falta' : 'resumen-cobro'}>
-          {!conMetodo ? `Falta elegir cómo paga (${dinero(Math.max(0, total - (montosValidos ? recibido : 0)))})` : !montosValidos ? 'Revisa los montos.' : diferencia < 0 ? `Faltan ${dinero(-diferencia)}` : diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto'}
+        <p className={diferencia < 0 || !conMetodo ? 'resumen-cobro falta' : 'resumen-cobro'}>
+          {textoResumenCobro(resumen, dinero) ?? (diferencia > 0 ? (excedenteASaldo && puedeGuardarSaldo ? `Pagó de más: ${dinero(diferencia)} a su saldo a favor` : `Cambio: ${dinero(diferencia)}`) : 'Pago exacto')}
         </p>
         {montosValidos && diferencia > 0 && puedeGuardarSaldo && (
           <label className="check">

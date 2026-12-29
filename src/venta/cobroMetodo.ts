@@ -1,4 +1,4 @@
-// Cobro sin sorpresas: el pago empieza SIN método. Al tocar un método se llena
+// Cobro sin sorpresas: el pago empieza SIN método (lista en "Elige cómo paga…"). Al elegir un método se llena
 // lo que falta; sin método no se puede cobrar (ni con Enter). Si el cambio se ve
 // raro (más de $1,000 o recibieron más del doble), se pide confirmarlo.
 import type { MetodoPago } from './carrito';
@@ -30,6 +30,32 @@ export function elegirMetodo(filas: FilaCobro[], i: number, metodo: MetodoPago, 
     const llenar = !f.metodo || f.monto.trim() === '';
     return { ...f, metodo, monto: llenar ? String(faltaSinFila(total, filas, i)) : f.monto };
   });
+}
+
+/** Primera opción de la lista: no es un método. */
+export const ELIGE_COMO_PAGA = 'Elige cómo paga…';
+
+/**
+ * Lo que se ve abajo del cobro. Las filas SIN método no cuentan en "recibido",
+ * pero tampoco invalidan las demás (antes se mostraba el total completo).
+ */
+export function resumenCobro(total: number, filas: FilaCobro[]): { recibido: number; montosValidos: boolean; sinMetodo: number[]; diferencia: number } {
+  const conM = filas.filter(f => !!f.metodo);
+  const montosValidos = conM.every(f => { const t = String(f.monto).replace(/,/g, '').trim(); return t !== '' && Number.isFinite(Number(t)) && Number(t) >= 0; });
+  const recibido = montosValidos ? r2(conM.reduce((s, f) => s + leer(f.monto), 0)) : 0;
+  const sinMetodo = filas.flatMap((f, i) => (f.metodo ? [] : [i + 1]));
+  return { recibido, montosValidos, sinMetodo, diferencia: r2(recibido - total) };
+}
+
+const lista = (ns: number[]) => (ns.length === 1 ? `la fila ${ns[0]}` : `las filas ${ns.slice(0, -1).join(', ')} y ${ns[ns.length - 1]}`);
+
+/** "Faltan $175.00 · elige cómo paga la fila 2", "Faltan $X", "Revisa los montos.", "Cambio: $X"… (el texto del saldo lo pone la pantalla). */
+export function textoResumenCobro(r: ReturnType<typeof resumenCobro>, $: (n: number) => string): string | null {
+  if (!r.montosValidos) return 'Revisa los montos.';
+  const elige = r.sinMetodo.length ? `elige cómo paga ${lista(r.sinMetodo)}` : '';
+  if (r.diferencia < 0) return `Faltan ${$(-r.diferencia)}${elige ? ` · ${elige}` : ''}`;
+  if (elige) return elige.charAt(0).toUpperCase() + elige.slice(1);
+  return null; // pago exacto o con cambio: lo decide la pantalla
 }
 
 /** Todas las filas tienen método: solo así se puede cobrar. */
