@@ -430,7 +430,9 @@ textarea {
 .resumen-cobro { font-size: 1.15rem; font-weight: 600; color: var(--ok); margin: 14px 0 8px; }
 .resumen-cobro.falta { color: var(--danger); }
 /* Fila sin método: igual que las demás; la lista se resalta hasta elegir. */
-.fila-pago.sin-metodo select { border-color: #B597E5; color: #5E1A8A; padding-left: 10px; padding-right: 26px; text-overflow: clip; }
+.fila-pago.sin-metodo select { border-color: #B597E5; color: var(--mw-purple-dark); padding-left: 10px; padding-right: 26px; text-overflow: clip; }
+/* Las opciones de la lista usan el color normal del texto (en modo oscuro el morado casi no se ve). */
+.fila-pago select option { color: var(--mw-text); background: var(--surface); }
 .aviso-cambio { border: 2px solid var(--danger); background: var(--mw-lilac-soft); border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
 .aviso-cambio p { margin: 0 0 10px; font-size: 1.1rem; }
 .aviso-cambio .acciones { display: flex; gap: 8px; flex-wrap: wrap; }
