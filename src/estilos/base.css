@@ -453,6 +453,8 @@ textarea {
 .t-fuerte { font-weight: 800; font-size: 16px; }
 .t-sangria { padding-left: 12px; }
 .t-chico { font-size: 0.85em; }
+/* "(apartado)" al final del renglón de la pieza, más chico. */
+.t-apartado { font-size: 0.75em; text-transform: lowercase; white-space: nowrap; }
 .t-art { margin-bottom: 4px; }
 .t-barras { width: 60mm; height: 12mm; display: block; margin: 0 auto 2px; }
 .t-aviso { margin: 0 0 6px; text-align: center; font-size: 12px; }
