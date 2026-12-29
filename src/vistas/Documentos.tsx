@@ -22,6 +22,8 @@ import { tiposPago } from '../pagos/tipos';
 import { fechaTicket } from '../venta/ticketFormato';
 import { AvisoDobles, DetalleVenta } from './HistorialVentas';
 import { Reportes } from './Reportes';
+import { AbonoPorFolio } from './AbonoDocumentos';
+import { leerFolioAbono } from '../concesiones/buscarAbono';
 import {
   diasEntre,
   DIAS_MAXIMOS,
@@ -148,7 +150,7 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
       {res?.tipo === 'reportes' && <Reportes ventas={res.ventas.filter(v => delLugar(v.caja))} turnos={res.turnos.filter(t => delLugar(t.caja))} desde={desde} hasta={hasta} devueltas={res.devueltas} />}
       {res && res.tipo !== 'reportes' && res.tipo !== 'referencias' && (
         <div className="filtros-documentos">
-          <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />
+          <input type="search" value={texto} onChange={e => setTexto(e.target.value)} placeholder={tipo === 'cortes' ? 'Buscar por quién abrió o cerró' : tipo === 'ventas' ? 'Folio (o abono AB-…), clienta, membresía, pieza o código' : 'Folio, clienta, membresía, pieza o código'} aria-label="Buscar en los resultados" />
           {tipo === 'ventas' && (
             <>
               <select value={estado} onChange={e => setEstado(e.target.value as '' | 'completada' | 'cancelada')} aria-label="Estado">
@@ -171,6 +173,8 @@ export function Documentos({ perfil }: { perfil: PerfilUsuario }) {
 
       {res?.tipo === 'ventas' && (
         <>
+          {/* Folio de abono de concesión (AB-000004): también se busca en las concesiones. */}
+          {leerFolioAbono(texto) && <AbonoPorFolio folio={leerFolioAbono(texto)!} perfil={perfil} />}
           <p className="muted">{resumen.tickets} tickets · {dinero(resumen.total)}{resumen.canceladas ? ` · ${resumen.canceladas} cancelados` : ''}</p>
           {!ventas.length ? <p className="muted vacio">No hay tickets con esa búsqueda.</p> : (
             <div className="tabla-scroll">

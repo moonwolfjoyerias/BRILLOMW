@@ -3120,3 +3120,8 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .ayuda-botones li strong { color: #3D1159; }
 @media (max-width: 600px) { .ayuda-botones li { grid-template-columns: 1fr; } }
 .modal-ayuda .ayuda-botones { max-height: 60vh; overflow-y: auto; }
+
+/* Documentos: abono de concesión encontrado por folio. */
+.abono-documento { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 12px; background: var(--surface); }
+.abono-documento .fila-titulo { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.abono-documento .btn { min-height: 44px; }
