@@ -3149,3 +3149,15 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .boton-ticket-whatsapp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .boton-ticket-whatsapp .btn { min-height: 44px; }
 .boton-ticket-whatsapp p { margin: 0; }
+
+/* Inventario → Correcciones perdidas al igualar (solo Admin). */
+.lista-correcciones { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.lista-correcciones > li.correccion { border: 1px solid var(--mw-border); border-radius: var(--radius); padding: 10px 12px; background: var(--surface); }
+.lista-correcciones > li.revisada { opacity: 0.7; }
+.correccion-cabeza { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.correccion-datos { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 2px; }
+.correccion-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.correccion-acciones input { min-height: 44px; }
+.correccion-acciones .campo-en-linea input { width: 70px; }
+.correccion-acciones .motivo { flex: 1 1 220px; }
+.correccion-acciones .btn { min-height: 44px; }

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sonar } from '../caja/sonidos';
-import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS, validarExistenciaCorregida } from './seguido';
+import { ControlEscaneoSeguido, TIEMPO_ERROR_SEGUIDO_MS, guardarCorreccionYAgregar } from './seguido';
 
 type Leer = (video: HTMLVideoElement) => Promise<string | null>;
 export type CorreccionExistenciaSeguida = {
@@ -83,6 +83,8 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
   const [cantidadCorreccion, setCantidadCorreccion] = useState('1');
   const [errorCorreccion, setErrorCorreccion] = useState<string | null>(null);
   const [guardandoCorreccion, setGuardandoCorreccion] = useState(false);
+  // Aviso después de corregir: "Existencia corregida a N y 1 pieza agregada…".
+  const [avisoCorreccion, setAvisoCorreccion] = useState<string | null>(null);
   const alCodigo = useRef(onCodigo);
   alCodigo.current = onCodigo;
   const modoSeguido = useRef(seguido);
@@ -218,31 +220,15 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
 
   async function guardarCorreccion() {
     if (!correccion) return;
-    const cantidad = Number(cantidadCorreccion);
-    const invalid = validarExistenciaCorregida(cantidad);
-    if (invalid) {
-      setErrorCorreccion(invalid);
-      return;
-    }
+    const { codigo, varianteId, accion } = correccion;
     setGuardandoCorreccion(true);
     setErrorCorreccion(null);
-    const err = await correccion.accion.guardar(cantidad);
+    // Si se guarda, la pieza entra a la lista de una vez (antes quedaba sin ubicar al seguir o al Terminar).
+    const r = await guardarCorreccionYAgregar({ codigo, varianteId, cantidad: Number(cantidadCorreccion), guardar: accion.guardar, continuar });
     setGuardandoCorreccion(false);
-    if (err) { setErrorCorreccion(err); return; }
-    setConfirmacion(actual => actual?.codigo === correccion.codigo && actual.resultado.ok
-      ? {
-          ...actual,
-          resultado: {
-            ...actual.resultado,
-            corregirExistencia: actual.resultado.corregirExistencia ? { ...actual.resultado.corregirExistencia, stock: cantidad } : undefined,
-            detalle: `${actual.resultado.detalle ? `${actual.resultado.detalle} · ` : ''}Existencia corregida a ${cantidad}`,
-            variantes: correccion.varianteId ? actual.resultado.variantes?.map(v => v.id === correccion.varianteId
-              ? { ...v, stock: cantidad, corregirExistencia: undefined }
-              : v) : actual.resultado.variantes
-          }
-        }
-      : actual);
+    if ('error' in r) { setErrorCorreccion(r.error); return; }
     setCorreccion(null);
+    setAvisoCorreccion(r.aviso);
   }
 
   // "Otra talla o medida" de la pieza que se está confirmando (código → lo escrito).
@@ -258,6 +244,7 @@ export function EscanerQR({ titulo = 'Escanear etiqueta', onCodigo, onCerrar, co
           {seguido ? (
             <div className="escaner-seguido-resumen">
               <strong aria-live="polite">Escaneadas: {escaneadas}</strong>
+              {avisoCorreccion && <span className="aviso-ok small escaner-aviso" role="status">{avisoCorreccion}</span>}
               <button type="button" className="btn primario" onClick={() => { control.current?.terminar(); onCerrar(); }}>Terminar</button>
             </div>
           ) : <button type="button" className="btn" onClick={onCerrar}>Cerrar</button>}
