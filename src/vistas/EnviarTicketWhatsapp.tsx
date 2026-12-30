@@ -2,9 +2,11 @@
 // Firebase Storage y se abre el chat de la clienta (su número, o el que se
 // escriba) con un mensaje que trae el enlace al PDF: solo hay que dar Enviar.
 // Además "Compartir PDF" / "Descargar PDF" por si se quiere mandar el archivo.
-// Con `subirAlMostrar` (al cerrar una venta de una e/l) el PDF se guarda solo:
-// la función de Firebase (ticketEmprendedoraLider) lo espera en
-// tickets/{folio}.pdf y lo manda por WhatsApp y correo, idéntico al impreso.
+// Con `subirAlMostrar` (al cerrar una venta de una e/l) el PDF se guarda solo
+// en tickets/{folio}.pdf: la función de Firebase (ticketEmprendedoraLider) lo
+// manda por correo, idéntico al impreso. Por WhatsApp ya NO sale solo: lo manda
+// el bot con el botón "Enviar ticket por WhatsApp" (BotonTicketWhatsapp.tsx),
+// que usa este mismo PDF.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { getDownloadURL, ref as refArchivo, uploadBytes } from 'firebase/storage';
 import { storage } from '../firebase';

@@ -51,7 +51,7 @@ export const PANTALLAS: PantallaAyuda[] = [
     titulo: 'Caja',
     quien: { roles: ['encargado'], accion: 'cobrar' },
     intro: 'Aquí se cobra. Cada cobro guarda la venta, baja la existencia de las piezas y, si es de una emprendedora o líder, cuenta para su Plan MW.',
-    archivos: ['Vender.tsx', 'Corte.tsx', 'Concesiones.tsx', 'ReventaConcesion.tsx'],
+    archivos: ['Vender.tsx', 'Corte.tsx', 'Concesiones.tsx', 'ReventaConcesion.tsx', 'BotonTicketWhatsapp.tsx'],
     botones: [
       { boton: 'Cobrar', texto: 'Pestaña para armar la venta y cobrarla.' },
       { boton: 'Corte del día', texto: 'Pestaña con lo cobrado hoy por caja y forma de pago.' },
@@ -74,6 +74,7 @@ export const PANTALLAS: PantallaAyuda[] = [
       { boton: '+ Artículo nuevo', tambien: ['Dar de alta este artículo'], texto: 'Da de alta en el inventario un artículo que no existe y lo agrega a la venta.', quien: { roles: ['encargado'], accion: 'altaDesdeCaja' } },
       { boton: 'Ticket falso', texto: 'Imprime un ticket de cotización con lo que hay en la venta. No es venta: no cobra ni baja existencia.' },
       { boton: 'Tickets de hoy', texto: 'Muestra los tickets cobrados hoy.' },
+      { boton: 'Enviar ticket por WhatsApp', tambien: ['Volver a enviar por WhatsApp'], texto: 'El ticket de una emprendedora o líder ya NO sale solo por WhatsApp: se manda con este botón (al cerrar la venta o al abrir el ticket en Tickets de hoy, Documentos o su historial). Lo manda el bot de la tienda con el PDF al WhatsApp de su ficha y dice a qué número (últimos 4 dígitos). Se puede volver a mandar. El correo con el ticket sí sale solo, como siempre.' },
       { boton: 'Saldo a favor', texto: 'Agrega saldo a favor a una persona. Es dinero que entra a la caja.', quien: { accion: 'abonarSaldo' } },
       { boton: 'Retiro de efectivo', texto: 'Anota dinero que sale de la caja. Cambia el corte.' },
       { boton: 'Depósito de efectivo', texto: 'Anota dinero que entra a la caja sin ser venta. Cambia el corte.' },

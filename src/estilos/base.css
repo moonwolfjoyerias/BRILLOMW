@@ -3135,3 +3135,8 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .certificado-garantia .cert-cambios h3 { font-size: 1rem; margin: 0 0 8px; }
 .certificado-garantia .cert-piezas ul { list-style: none; padding: 0; margin: 2px 0 8px; }
 .certificado-garantia .cert-piezas li { display: flex; justify-content: space-between; gap: 12px; }
+
+/* "Enviar ticket por WhatsApp" (lo manda el bot): el aviso queda debajo del botón. */
+.boton-ticket-whatsapp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.boton-ticket-whatsapp .btn { min-height: 44px; }
+.boton-ticket-whatsapp p { margin: 0; }

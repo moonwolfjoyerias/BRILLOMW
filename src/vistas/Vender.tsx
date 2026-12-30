@@ -31,6 +31,7 @@ import { TarjetaCaja } from './Caja';
 import { Corte, Movimiento } from './Corte';
 import { AvisoCajasSinCerrar } from './CajasSinCerrar';
 import { EnviarTicketWhatsapp } from './EnviarTicketWhatsapp';
+import { BotonTicketWhatsapp } from './BotonTicketWhatsapp';
 import {
   nombreMetodo,
   llevaReferencia,
@@ -1650,6 +1651,7 @@ function VentaTerminada({ venta: inicial, perfil, onNueva, textoListo = 'Nueva v
         <AccionesModal>
           <button className="btn" onClick={async () => { await imprimirTicket(); setAncho(anchoGuardado()); }}>Imprimir ticket</button>
           <EnviarTicketWhatsapp venta={venta} ticket={ticketRef} ancho={ancho} subirAlMostrar soloAutomatico />
+          <BotonTicketWhatsapp venta={venta} perfil={perfil} />
           <button className="btn primario" onClick={onNueva} autoFocus>{textoListo}</button>
         </AccionesModal>
       </div>

@@ -3,6 +3,7 @@
 // físico y (solo Administración, el mismo día y con la caja abierta)
 // cancelarlo. Lee solo lo que se busca: un día, un folio, o un documento
 // por mes del historial de esa clienta.
+import { BotonTicketWhatsapp } from './BotonTicketWhatsapp';
 import { recalcularCompraTicket, useSaldoCuentaGlobal } from '../venta/saldoCuenta';
 import { anularTicket, marcarNoDuplicado, quedarmeCon, useDuplicados, type ParDuplicado } from '../venta/duplicados';
 import { AccionesModal, MarcoModal } from './Modal';
@@ -234,6 +235,7 @@ export function DetalleVenta({ venta, perfil, hoy, onCambio, onCerrar, soloLectu
             {venta.estado === 'completada' && puedeCancelarVentas(perfil.rol) && (
               <button className="btn peligro" onClick={() => setCancelando(true)}>Cancelar venta</button>
             )}
+            <BotonTicketWhatsapp venta={venta} perfil={perfil} />
             <button className="btn primario" onClick={() => imprimirTicket(ancho)}>Reimprimir ticket</button>
           </AccionesModal>
         )}
