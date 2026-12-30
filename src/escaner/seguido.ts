@@ -5,6 +5,28 @@ export function validarExistenciaCorregida(valor: number): string | null {
   return Number.isInteger(valor) && valor >= 0 ? null : 'Escribe una existencia entera, 0 o más.';
 }
 
+/** Aviso después de corregir la existencia: la pieza ya quedó en la lista. */
+export const textoCorregidaYAgregada = (cantidad: number) => `Existencia corregida a ${cantidad} y 1 pieza agregada. Escanea cada pieza para ubicarla.`;
+
+/**
+ * Guardar "Corregir existencia" en el escaneo seguido: si se guardó bien, la
+ * pieza entra a la lista de inmediato (`continuar`, como cualquier escaneo)
+ * con la variante corregida, o sin variante si el producto tiene una sola.
+ * Si falla, no se agrega nada. Antes la pieza quedaba sin ubicar.
+ */
+export async function guardarCorreccionYAgregar(d: {
+  codigo: string; varianteId?: string; cantidad: number;
+  guardar: (cantidad: number) => Promise<string | null>;
+  continuar: (codigo: string, varianteId?: string) => void;
+}): Promise<{ error: string } | { aviso: string }> {
+  const invalido = validarExistenciaCorregida(d.cantidad);
+  if (invalido) return { error: invalido };
+  const err = await d.guardar(d.cantidad);
+  if (err) return { error: err };
+  d.continuar(d.codigo, d.varianteId);
+  return { aviso: textoCorregidaYAgregada(d.cantidad) };
+}
+
 /** Controla la pausa de confirmación y evita volver a contar etiquetas sostenidas frente a la cámara. */
 export class ControlEscaneoSeguido {
   private pendiente: string | null = null;

@@ -1,4 +1,5 @@
 import { Ayuda, BotonAyudaPantalla } from './Ayuda';
+import { CorreccionesPerdidas } from './CorreccionesPerdidas';
 import { BotonHojaCategoria } from './HojaCategoria';
 import { AvisarPiezasNuevas } from './AvisarPiezasNuevas';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
@@ -147,9 +148,10 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
   const base = ([['productos', 'Productos'], ['stock', 'Stock']] as const).filter(([k]) => veModulo(perfil, k));
   // Vitrinas: el inventario recorrido como el local (lo ve quien ve el inventario).
   // Igualar existencia a lo contado: solo Administración.
-  const opciones: (readonly ['productos' | 'stock' | 'vitrinas' | 'igualar', string])[] = base.length
-    ? [...base, ['vitrinas', 'Vitrinas'] as const, ...(perfil.rol === 'admin' ? [['igualar', 'Igualar a lo contado'] as const] : [])] : [];
-  const [sub, setSub] = useState<'productos' | 'stock' | 'vitrinas' | 'igualar'>(opciones[0]?.[0] ?? 'productos');
+  // Correcciones perdidas al igualar: solo Administración, junto a Igualar.
+  const opciones: (readonly ['productos' | 'stock' | 'vitrinas' | 'igualar' | 'correcciones', string])[] = base.length
+    ? [...base, ['vitrinas', 'Vitrinas'] as const, ...(perfil.rol === 'admin' ? [['igualar', 'Igualar a lo contado'] as const, ['correcciones', 'Correcciones perdidas'] as const] : [])] : [];
+  const [sub, setSub] = useState<'productos' | 'stock' | 'vitrinas' | 'igualar' | 'correcciones'>(opciones[0]?.[0] ?? 'productos');
   return (
     <section className="inventario">
       <div className="encabezado-seccion con-accion">
@@ -172,7 +174,7 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
           {opciones.map(([k, t]) => <button key={k} className={sub === k ? 'nav-boton activo' : 'nav-boton'} aria-current={sub === k ? 'page' : undefined} onClick={() => setSub(k)}>{t}</button>)}
         </nav>
       )}
-      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : sub === 'stock' ? <Stock perfil={perfil} embebido /> : sub === 'igualar' ? <IgualarExistencia perfil={perfil} /> : <Vitrinas perfil={perfil} />}
+      {sub === 'productos' ? <Productos perfil={perfil} embebido /> : sub === 'stock' ? <Stock perfil={perfil} embebido /> : sub === 'igualar' ? <IgualarExistencia perfil={perfil} /> : sub === 'correcciones' ? <CorreccionesPerdidas perfil={perfil} /> : <Vitrinas perfil={perfil} />}
     </section>
   );
 }
