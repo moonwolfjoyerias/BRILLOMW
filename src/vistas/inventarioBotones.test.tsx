@@ -21,9 +21,9 @@ const perfil = (rol: 'admin' | 'encargado' | 'staff', permisosBrillo?: unknown):
   ({ uid: `claude-uid-${rol}`, usuario: `${rol}.demo`, nombre: `${rol} Demo`, rol, ...(permisosBrillo ? { permisosBrillo } : {}) }) as PerfilUsuario;
 
 describe('cada rol ve lo que le toca', () => {
-  it('Admin: los 4, en orden', () => {
+  it('Admin: los 5, en orden (con la hoja por categoría)', () => {
     const p = perfil('admin');
-    expect(botonesInventario(p, herramientasDe(p).length > 0)).toEqual(['revision', 'regresar', 'carga', 'problemas']);
+    expect(botonesInventario(p, herramientasDe(p).length > 0)).toEqual(['revision', 'regresar', 'carga', 'hoja', 'problemas']);
     expect(herramientasDe(p).map(h => h.texto)).toEqual([
       'Revisar índice del catálogo', 'Productos duplicados', 'Juntar tallas', 'Pasar códigos de talla a su variante',
       'Reparar fotos que no se ven', 'Recuperar fotos de duplicados', 'Regenerar catálogo público'

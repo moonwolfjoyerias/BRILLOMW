@@ -6,8 +6,24 @@
 // Opcional (solo BRILLO): gráficas nativas de Excel (DrawingML) que apuntan a
 // celdas de la misma hoja, y celdas en negritas ({ titulo }). Si una hoja no
 // trae `graficas`, el archivo sale exactamente igual que antes.
+//
+// Opcional (solo BRILLO, hojas para imprimir): celdas con estilo (bordes,
+// relleno, alineación), celdas combinadas, alto de renglón y ajustes de
+// impresión. Si ninguna hoja los usa, el archivo sale idéntico a antes.
 
-export type Celda = string | number | { dinero: number } | { titulo: string };
+/** Estilos de celda para hojas que se imprimen (cuadritos con borde). */
+export type EstiloCelda =
+  | 'encabezado'  // negritas, fondo lila claro, borde, centrado
+  | 'borde'       // borde delgado
+  | 'bordeTexto'  // borde, como texto (códigos de barras)
+  | 'bordeNombre' // borde, baja de renglón
+  | 'bordeCentro' // borde, centrado (números)
+  | 'gris'        // borde y fondo gris claro (no aplica)
+  | 'tituloHoja'  // negritas, más grande, sin borde
+  | 'etiquetaChica' // letra chica gris, borde de abajo
+  | 'lineaAbajo'; // solo borde de abajo
+
+export type Celda = string | number | { dinero: number } | { titulo: string } | { valor?: string | number; estilo: EstiloCelda };
 
 /** Celdas de una columna (0 = A), de la fila `desde` a la `hasta` (como en Excel: 1 = primera fila). */
 export interface RangoCeldas { columna: number; desde: number; hasta: number }
@@ -37,6 +53,12 @@ export interface Hoja {
   sinEncabezado?: boolean;
   /** Gráficas nativas de Excel sobre celdas de esta misma hoja. */
   graficas?: GraficaHoja[];
+  /** Celdas combinadas, como en Excel: ['A1:D1', 'E2:P2']. */
+  combinadas?: string[];
+  /** Alto (en puntos) de cada renglón de `filas`, en el mismo orden; undefined = el normal. */
+  altos?: (number | undefined)[];
+  /** Para imprimir: horizontal, a 1 página de ancho y renglones de título repetidos (1 = primera fila). */
+  impresion?: { horizontal?: boolean; unaPaginaDeAncho?: boolean; repetirFilas?: [number, number] };
 }
 
 /** Colores de la marca para las series (morado, lila, dorado…). */
@@ -51,7 +73,17 @@ function columna(i: number): string {
   return s;
 }
 
+/** Índice en styles.xml de cada estilo (se agregan después de los 4 de siempre). */
+const ESTILOS: Record<EstiloCelda, number> = {
+  encabezado: 4, borde: 5, bordeTexto: 6, bordeNombre: 7, bordeCentro: 8, gris: 9, tituloHoja: 10, etiquetaChica: 11, lineaAbajo: 12
+};
+const conEstilo = (v: Celda): v is { valor?: string | number; estilo: EstiloCelda } => typeof v === 'object' && v !== null && 'estilo' in v;
+
 function celda(ref: string, v: Celda, estilo = 0): string {
+  if (conEstilo(v)) {
+    const s = ESTILOS[v.estilo];
+    return v.valor === undefined || v.valor === '' ? `<c r="${ref}" s="${s}"/>` : celda(ref, v.valor, s);
+  }
   if (estilo === 0 && typeof v === 'string' && textoEn.has(ref.replace(/\d+$/, ''))) estilo = 3;
   if (typeof v === 'number') return Number.isFinite(v) ? `<c r="${ref}"${estilo ? ` s="${estilo}"` : ''}><v>${v}</v></c>` : `<c r="${ref}"/>`;
   if (typeof v === 'object') return 'titulo' in v ? celda(ref, v.titulo, 1) : celda(ref, v.dinero, 2);
@@ -71,10 +103,18 @@ function hojaXml(h: Hoja, conDibujo = false): string {
     : '';
   const inicio = h.sinEncabezado ? 1 : 2;
   const enc = h.sinEncabezado ? '' : `<row r="1">${h.columnas.map((c, i) => celda(`${columna(i)}1`, c.titulo, 1)).join('')}</row>`;
-  const filas = h.filas.map((f, r) => `<row r="${r + inicio}">${f.map((v, i) => celda(`${columna(i)}${r + inicio}`, v)).join('')}</row>`).join('');
+  const alto = (r: number) => { const a = h.altos?.[r]; return a ? ` ht="${a}" customHeight="1"` : ''; };
+  const filas = h.filas.map((f, r) => `<row r="${r + inicio}"${alto(r)}>${f.map((v, i) => celda(`${columna(i)}${r + inicio}`, v)).join('')}</row>`).join('');
   const congelar = h.sinEncabezado ? '' : '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>';
+  // Solo si la hoja los pide (las demás salen igual que siempre).
+  const combinadas = h.combinadas?.length ? `<mergeCells count="${h.combinadas.length}">${h.combinadas.map(r => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>` : '';
+  const imp = h.impresion;
+  const ajustar = imp?.unaPaginaDeAncho ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '';
+  const pagina = imp
+    ? `<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="1"${imp.horizontal ? ' orientation="landscape"' : ''}${imp.unaPaginaDeAncho ? ' fitToWidth="1" fitToHeight="0"' : ''}/>`
+    : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"${conDibujo ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : ''}>${congelar}<cols>${cols}</cols><sheetData>${enc}${filas}</sheetData>${validaciones}${conDibujo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"${conDibujo ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : ''}>${ajustar}${congelar}<cols>${cols}</cols><sheetData>${enc}${filas}</sheetData>${combinadas}${validaciones}${pagina}${conDibujo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
 }
 
 // ------------------------------------------------------------ gráficas (DrawingML)
@@ -89,7 +129,7 @@ function valorEn(h: Hoja, columnaI: number, fila: number): Celda | undefined {
   const r = h.filas[fila - (h.sinEncabezado ? 1 : 2)];
   return r?.[columnaI];
 }
-const comoTexto = (v: Celda | undefined) => (v === undefined ? '' : typeof v === 'object' ? ('titulo' in v ? v.titulo : String(v.dinero)) : String(v));
+const comoTexto = (v: Celda | undefined): string => (v === undefined ? '' : typeof v === 'object' ? ('titulo' in v ? v.titulo : 'dinero' in v ? String(v.dinero) : String(v.valor ?? '')) : String(v));
 const comoNumero = (v: Celda | undefined) => (typeof v === 'number' ? v : v && typeof v === 'object' && 'dinero' in v ? v.dinero : null);
 
 /** Referencia absoluta: 'Ventas'!$B$5:$B$20 (el nombre de la hoja entre comillas, con '' si trae '). */
@@ -185,14 +225,52 @@ function archivos(hojas: Hoja[]): [string, string][] {
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${nombres.map((n, i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${nombres.map((n, i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${titulosImpresion(hojas, limpios)}</workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${hojas.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${hojas.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ['xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ['xl/styles.xml', hojas.some(usaEstilos) ? ESTILOS_IMPRESION : ESTILOS_BASE],
     ...hojas.map((h, i): [string, string] => [`xl/worksheets/sheet${i + 1}.xml`, hojaXml(h, conDibujo.has(i))]),
     ...extra
   ];
+}
+
+// Estilos de siempre (4). Los archivos que no usan celdas con estilo llevan EXACTAMENTE estos.
+const ESTILOS_BASE = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+
+// Los mismos 4 y, después, los de las hojas para imprimir (ver ESTILOS): letra
+// grande y chica gris, fondo lila claro (#EFE6F5) y gris claro, borde delgado
+// completo y solo abajo.
+const BORDE = '<left style="thin"><color rgb="FF808080"/></left><right style="thin"><color rgb="FF808080"/></right><top style="thin"><color rgb="FF808080"/></top><bottom style="thin"><color rgb="FF808080"/></bottom><diagonal/>';
+const xf = (o: { fmt?: number; font?: number; fill?: number; borde?: number; alinear?: string }) =>
+  `<xf numFmtId="${o.fmt ?? 0}" fontId="${o.font ?? 0}" fillId="${o.fill ?? 0}" borderId="${o.borde ?? 0}" xfId="0"${o.fmt ? ' applyNumberFormat="1"' : ''}${o.font ? ' applyFont="1"' : ''}${o.fill ? ' applyFill="1"' : ''}${o.borde ? ' applyBorder="1"' : ''}${o.alinear ? ` applyAlignment="1"><alignment ${o.alinear}/></xf>` : '/>'}`;
+const ESTILOS_IMPRESION = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts>`
+  + '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF5E1A8A"/><name val="Calibri"/></font><font><sz val="8"/><color rgb="FF808080"/><name val="Calibri"/></font></fonts>'
+  + '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFE6F5"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE3E3E3"/><bgColor indexed="64"/></patternFill></fill></fills>'
+  + `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border>${BORDE}</border><border><left/><right/><top/><bottom style="thin"><color rgb="FF808080"/></bottom><diagonal/></border></borders>`
+  + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+  + '<cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+  + xf({ font: 1, fill: 2, borde: 1, alinear: 'horizontal="center" vertical="center" wrapText="1"' })
+  + xf({ borde: 1, alinear: 'vertical="center"' })
+  + xf({ fmt: 49, borde: 1, alinear: 'vertical="center"' })
+  + xf({ borde: 1, alinear: 'vertical="center" wrapText="1"' })
+  + xf({ borde: 1, alinear: 'horizontal="center" vertical="center"' })
+  + xf({ fill: 3, borde: 1 })
+  + xf({ font: 2, alinear: 'vertical="center"' })
+  + xf({ font: 3, borde: 2, alinear: 'vertical="center"' })
+  + xf({ borde: 2 })
+  + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+const usaEstilos = (h: Hoja) => h.filas.some(f => f.some(conEstilo));
+
+/** Renglones de título que se repiten al imprimir (solo hojas que lo pidan). */
+function titulosImpresion(hojas: Hoja[], limpios: string[]): string {
+  const ns = hojas.flatMap((h, i) => {
+    const r = h.impresion?.repetirFilas;
+    return r ? [`<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${xml(`'${limpios[i].replace(/'/g, "''")}'!$${r[0]}:$${r[1]}`)}</definedName>`] : [];
+  });
+  return ns.length ? `<definedNames>${ns.join('')}</definedNames>` : '';
 }
 
 const TABLA_CRC = (() => {

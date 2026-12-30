@@ -1,4 +1,5 @@
 import { Ayuda, BotonAyudaPantalla } from './Ayuda';
+import { BotonHojaCategoria } from './HojaCategoria';
 import { AvisarPiezasNuevas } from './AvisarPiezasNuevas';
 import { puedeAvisarPiezas } from '../piezasNuevas/modelo';
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -162,7 +163,8 @@ function Inventario({ perfil }: { perfil: PerfilUsuario }) {
             b === 'revision' ? <BotonRevisionInventario key={b} perfil={perfil} />
               : b === 'regresar' ? <BotonRegresarInventario key={b} perfil={perfil} />
                 : b === 'carga' ? <BotonImportarAronium key={b} perfil={perfil} />
-                  : <BotonResolverProblemas key={b} perfil={perfil} />)}
+                  : b === 'hoja' ? <BotonHojaCategoria key={b} perfil={perfil} />
+                    : <BotonResolverProblemas key={b} perfil={perfil} />)}
         </div>
       </div>
       {opciones.length > 1 && (
