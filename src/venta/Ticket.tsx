@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
@@ -22,6 +22,22 @@ const ETIQUETA_PAGO: Record<MetodoBase, string> = {
   deposito_apartado: 'DEPOSITO DE APARTADO'
 };
 const etiquetaPago = (m: string) => (ETIQUETA_PAGO as Record<string, string>)[m] ?? nombreMetodo(m).toUpperCase();
+
+/**
+ * Una pieza en dos columnas: a la izquierda el nombre (baja de renglón si es
+ * largo), "1 PZ x …" y la nota del descuento; a la derecha el importe, en una
+ * columna que nunca se encoge. El nombre nunca se mete donde van los precios.
+ */
+export function PiezaTicket({ nombre, cantidad, importe, nota }: { nombre: ReactNode; cantidad: string; importe: string; nota?: string }) {
+  return (
+    <div className="t-art t-pieza">
+      <div className="t-pieza-nombre">{nombre}</div>
+      <div className="t-pieza-cantidad">{cantidad}</div>
+      <div className="t-pieza-importe">{importe}</div>
+      {nota && <div className="t-pieza-nota">{nota}</div>}
+    </div>
+  );
+}
 
 /** Renglón con texto a la izquierda e importe cargado a la derecha. */
 export function Fila({ izq, der, fuerte }: { izq: string; der: string; fuerte?: boolean }) {
@@ -92,7 +108,10 @@ export function EncabezadoTienda() {
       <img src="./isotipo-ticket.png" alt="MW Joyería" className="t-imagotipo" />
       <div className="t-tienda">{TIENDA.nombre}</div>
       {TIENDA.lineasEncabezado.map(l => (
-        <div key={l}>{l}</div>
+        // El correo: un poco más chico y, si no cabe, baja de renglón después de la "@" (no a media palabra).
+        l.includes('@')
+          ? <div key={l} className="t-correo">{l.slice(0, l.indexOf('@') + 1)}<wbr />{l.slice(l.indexOf('@') + 1)}</div>
+          : <div key={l}>{l}</div>
       ))}
     </div>
   );
@@ -125,11 +144,8 @@ export function Ticket({ venta: v, ancho = 80, onVerCertificado }: {
       {v.cliente.codigoTarjeta && <div><span className="t-fuerte">Código:</span> {v.cliente.codigoTarjeta}</div>}
       <div className="t-linea" />
       {normales.map((l, i) => (
-        <div key={i} className="t-art">
-          <div><RenglonPieza l={l} /></div>
-          <Fila izq={renglonCantidad(l)} der={MXN.format(l.importe)} />
-          {l.descuentoManual && <div>{textoDescuentoManual(l)} · {l.descuentoManual.motivo}</div>}
-        </div>
+        <PiezaTicket key={i} nombre={<RenglonPieza l={l} />} cantidad={renglonCantidad(l)} importe={MXN.format(l.importe)}
+          nota={l.descuentoManual ? `${textoDescuentoManual(l)} · ${l.descuentoManual.motivo}` : undefined} />
       ))}
       {garantias.length > 0 && (
         <>
@@ -145,10 +161,8 @@ export function Ticket({ venta: v, ancho = 80, onVerCertificado }: {
           <div className="t-linea" />
           <div className="t-centro t-fuerte">CAMBIO FISICO</div>
           {alfabetico(v.cambioFisico.piezas).map((p, i) => (
-            <div key={i} className="t-art">
-              <div>{renglonPieza({ categoria: p.categoria, colorOro: p.colorOro, nombre: p.nombre, variante: p.variante })}</div>
-              <Fila izq={`1 PZ x ${MXN.format(p.precioEtiqueta)}${p.descuento ? ` (-${p.descuento}%)` : ''}`} der={MXN.format(p.valor)} />
-            </div>
+            <PiezaTicket key={i} nombre={renglonPieza({ categoria: p.categoria, colorOro: p.colorOro, nombre: p.nombre, variante: p.variante })}
+              cantidad={`1 PZ x ${MXN.format(p.precioEtiqueta)}${p.descuento ? ` (-${p.descuento}%)` : ''}`} importe={MXN.format(p.valor)} />
           ))}
           <Fila izq="Total a favor:" der={MXN.format(v.cambioFisico.valor)} fuerte />
         </>

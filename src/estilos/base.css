@@ -458,6 +458,15 @@ textarea {
 /* "(apartado)" al final del renglón de la pieza, más chico. */
 .t-apartado { font-size: 0.75em; text-transform: lowercase; white-space: nowrap; }
 .t-art { margin-bottom: 4px; }
+/* Pieza en dos columnas: nombre / "1 PZ x …" a la izquierda (baja de renglón), importe a la derecha sin encogerse. */
+.t-pieza { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10ch, max-content); column-gap: 8px; align-items: end; }
+.t-pieza-nombre, .t-pieza-cantidad, .t-pieza-nota { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.t-pieza-nombre { grid-row: 1; }
+.t-pieza-cantidad { grid-row: 2; }
+.t-pieza-importe { grid-column: 2; grid-row: 2; text-align: right; white-space: nowrap; }
+.t-pieza-nota { grid-row: 3; }
+.t-correo { font-size: 0.9em; }
+.t58 .t-pieza { grid-template-columns: minmax(0, 1fr) minmax(9ch, max-content); column-gap: 6px; }
 .t-barras { width: 60mm; height: 12mm; display: block; margin: 0 auto 2px; }
 .t-aviso { margin: 0 0 6px; text-align: center; font-size: 12px; }
 /* Papel de 58 mm (unos 48 mm imprimibles) */
