@@ -55,4 +55,12 @@ describe('Depósito de efectivo', () => {
     expect(src).toContain("setExtra('deposito')");
     expect(src).toMatch(/extra === 'deposito'[\s\S]{0,80}<Movimiento[^>]*solo="ingreso"/);
   });
+
+  it('los apartados de la e/l salen abajo del botón "Depósito de efectivo"', () => {
+    const src = readFileSync(new URL('./Vender.tsx', import.meta.url), 'utf8');
+    const iDeposito = src.indexOf('<span>Depósito de efectivo</span>');
+    const iApartados = src.indexOf('<ApartadosDeClienta ');
+    expect(iApartados).toBeGreaterThan(iDeposito);
+    expect(src.indexOf('<ApartadosDeClienta ', iApartados + 1)).toBe(-1);
+  });
 });

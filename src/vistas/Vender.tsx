@@ -467,7 +467,6 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           <div className="panel-venta">
             <MandadosACaja mandados={mandados} onCargar={m => void cargarMandado(m)} onQuitar={m => void quitarMandado(m)} />
             <SelectorCliente cliente={cliente} onCambiar={cambiarCliente} deshabilitado={reasignandoCambio} />
-            {cliente.tipo !== 'publico' && <ApartadosDeClienta nombre={cliente.nombre} grupos={apartadosClienta} carrito={carrito} onAgregar={ls => { setCarrito(cs => [...cs, ...ls]); sonar('aceptado'); }} />}
             {hayApartados && (
               <label className="check se-lleva">
                 <input type="checkbox" checked={seLleva} onChange={e => setSeLleva(e.target.checked)} /> Se lleva las piezas apartadas ahora
@@ -578,6 +577,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                 <Icono d="M3 11v8h18v-8M12 3v10M8 9l4 4 4-4" /> <span>Depósito de efectivo</span>
               </button>
             </div>
+            {/* Apartados de la e/l elegida: abajo de los botones de caja (pedido de Camila 30-dic). */}
+            {cliente.tipo !== 'publico' && <ApartadosDeClienta nombre={cliente.nombre} grupos={apartadosClienta} carrito={carrito} onAgregar={ls => { setCarrito(cs => [...cs, ...ls]); sonar('aceptado'); }} />}
           </div>
         </div>
     </>
