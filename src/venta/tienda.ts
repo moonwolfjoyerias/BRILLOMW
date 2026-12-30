@@ -9,7 +9,7 @@ export const TIENDA = {
     '78000 SAN LUIS POTOSI',
     'RFC: CAJC000413712',
     '4444487767 / 4448100805',
-    'PROYECTOSADMIN@ZAVECDIGITAL.COM'
+    'HOLA@MWJOYERIAYACCESORIOS.COM'
   ],
   avisosGarantia: [
     'Para hacer válida tu garantía, es indispensable presentar tu certificado de garantía y/o una foto de tu ticket de compra.',
