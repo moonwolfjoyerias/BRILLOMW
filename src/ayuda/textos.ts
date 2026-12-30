@@ -126,8 +126,9 @@ export const PANTALLAS: PantallaAyuda[] = [
     id: 'inventario',
     titulo: 'Inventario',
     intro: 'Productos, Stock (existencia) y Vitrinas (dónde está cada pieza en el local). Mover o retirar piezas en Vitrinas no cambia la existencia.',
-    archivos: ['Stock.tsx', 'Vitrinas.tsx'],
+    archivos: ['Stock.tsx', 'Vitrinas.tsx', 'HojaCategoria.tsx'],
     botones: [
+      { boton: 'Hoja por categoría (Excel)', tambien: ['Descargar Excel'], texto: 'Solo Administración. Elige una categoría (o Todas: una hoja por categoría) y descarga un Excel para imprimir y llenar a mano al contar: código de barras, nombre, cantidad del sistema, ¿dónde está? (V1 a V10, MM, Caja) y un cuadrito por talla (gris si ese producto no tiene esa talla), con un renglón de observaciones debajo de cada producto. No cambia nada del inventario; queda en Actividad que se descargó.', quien: { roles: [] } },
       // Stock
       { boton: 'Todo', tambien: ['Poco stock', 'Agotado'], texto: 'Filtra la lista. No cambia nada.' },
       { boton: '+ Entrada de mercancía', tambien: ['+ Entrada', 'Guardar entrada'], texto: 'Suma piezas que llegaron: sube la existencia. Para corregir, haz un ajuste.', quien: { accion: 'moverStock' } },
