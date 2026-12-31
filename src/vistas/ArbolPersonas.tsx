@@ -2,6 +2,11 @@
 // personas del árbol con su cuenta de la página. Cambiar o quitar la cuenta
 // mueve los puntos de diciembre 2026 en adelante, por eso antes de guardar se
 // muestra cuántos se mueven. Nunca borra personas ni junta registros.
+import { AvisoDiferencias } from './IgualarCuentas';
+import { useLiderPorOmision } from '../personas/liderPorOmision';
+import { guardarPersonas } from '../personas/acciones';
+import type { PerfilUsuario } from '../sesion/perfil';
+import { equipoActual } from '../plataforma';
 import { useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { collection, getDocs, query, where } from '../datos/firestore';
@@ -86,8 +91,22 @@ export function useCuentasPagina(): { estado: 'cargando' | 'error' } | { estado:
   return { estado: 'listo', cuentas };
 }
 
-export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miembros: Miembro[]; guardar: Guardar; abrirBorrar?: boolean }) {
+/** "Cambiar líder" en el árbol → la cuenta ligada toma la misma líder (personas.liderId). Regresa texto extra para el aviso. */
+async function cuentaSigueAlArbol(r: ResumenLider, perfil: PerfilUsuario): Promise<string> {
+  const cuentaId = String(r.persona.portalPersonaId ?? '');
+  if (!cuentaId) return '';
+  const liderCuenta = r.cuentaNueva?.id ?? (r.nueva?.portalPersonaId ? String(r.nueva.portalPersonaId) : null);
+  if (r.nueva && !liderCuenta) return ' Su nueva líder no tiene cuenta: la líder de su cuenta no cambió.';
+  const err = await guardarPersonas(db, {
+    personas: [{ id: cuentaId, aplicar: c => ({ ...c, liderId: liderCuenta }) }],
+    actividad: [{ modulo: 'emprendedoras', accion: 'cambiar_lider', descripcion: `${r.persona.fullName}: líder de su cuenta → ${r.nueva?.fullName ?? 'sin líder (líder por omisión)'} (desde Personas del árbol)` }]
+  }, perfil, equipoActual());
+  return err ? ` Pero no se pudo cambiar la líder de su cuenta: ${err}` : ' Su cuenta también quedó con esa líder.';
+}
+
+export function PersonasArbol({ miembros, guardar, abrirBorrar = false, perfil }: { miembros: Miembro[]; guardar: Guardar; abrirBorrar?: boolean; perfil?: PerfilUsuario }) {
   const personas = useCuentasPagina();
+  const liderPorOmision = useLiderPorOmision(db) ?? null;
   const [borrar, setBorrar] = useState(abrirBorrar);
   const [filtro, setFiltro] = useState<FiltroPersonas>('todas');
   const [busca, setBusca] = useState('');
@@ -101,6 +120,7 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miem
   const cuentas = useMemo(() => (personas.estado === 'listo' ? personas.cuentas : new Map<string, CuentaPagina>()), [personas]);
   // Sin las personas ligadas a una cuenta dada de baja (solo en la lista; el árbol y sus puntos no cambian).
   const filas = useMemo(() => filasPersonasArbol(miembros, cuentas).filter(f => !f.cuenta || f.cuenta.activa), [miembros, cuentas]);
+  const paraIgualar = useMemo(() => [...cuentas.values()].map(c => ({ id: c.id, nombre: c.nombre, liderId: c.liderId ?? null, estado: c.activa ? 'activa' : 'baja' })), [cuentas]);
 
   if (personas.estado === 'cargando') return <p className="muted">Cargando las cuentas de la página…</p>;
   if (personas.estado === 'error') return <p className="error">No se pudieron leer las cuentas de la página.</p>;
@@ -173,7 +193,9 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miem
       const err = await guardar(g.cambiar, 'arbol', g.accion, g.descripcion);
       if (err) return err;
       setPendienteLider(null);
-      setAviso(`Listo: ${textosCambioLider(r).pasa.replace('pasará de', 'pasó de')}`);
+      // La cuenta ligada toma la misma líder (manda la cuenta: así no se vuelven a separar).
+      const extra = perfil ? await cuentaSigueAlArbol(r, perfil) : '';
+      setAviso(`Listo: ${textosCambioLider(r).pasa.replace('pasará de', 'pasó de')}${extra}`);
       return null;
     });
   };
@@ -194,7 +216,8 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false }: { miem
         <div><dt>Sin cuenta</dt><dd className="texto-peligro">{n(c.sinCuenta)}</dd></div>
         <div><dt>Nombre distinto</dt><dd className="texto-alerta">{n(c.nombreDistinto)}</dd></div>
       </dl>
-      <FueraDelArbol miembros={miembros} cuentas={cuentas} guardar={guardar} onAviso={setAviso} />
+      {perfil && <AvisoDiferencias miembros={miembros} personas={paraIgualar} liderPorOmisionId={liderPorOmision} perfil={perfil} />}
+      <FueraDelArbol miembros={miembros} cuentas={cuentas} guardar={guardar} onAviso={setAviso} liderPorOmision={liderPorOmision} />
       {c.sinCuenta > 0 && (
         <div className="acciones izquierda">
           <button className="btn peligro" onClick={() => { setError(null); setAviso(null); setBorrar(true); }}>Borrar personas sin cuenta</button>
@@ -582,17 +605,18 @@ function FilaBorrar({ f, marcada, alternar, deshabilitada }: { f: FilaSinCuenta;
  * inscripción aprobada antes de este cambio, o desde la página): se agregan
  * debajo de su líder y ligadas a su cuenta, y se recalculan sus puntos.
  */
-function FueraDelArbol({ miembros, cuentas, guardar, onAviso }: { miembros: Miembro[]; cuentas: Map<string, CuentaPagina>; guardar: Guardar; onAviso: (m: string | null) => void }) {
+function FueraDelArbol({ miembros, cuentas, guardar, onAviso, liderPorOmision = null }: { miembros: Miembro[]; cuentas: Map<string, CuentaPagina>; guardar: Guardar; onAviso: (m: string | null) => void; liderPorOmision?: string | null }) {
   const fuera = useMemo(() => cuentasFueraDelArbol(miembros, cuentas), [miembros, cuentas]);
   const [abierta, setAbierta] = useState(false);
   const { enviando, error, enviar } = useEnvio();
   if (!fuera.length) return null;
+  const omision = liderPorOmision ? miembros.find(m => m.portalPersonaId === liderPorOmision) ?? null : null;
   const liderDe = (cta: CuentaPagina) => (cta.liderId ? miembros.find(m => m.portalPersonaId === cta.liderId) ?? null : null);
   const agregar = (cta: CuentaPagina) =>
     enviar(async () => {
       let texto = '';
       const err = await guardar(l => {
-        const a = agregarCuentaAlArbol(l, { id: cta.id, nombre: cta.nombre, usuario: cta.usuario, liderPersonaId: cta.liderId ?? null, fecha: new Date().toISOString() });
+        const a = agregarCuentaAlArbol(l, { id: cta.id, nombre: cta.nombre, usuario: cta.usuario, liderPersonaId: cta.liderId ?? null, fecha: new Date().toISOString() }, liderPorOmision);
         texto = a.lider ? `debajo de ${a.lider.fullName}` : 'sin líder (muévela con "Cambiar líder")';
         return null;
       }, 'arbol', 'registrar_persona', () => `Árbol: se agregó a ${cta.nombre} (${cta.usuario || 'sin usuario'}) ${texto}, ligada a su cuenta`);
@@ -618,7 +642,7 @@ function FueraDelArbol({ miembros, cuentas, guardar, onAviso }: { miembros: Miem
               <li key={cta.id} className="linea">
                 <div>
                   <strong>{cta.nombre}</strong> <span className="muted small">{cta.usuario || 'sin usuario'}</span>
-                  <span className="muted small bloque">{lider ? `Su líder en el árbol: ${lider.fullName}` : cta.liderId ? 'Su líder todavía no está en el árbol: quedará sin líder' : 'Sin líder asignada'}</span>
+                  <span className="muted small bloque">{lider ? `Su líder en el árbol: ${lider.fullName}` : omision && cta.id !== liderPorOmision ? `${cta.liderId ? 'Su líder todavía no está en el árbol' : 'Sin líder asignada'}: quedará con ${omision.fullName} (líder por omisión)` : cta.liderId ? 'Su líder todavía no está en el árbol: quedará sin líder' : 'Sin líder asignada'}</span>
                 </div>
                 <button className="btn" disabled={enviando} onClick={() => agregar(cta)}>Agregar al árbol</button>
               </li>

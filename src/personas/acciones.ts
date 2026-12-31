@@ -3,6 +3,8 @@
 // que cambian, su acceso `users/{uid}` al día (como hace la página), sus
 // apartados si cambia su etiqueta, el registro en Actividad (módulo
 // personas) y los avisos.
+import { seguirCuentasEnArbol } from '../arbol/igualarGuardar';
+import type { Conexiones } from '../arbol/fuente';
 import { FirebaseError } from 'firebase/app';
 import { collection, doc, getDocs, onSnapshot, runTransaction, type Firestore, type Transaction } from '../datos/firestore';
 import { normalTelefono, problemaTelefono } from './telefono';
@@ -63,8 +65,10 @@ export interface CambioPersonas {
 }
 
 /** Aplica el cambio sobre la versión actual del servidor y regresa un error en texto, o null. */
-export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, perfil: PerfilUsuario, equipo: string): Promise<string | null> {
+export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, perfil: PerfilUsuario, equipo: string, opciones: { conexiones?: Conexiones } = {}): Promise<string | null> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sin conexión a internet. Para guardar se necesita conexión.';
+  // Cuentas cuya líder cambió: su persona del árbol del Plan MW la sigue (manda la cuenta).
+  let cambiosLider: { personaId: string; liderId: string | null }[] = [];
   try {
     await runTransaction(db, async tx => {
       const ahora = new Date();
@@ -88,6 +92,9 @@ export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, per
           if (problema) throw new ErrorPersonas(problema);
         }
       }
+      cambiosLider = nuevos
+        .filter(({ s, nuevo }) => (String(s.data().liderId ?? '') || null) !== (String(nuevo.liderId ?? '') || null))
+        .map(({ s, nuevo }) => ({ personaId: s.id, liderId: String(nuevo.liderId ?? '') || null }));
       nuevos.forEach(({ s, nuevo }) => {
         tx.set(doc(db, 'personas', s.id), nuevo);
         // Su acceso queda al día (nombre, rol, activa), como en la página.
@@ -126,10 +133,13 @@ export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, per
         tx.set(doc(db, 'notificaciones', n.id), n);
       });
     });
-    return null;
   } catch (e) {
     return mensajeError(e);
   }
+  // En la misma acción: el árbol queda igual a la cuenta. Solo avisa si no se pudo escribir
+  // (lo que no se puede mover queda en "Ver diferencias con las cuentas").
+  const aviso = await seguirCuentasEnArbol(db, cambiosLider, perfil, equipo, opciones.conexiones);
+  return aviso && aviso.startsWith('Se guardó la cuenta, pero') ? aviso : null;
 }
 
 async function leerVentanas(tx: Transaction, db: Firestore, ids: string[]): Promise<Ventana[]> {

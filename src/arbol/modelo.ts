@@ -995,19 +995,23 @@ export function buscarPersonaEnArbol(miembros: Miembro[], persona: { id?: string
  * o aprobada desde la página): se agrega debajo de la persona del árbol
  * ligada a su líder de la página y queda ligada a su cuenta, para que sus
  * compras le den puntos. Si ya estaba (vínculo, membresía o nombre), solo se
- * liga. Si su líder no está en el árbol, queda sin líder y Administración la
- * puede mover con "Cambiar líder". El número de ticket queda pendiente.
+ * liga. Si su líder no está en el árbol (o no tiene), queda debajo de la
+ * líder por omisión (si se da). El número de ticket queda pendiente.
  */
 export function agregarCuentaAlArbol(
   miembros: Miembro[],
-  cuenta: { id: string; nombre: string; usuario: string; liderPersonaId?: string | null; fecha: string }
+  cuenta: { id: string; nombre: string; usuario: string; liderPersonaId?: string | null; fecha: string },
+  /** Cuenta de la líder por omisión: si su líder no está en el árbol (o no tiene), queda debajo de ella. */
+  liderPorOmisionId: string | null = null
 ): { miembro: Miembro; nuevo: boolean; lider: Miembro | null } {
   const ya = buscarPersonaEnArbol(miembros, { id: cuenta.id, usuario: cuenta.usuario, nombre: cuenta.nombre });
   if (ya) {
     vincularPersona(miembros, cuenta.id, ya.miembro.id);
     return { miembro: ya.miembro, nuevo: false, lider: miembros.find(m => m.id === ya.miembro.leaderId) ?? null };
   }
-  const lider = cuenta.liderPersonaId ? miembros.find(m => m.portalPersonaId === cuenta.liderPersonaId) ?? null : null;
+  const deCuenta = cuenta.liderPersonaId ? miembros.find(m => m.portalPersonaId === cuenta.liderPersonaId) ?? null : null;
+  const porOmision = liderPorOmisionId && liderPorOmisionId !== cuenta.id ? miembros.find(m => m.portalPersonaId === liderPorOmisionId) ?? null : null;
+  const lider = deCuenta ?? porOmision;
   const m: Miembro = {
     id: nuevoId(),
     fullName: cuenta.nombre.trim(),

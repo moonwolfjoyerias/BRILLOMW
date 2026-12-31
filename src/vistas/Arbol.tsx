@@ -144,7 +144,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} guardar={guardar} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
-      {pestana === 'personas' && <><PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} /><RecalcularResumenes perfil={perfil} miembros={miembros} /></>}
+      {pestana === 'personas' && <><PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} perfil={perfil} /><RecalcularResumenes perfil={perfil} miembros={miembros} /></>}
 
       {ventana?.tipo === 'lineas' && <ResumenLineas miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
       {ventana?.tipo === 'comisiones' && <ComisionesLider miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} />}
