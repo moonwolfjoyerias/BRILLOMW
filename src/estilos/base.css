@@ -3161,3 +3161,5 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .correccion-acciones .campo-en-linea input { width: 70px; }
 .correccion-acciones .motivo { flex: 1 1 220px; }
 .correccion-acciones .btn { min-height: 44px; }
+/* Folio de venta que abre su ticket (Concesiones). */
+.btn-texto.folio-venta { color: var(--mw-purple, #5E1A8A); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; min-height: 32px; }

@@ -1,6 +1,7 @@
 // Lo que se hace sobre ventas ya cobradas y sobre los cambios físicos
 // abiertos. Cada acción es UNA transacción con su registro en Actividad.
-import { devolverTarjetasTx, leerTarjetasTx, usoDeTarjetas } from '../tarjetas/acciones';
+import { anotarMovTarjeta, devolverTarjetasTx, leerTarjetasTx, usoDeTarjetas } from '../tarjetas/acciones';
+import { codigoBonito, COL_TARJETAS } from '../tarjetas/modelo';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx } from '../pagina/resumenCatalogo';
 import { anotarMovimiento } from '../stock/acciones';
@@ -198,6 +199,17 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     const pedidoSnap = pedidoRef ? await tx.get(pedidoRef) : null;
     const usoTarj = usoDeTarjetas(v.pagos);
     const saldosTarj = await leerTarjetasTx(tx, db, [...usoTarj.keys()]);
+    // Tarjetas de regalo vendidas en este ticket: se desactivan, si no se han usado.
+    const vendidasTarj: { c: string; monto: number }[] = [];
+    for (const c of v.tarjetasVendidas ?? []) {
+      const t = await tx.get(doc(db, COL_TARJETAS, c));
+      if (!t.exists()) continue;
+      const d = t.data();
+      if (Math.round((Number(d.saldo) || 0) * 100) < Math.round((Number(d.saldoInicial) || 0) * 100)) {
+        throw new ErrorAccion(`La tarjeta de regalo ${codigoBonito(c)} ya se usó (le quedan $${(Number(d.saldo) || 0).toFixed(2)} de $${(Number(d.saldoInicial) || 0).toFixed(2)}); no se puede cancelar este ticket.`);
+      }
+      vendidasTarj.push({ c, monto: Number(d.saldo) || 0 });
+    }
 
     // Existencias: lo vendido regresa; si las piezas del cambio ya se habían
     // regresado al inventario, salen otra vez (el cambio vuelve a quedar abierto).
@@ -265,7 +277,7 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     if (saldoRef && v.saldoAFavor) {
       const antes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
       const despues = r2(antes + v.saldoAFavor.usado - v.saldoAFavor.guardado);
-      if (despues < 0) throw new ErrorAccion('Ya usó el saldo a favor que le dejó esta venta; no se puede cancelar.');
+      if (despues < 0) throw new ErrorAccion(v.depositoSaldo ? `Ya usó el saldo que depositó en este ticket (hoy tiene $${antes.toFixed(2)} y el depósito fue de $${v.depositoSaldo.toFixed(2)}); no se puede cancelar.` : 'Ya usó el saldo a favor que le dejó esta venta; no se puede cancelar.');
       tx.set(saldoRef, { saldo: despues, actualizadoEn: new Date().toISOString() }, { merge: true });
       tx.set(doc(db, COL_SALDO_MOVIMIENTOS, `${folio}__cancelacion`), { personaId, tipo: 'cancelacion', monto: r2(v.saldoAFavor.usado - v.saldoAFavor.guardado), folio, fecha: new Date().toISOString(), por: perfil.nombre });
     }
@@ -295,6 +307,10 @@ export async function cancelarVenta(db: Firestore, folio: string, motivo: string
     comisiones.guardar();
     tx.update(ref, { estado: 'cancelada', cancelada: { por: perfil.nombre, en: ahora, motivo: motivo.trim() }, comisionesVenta: comisiones.comisiones });
     devolverTarjetasTx(tx, db, usoTarj, saldosTarj, folio, perfil.nombre, ahora);
+    for (const { c, monto } of vendidasTarj) {
+      tx.update(doc(db, COL_TARJETAS, c), { activa: false, saldo: 0, actualizadoEn: ahora });
+      anotarMovTarjeta(tx, db, { codigo: c, tipo: 'ajuste', monto: -monto, folio, nota: `Ticket ${folio} cancelado: la tarjeta se desactivó`, fecha: ahora, por: perfil.nombre }, `cancelacion__${folio}`);
+    }
     if (pedidoRef && pedidoSnap?.exists()) {
       const hist = (pedidoSnap.data().historial as unknown[]) ?? [];
       tx.update(pedidoRef, { estado: 'cancelado', actualizadoEn: ahora, historial: [...hist, { estado: 'cancelado', por: perfil.nombre, rol: perfil.rol, en: ahora, nota: `Venta ${folio} cancelada: ${motivo.trim()}` }] });

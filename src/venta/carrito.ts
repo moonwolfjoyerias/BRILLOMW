@@ -88,7 +88,17 @@ export interface LineaCarrito {
    * null = no se encontró el producto. No se guarda ni cambia totales.
    */
   etiquetaOriginal?: number | null;
+  /**
+   * Renglón sin producto que se cobra solo en su ticket: depósito de saldo a
+   * favor o venta de una tarjeta de regalo (ver venta/ventaEspecial.ts).
+   */
+  especial?: LineaEspecial;
 }
+
+/** Depósito de saldo a favor o tarjeta de regalo vendida en la caja. */
+export type LineaEspecial =
+  | { tipo: 'deposito_saldo' }
+  | { tipo: 'tarjeta_regalo'; para: string; venceEl: string | null; codigo?: string };
 
 /** Datos de la pieza apartada que se cobra en caja. */
 export interface LineaApartado {

@@ -27,7 +27,7 @@ describe('ticket: correo y columnas', () => {
     expect(html).toContain('<div class="t-correo">HOLA@<wbr/>MWJOYERIAYACCESORIOS.COM</div>');
     expect(html.replace(/<wbr\/>/g, '')).toContain('HOLA@MWJOYERIAYACCESORIOS.COM');
     expect(html).not.toMatch(/ZAVECDIGITAL/i);
-    expect(html).toContain('4444487767 / 4448100805');
+    expect(html).toContain('6685151408 / 4448100805');
     expect(TIENDA.lineasEncabezado.join(' ')).not.toMatch(/ZAVECDIGITAL/i);
   });
   it('cada pieza es un bloque de dos columnas: nombre y "1 PZ x" a la izquierda, importe a la derecha', () => {
