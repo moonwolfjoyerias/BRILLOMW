@@ -1,6 +1,6 @@
 import { useGaleria, useMiniatura } from '../pagina/fotosProducto';
-import { useEffect, useMemo, useState } from 'react';
-import { Paginas, usePaginas } from './Paginas';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Paginas, SeguirDeslizando, usePaginas } from './Paginas';
 import { puede } from '../sesion/permisos';
 import { useCatalogo } from '../pagina/useCatalogo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -95,6 +95,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
       // "lo más nuevo arriba" se conserva dentro de cada grupo).
       .sort((a, b) => Number(!a.disponible || stockTotal(a) <= 0) - Number(!b.disponible || stockTotal(b) <= 0));
   }, [productos, busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas, recientes]);
+  const inicioLista = useRef<HTMLDivElement>(null);
   const pag = usePaginas(filtrados, [busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas].join('|'));
 
   if (catalogo.estado === 'cargando') return <p className="muted">Cargando catálogo…</p>;
@@ -194,6 +195,9 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
           {productos.length === 0 ? 'El catálogo está vacío.' : 'Ningún producto coincide con la búsqueda.'}
         </p>
       ) : (
+        <>
+        {/* Principio de la lista (debajo del buscador y los filtros): aquí lleva "Sigue deslizando". */}
+        <div ref={inicioLista} className="inicio-lista" aria-hidden="true" />
         <ul className="rejilla">
           {pag.visibles.map(p => (
             <li key={p.id}>
@@ -224,7 +228,9 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
             </li>
           ))}
         </ul>
+        </>
       )}
+      {filtrados.length > 0 && <SeguirDeslizando p={pag} inicio={inicioLista} />}
       {filtrados.length > 0 && <Paginas p={pag} />}
 
       {abierto && (

@@ -3163,3 +3163,15 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
 .correccion-acciones .btn { min-height: 44px; }
 /* Folio de venta que abre su ticket (Concesiones). */
 .btn-texto.folio-venta { color: var(--mw-purple, #5E1A8A); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; min-height: 32px; }
+/* Catálogo: "Sigue deslizando" al final de la página (pasa a la siguiente sin dar clic). */
+.inicio-lista { scroll-margin-top: calc(var(--barra-alto, 57px) + 12px + env(safe-area-inset-top, 0px)); height: 0; }
+.seguir-deslizando { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 20px auto 4px; padding: 14px 16px; max-width: 420px; text-align: center; color: var(--mw-purple, #5E1A8A); font-size: .95rem; }
+.seguir-deslizando.fin { color: var(--muted, #6b6475); font-size: .9rem; }
+.seguir-flecha { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--mw-lilac, #B597E5); animation: seguir-rebote 1.6s ease-in-out infinite; }
+.seguir-barra { display: block; width: min(220px, 70%); height: 4px; border-radius: 4px; background: var(--mw-lilac-soft, #efe7fb); overflow: hidden; }
+.seguir-barra > span { display: block; height: 100%; background: var(--mw-purple, #5E1A8A); transform-origin: left center; transition: transform 120ms ease-out; }
+@keyframes seguir-rebote { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .seguir-flecha { animation: none; }
+  .seguir-barra > span { transition: none; }
+}
