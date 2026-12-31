@@ -1,6 +1,6 @@
 import { useGaleria, useMiniatura } from '../pagina/fotosProducto';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Paginas, SeguirDeslizando, usePaginas } from './Paginas';
+import { PaginasDeslizables, SeguirDeslizando, usePaginas } from './Paginas';
 import { puede } from '../sesion/permisos';
 import { useCatalogo } from '../pagina/useCatalogo';
 import type { PerfilUsuario } from '../sesion/perfil';
@@ -96,7 +96,8 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
       .sort((a, b) => Number(!a.disponible || stockTotal(a) <= 0) - Number(!b.disponible || stockTotal(b) <= 0));
   }, [productos, busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas, recientes]);
   const inicioLista = useRef<HTMLDivElement>(null);
-  const pag = usePaginas(filtrados, [busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas].join('|'));
+  // Recuerda la página (misma sesión) si se regresa con los mismos filtros.
+  const pag = usePaginas(filtrados, [busqueda, material, categoria, soloConExistencias, seleccionando, soloNoPublicadas].join('|'), undefined, { memoria: 'brillo.catalogo.pagina' });
 
   if (catalogo.estado === 'cargando') return <p className="muted">Cargando catálogo…</p>;
   if (catalogo.estado === 'error') return <p className="error">{catalogo.mensaje}</p>;
@@ -231,7 +232,7 @@ export function Catalogo({ perfil }: { perfil: PerfilUsuario }) {
         </>
       )}
       {filtrados.length > 0 && <SeguirDeslizando p={pag} inicio={inicioLista} />}
-      {filtrados.length > 0 && <Paginas p={pag} />}
+      {filtrados.length > 0 && <PaginasDeslizables p={pag} inicio={inicioLista} />}
 
       {abierto && (
         <Detalle
