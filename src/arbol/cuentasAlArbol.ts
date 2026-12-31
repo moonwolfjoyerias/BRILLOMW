@@ -12,6 +12,7 @@ import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { modificarArbol, SIN_CAMBIOS } from './fuente';
 import { agregarCuentaAlArbol, type Miembro } from './modelo';
+import { leerLiderPorOmision } from '../personas/liderPorOmision';
 
 /** Desde cuándo las cuentas nuevas entran solas al árbol (las de antes se agregan con el botón). */
 export const DESDE_AUTOMATICO = '2026-12-10';
@@ -25,12 +26,12 @@ export interface ResultadoVarias { agregadas: { cuenta: CuentaParaArbol; lider: 
  * que su equipo, su equipo queda debajo de ella). Las que ya estaban (ligadas,
  * o por membresía/nombre) solo se ligan.
  */
-export function agregarVarias(miembros: Miembro[], cuentas: CuentaParaArbol[], fecha: string): ResultadoVarias {
+export function agregarVarias(miembros: Miembro[], cuentas: CuentaParaArbol[], fecha: string, liderPorOmisionId: string | null = null): ResultadoVarias {
   const r: ResultadoVarias = { agregadas: [], ligadas: [] };
   for (const c of cuentas) {
     const yaLigada = miembros.some(m => m.portalPersonaId === c.id);
     if (yaLigada) continue;
-    const a = agregarCuentaAlArbol(miembros, { ...c, fecha });
+    const a = agregarCuentaAlArbol(miembros, { ...c, fecha }, liderPorOmisionId);
     if (a.nuevo) r.agregadas.push({ cuenta: c, lider: a.lider });
     else r.ligadas.push(c);
   }
@@ -72,10 +73,12 @@ export async function ponerCuentasEnArbol(
   motivo: string
 ): Promise<{ ok: true; resultado: ResultadoVarias; texto: string } | { ok: false; error: string }> {
   let resultado: ResultadoVarias = { agregadas: [], ligadas: [] };
+  // Si su líder no está en el árbol (o no tiene), queda debajo de la líder por omisión.
+  const porOmision = await leerLiderPorOmision(db);
   try {
     await modificarArbol(lista => {
       const porPoner = typeof cuentas === 'function' ? cuentas(lista) : cuentas;
-      resultado = agregarVarias(lista, porPoner, new Date().toISOString());
+      resultado = agregarVarias(lista, porPoner, new Date().toISOString(), porOmision);
       return resultado.agregadas.length || resultado.ligadas.length ? null : SIN_CAMBIOS;
     }, { meta: m => { m.lastTreeUpdate = new Date().toISOString(); } });
   } catch (e) {

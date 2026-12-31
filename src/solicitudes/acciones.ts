@@ -2,6 +2,7 @@
 // Aprobar una inscripción crea el acceso real (Firebase Auth) y luego, en
 // UNA transacción: la persona, sus datos de constancia/rifa, su perfil de
 // acceso, la solicitud resuelta, Actividad y el aviso a quien la invitó.
+import { leerLiderPorOmision } from '../personas/liderPorOmision';
 import { problemaTelefono } from '../personas/telefono';
 import { collection, doc, onSnapshot, runTransaction, type Firestore } from '../datos/firestore';
 import { useEffect, useState } from 'react';
@@ -68,12 +69,13 @@ async function agregarAlArbolTrasAprobar(
   equipo: string
 ): Promise<string> {
   let texto = '';
+  const porOmision = await leerLiderPorOmision(db);
   const r = await cambiarArbol(db, l => {
-    const a = agregarCuentaAlArbol(l, { ...cuenta, fecha: new Date().toISOString() });
+    const a = agregarCuentaAlArbol(l, { ...cuenta, fecha: new Date().toISOString() }, porOmision);
     texto = !a.nuevo
       ? `Ya estaba en el árbol (${a.miembro.fullName}): se ligó a su cuenta.`
       : a.lider
-        ? `Se agregó al árbol del Plan MW debajo de ${a.lider.fullName}.`
+        ? `Se agregó al árbol del Plan MW debajo de ${a.lider.fullName}${a.lider.portalPersonaId !== cuenta.liderPersonaId ? ' (líder por omisión)' : ''}.`
         : cuenta.liderPersonaId
           ? 'Se agregó al árbol del Plan MW sin líder: su líder todavía no está en el árbol. Muévela en Plan MW → Árbol → Personas del árbol → Cambiar líder.'
           : 'Se agregó al árbol del Plan MW sin líder (no tiene líder asignada).';
