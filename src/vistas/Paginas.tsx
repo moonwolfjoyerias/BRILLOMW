@@ -5,9 +5,36 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 
 export const POR_PAGINA = 24;
 
-export function usePaginas<T>(lista: T[], firma: string, porPagina = POR_PAGINA) {
-  const [pagina, setPagina] = useState(1);
-  useEffect(() => setPagina(1), [firma]);
+/** Página guardada en sessionStorage con la firma de filtros (solo si es la misma firma). */
+function paginaGuardada(memoria: string | undefined, firma: string): number {
+  if (!memoria) return 1;
+  try {
+    const g = JSON.parse(sessionStorage.getItem(memoria) ?? 'null') as { firma?: string; pagina?: number } | null;
+    return g && g.firma === firma && Number(g.pagina) >= 1 ? Math.floor(Number(g.pagina)) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * `memoria` (opcional, solo el Catálogo): clave de sessionStorage para
+ * recordar la página. Al regresar con los mismos filtros vuelve a esa página;
+ * si cambiaron, a la 1.
+ */
+export function usePaginas<T>(lista: T[], firma: string, porPagina = POR_PAGINA, opciones: { memoria?: string } = {}) {
+  const { memoria } = opciones;
+  const [pagina, setPagina] = useState(() => paginaGuardada(memoria, firma));
+  // Solo cuando la firma CAMBIA (no al abrir): así no se pierde la página recordada.
+  const firmaAntes = useRef(firma);
+  useEffect(() => {
+    if (firmaAntes.current === firma) return;
+    firmaAntes.current = firma;
+    setPagina(1);
+  }, [firma]);
+  useEffect(() => {
+    if (!memoria) return;
+    try { sessionStorage.setItem(memoria, JSON.stringify({ firma, pagina })); } catch { /* sin almacenamiento: no se recuerda */ }
+  }, [memoria, firma, pagina]);
   const total = Math.max(1, Math.ceil(lista.length / porPagina));
   const actual = Math.min(pagina, total);
   return { visibles: lista.slice((actual - 1) * porPagina, actual * porPagina), pagina: actual, total, setPagina, cuantos: lista.length, porPagina };
@@ -129,5 +156,77 @@ export function SeguirDeslizando({ p, inicio }: { p: InfoPaginas; inicio: RefObj
       <span>Sigue deslizando para ver la página {p.pagina + 1} de {p.total}</span>
       <span className="seguir-barra" aria-hidden="true"><span style={{ transform: `scaleX(${progreso})` }} /></span>
     </div>
+  );
+}
+
+/** Ajusta el número escrito a una página que existe (1..total). */
+export const ajustarPagina = (n: number, total: number) => Math.min(Math.max(1, Math.round(Number.isFinite(n) ? n : 1)), Math.max(1, total));
+
+/**
+ * Páginas del Catálogo: todos los números en una tira de círculos que se
+ * desliza (dedo, rueda horizontal o arrastre con el mouse), la actual
+ * resaltada y centrada, Anterior/Siguiente a los lados e "Ir a página".
+ * Cualquier cambio lleva al principio de la lista (`inicio`).
+ */
+export function PaginasDeslizables({ p, inicio }: { p: InfoPaginas & { cuantos: number; porPagina: number }; inicio: RefObject<HTMLElement | null> }) {
+  const tira = useRef<HTMLDivElement>(null);
+  const [escrito, setEscrito] = useState('');
+  const arrastre = useRef({ x: 0, izquierda: 0, movio: false, activo: false });
+  // La actual, centrada en la tira (sin mover la página hacia arriba o abajo).
+  useEffect(() => {
+    const t = tira.current;
+    const el = t?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!t || !el) return;
+    const quieto = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const izquierda = el.offsetLeft - t.clientWidth / 2 + el.offsetWidth / 2;
+    if (typeof t.scrollTo === 'function') t.scrollTo({ left: Math.max(0, izquierda), behavior: quieto ? 'auto' : 'smooth' });
+  }, [p.pagina, p.total]);
+  if (p.total <= 1) return null;
+  const ir = (n: number) => {
+    const destino = ajustarPagina(n, p.total);
+    setEscrito('');
+    if (destino === p.pagina) return;
+    p.setPagina(destino);
+    inicio.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  };
+  const desde = (p.pagina - 1) * p.porPagina + 1;
+  const nums = Array.from({ length: p.total }, (_, i) => i + 1);
+  return (
+    <nav className="paginas paginas-deslizables" aria-label="Páginas">
+      <div className="paginas-fila">
+        <button className="btn mini paso-pagina" disabled={p.pagina === 1} aria-label="Anterior" onClick={() => ir(p.pagina - 1)}><span aria-hidden="true">‹</span><span className="texto-paso">Anterior</span></button>
+        <div
+          ref={tira}
+          className="tira-paginas"
+          onPointerDown={e => { if (e.pointerType === 'mouse') arrastre.current = { x: e.clientX, izquierda: tira.current?.scrollLeft ?? 0, movio: false, activo: true }; }}
+          onPointerMove={e => {
+            const a = arrastre.current;
+            if (!a.activo || !tira.current) return;
+            const dx = e.clientX - a.x;
+            if (Math.abs(dx) > 5) a.movio = true;
+            tira.current.scrollLeft = a.izquierda - dx;
+          }}
+          onPointerUp={() => { arrastre.current.activo = false; }}
+          onPointerLeave={() => { arrastre.current.activo = false; }}
+          onClickCapture={e => { if (arrastre.current.movio) { e.stopPropagation(); e.preventDefault(); arrastre.current.movio = false; } }}
+        >
+          {nums.map(n => (
+            <button key={n} type="button" className="circulo-pagina" aria-current={n === p.pagina ? 'page' : undefined} aria-label={`Página ${n}`} onClick={() => ir(n)}>
+              <span>{n}</span>
+            </button>
+          ))}
+        </div>
+        <button className="btn mini paso-pagina" disabled={p.pagina === p.total} aria-label="Siguiente" onClick={() => ir(p.pagina + 1)}><span className="texto-paso">Siguiente</span><span aria-hidden="true">›</span></button>
+      </div>
+      <div className="paginas-fila segunda">
+        <span className="muted small">{desde}–{Math.min(p.cuantos, p.pagina * p.porPagina)} de {p.cuantos.toLocaleString('es-MX')} · página {p.pagina} de {p.total}</span>
+        <form className="ir-a-pagina" onSubmit={e => { e.preventDefault(); if (escrito.trim()) ir(Number(escrito)); }}>
+          <label><span className="small">Ir a página</span>
+            <input type="number" inputMode="numeric" min={1} max={p.total} value={escrito} onChange={e => setEscrito(e.target.value)} placeholder={String(p.pagina)} aria-label="Ir a página" />
+          </label>
+          <button type="submit" className="btn mini" disabled={!escrito.trim()}>Ir</button>
+        </form>
+      </div>
+    </nav>
   );
 }
