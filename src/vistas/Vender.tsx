@@ -89,6 +89,7 @@ import { metodosCapturables } from '../pagos/tipos';
 import { METODO_CONCESION, puedeUsarConcesion } from '../concesiones/modelo';
 import { Concesiones } from './Concesiones';
 import { SaldoAFavorModal } from './SaldoAFavor';
+import { BotonesVentaEspecial, VentaEspecialModal } from './VentaEspecial';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const dinero = (n: number) => MXN.format(n);
@@ -180,6 +181,8 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null);
   const [pospuestos, setPospuestos] = useState<Set<string>>(new Set());
   const [ticketPagina, setTicketPagina] = useState<VentaRegistrada | null>(null);
+  // Depósito de saldo a favor o venta de tarjeta de regalo (su propio ticket).
+  const [especial, setEspecial] = useState<'deposito' | 'tarjeta' | null>(null);
   const pagoActual = pagosPagina.find(p => p.id === pagoAbierto) ?? null;
   // En cuanto llega uno, se abre solo (salvo que el cajero lo haya dejado para después).
   useEffect(() => {
@@ -568,6 +571,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
                   <Icono d="M12 3v18M17 7H9.5a3 3 0 000 6h5a3 3 0 010 6H6" /> <span>Saldo a favor</span>{saldo > 0 ? <small>{dinero(saldo)}</small> : null}
                 </button>
               )}
+              <BotonesVentaEspecial rol={perfil.rol} cliente={cliente} onElegir={setEspecial} />
               <button className="btn-mosaico" disabled={!hayVenta} onClick={() => setParaImprimir(<TicketPresupuesto promos={promos} cliente={cliente} carrito={carrito} cambio={cambio?.piezas ?? []} saldo={saldo} ancho={anchoGuardado()} />)}>
                 <Icono d="M7 3h10v18l-2-1-2 1-2-1-2 1-2-1zM10 8h4M10 12h4" /> <span>Ticket falso</span>
               </button>
@@ -746,6 +750,19 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
           onListo={v => { setPagoAbierto(null); setTicketPagina(v); }}
         />
       )}
+      {especial && cajaAbierta && (
+        <VentaEspecialModal
+          tipo={especial}
+          caja={caja}
+          hoy={hoy}
+          cliente={cliente}
+          saldo={cliente.tipo !== 'publico' ? saldo : 0}
+          perfil={perfil}
+          onCerrar={() => setEspecial(null)}
+          // Ticket aparte: la venta que se estaba armando sigue igual.
+          onListo={v => { setEspecial(null); setTicketPagina(v); }}
+        />
+      )}
       {ticketPagina && <VentaTerminada venta={ticketPagina} perfil={perfil} textoListo="Listo" onNueva={() => setTicketPagina(null)} />}
       {extra === 'cambio' && (
         <CambioFisicoModal
@@ -768,7 +785,7 @@ export function Vender({ perfil, onVerDocumentos }: { perfil: PerfilUsuario; /**
       {extra === 'deposito' && !pideRetiro && (
         <Movimiento caja={caja} fecha={hoy} perfil={perfil} solo="ingreso" onCerrar={() => setExtra(null)} onListo={m => { setExtra(null); setAviso(m); }} />
       )}
-      {pideRetiro && !ticket && (
+      {pideRetiro && !ticket && !ticketPagina && !especial && (
         <Movimiento
           key={`retiro-${Math.round(efectivoEsperado)}`}
           caja={caja}

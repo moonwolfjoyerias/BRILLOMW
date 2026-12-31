@@ -3,6 +3,7 @@
 import { nombreMetodo } from './carrito';
 import { esDeApartado, fechaTicket, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import type { VentaRegistrada } from './registrarVenta';
+import { codigoBonito, enlaceTarjeta } from '../tarjetas/modelo';
 
 const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 const $ = (n: number) => MXN.format(n);
@@ -34,6 +35,7 @@ export function textoTicketWhatsapp(v: VentaRegistrada): string {
   for (const p of v.pagos) l.push(`${nombreMetodo(p.metodo)}: ${$(p.monto)}`);
   if (v.cambio > 0) { l.push(`Recibido: ${$(v.recibido)}`); l.push(`Cambio: ${$(v.cambio)}`); }
   if (v.saldoAFavor) l.push(`Tu saldo a favor: ${$(v.saldoAFavor.saldoFinal)}`);
+  for (const c of v.tarjetasVendidas ?? []) l.push(`Tarjeta de regalo ${codigoBonito(c)}: ${enlaceTarjeta(c)}`);
   if (ahorro > 0) l.push(`*Ahorraste: ${$(ahorro)}*`);
   l.push('');
   l.push('Conserva este mensaje como comprobante. ¡Te esperamos pronto!');

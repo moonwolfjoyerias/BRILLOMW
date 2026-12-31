@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '../firebase';
 import type { PerfilUsuario } from '../sesion/perfil';
+import { FolioVenta } from './FolioVenta';
 import { leerMonto, type IdCaja } from '../caja/turno';
 import { pideReferencia, tiposPago } from '../pagos/tipos';
 import { usePersonas } from '../pagina/persona';
@@ -106,7 +107,7 @@ export function Concesiones({ perfil, caja, fechaDia, cajaAbierta }: { perfil: P
                           <tr key={c.id}>
                             <td className="small">{c.id}</td>
                             <td>{fecha(c.fecha)}</td>
-                            <td className="small">{c.folioVenta}<span className="muted small bloque">{c.piezas.length} pieza{c.piezas.length === 1 ? '' : 's'}</span></td>
+                            <td className="small"><FolioVenta folio={c.folioVenta} perfil={perfil} /><span className="muted small bloque">{c.piezas.length} pieza{c.piezas.length === 1 ? '' : 's'}</span></td>
                             <td className="num">{$(c.total)}</td>
                             <td className="num">{$(c.pagado)}<span className="muted small bloque">{c.abonos.length} abono{c.abonos.length === 1 ? '' : 's'}</span></td>
                             <td className="num"><strong>{$(c.saldo)}</strong></td>
@@ -177,7 +178,7 @@ function RegistrarAbono({ c, perfil, caja, fechaDia, onCerrar, onListo }: { c: C
   return (
     <MarcoModal titulo={`Abono de ${c.personaNombre}`} onCerrar={onCerrar} enviando={enviando} onEnviar={guardar}>
       <dl className="totales">
-        <dt>Concesión de la venta</dt><dd>{c.folioVenta} · {fecha(c.fecha)}</dd>
+        <dt>Concesión de la venta</dt><dd><FolioVenta folio={c.folioVenta} perfil={perfil} /> · {fecha(c.fecha)}</dd>
         <dt>Total</dt><dd>{$(c.total)}</dd>
         <dt>Abonado</dt><dd>{$(c.pagado)}</dd>
         <dt className="total">Saldo</dt><dd className="total">{$(c.saldo)}</dd>
@@ -410,7 +411,7 @@ export function FichaConcesiones({ personaId, perfil, nombre = '' }: { personaId
       <ul className="historial">
         {e.concesiones.map(c => (
           <li key={c.id}>
-            <strong>{fecha(c.fecha)} · venta {c.folioVenta}</strong> · total {$(c.total)} · abonado {$(c.pagado)} ·{' '}
+            <strong>{fecha(c.fecha)} · venta <FolioVenta folio={c.folioVenta} perfil={perfil} /></strong> · total {$(c.total)} · abonado {$(c.pagado)} ·{' '}
             {c.estado === 'abierta' ? <strong>saldo {$(c.saldo)}</strong> : c.estado === 'pagada' ? 'pagada' : c.estado === 'devuelta' ? 'devuelta (regresó todas las piezas)' : `cancelada (${c.motivoCancelacion ?? ''})`}
             <span className="muted small bloque">
               {c.piezas.map(p => p.nombre).join(', ')}

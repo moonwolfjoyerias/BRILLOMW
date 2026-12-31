@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { TIENDA } from './tienda';
 import { certificadosAEntregar } from './cambios';
 import qrcode from 'qrcode-generator';
+import { codigoBonito, enlaceTarjeta, URL_TARJETA } from '../tarjetas/modelo';
 import { alfabetico, esDeApartado, fechaTicket, renglonCantidad, renglonPieza, textoDescuentoManual } from './ticketFormato';
 import { nombreMetodo, type MetodoBase } from './carrito';
 import type { VentaRegistrada } from './registrarVenta';
@@ -193,10 +194,19 @@ export function Ticket({ venta: v, ancho = 80, onVerCertificado }: {
       {v.saldoAFavor && v.saldoAFavor.guardado > 0 && (
         <>
           <div className="t-linea" />
-          <Fila izq="SALDO A FAVOR GUARDADO:" der={MXN.format(v.saldoAFavor.guardado)} fuerte />
+          <Fila izq={v.depositoSaldo ? 'SALDO DEPOSITADO:' : 'SALDO A FAVOR GUARDADO:'} der={MXN.format(v.saldoAFavor.guardado)} fuerte />
         </>
       )}
       {v.saldoAFavor && <Fila izq="Tu saldo a favor:" der={MXN.format(v.saldoAFavor.saldoFinal)} />}
+      {(v.tarjetasVendidas ?? []).map(c => (
+        <div key={c} className="t-tarjeta-vendida">
+          <div className="t-linea" />
+          <div className="t-centro t-fuerte">TARJETA DE REGALO</div>
+          <div className="t-centro t-fuerte">{codigoBonito(c)}</div>
+          <div className="t-centro"><CodigoQR texto={enlaceTarjeta(c)} /></div>
+          <div className="t-chico t-centro">Escanea el código para ver su balance en {URL_TARJETA.replace('https://', '')}</div>
+        </div>
+      ))}
       {v.concesion && v.concesion.monto > 0 && (
         <>
           <div className="t-linea" />

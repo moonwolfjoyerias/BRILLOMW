@@ -2,8 +2,9 @@
 // caja abierta + existencias reales + referencias no usadas → descuenta
 // existencias en `productos` (la colección de la página), asigna folio y
 // guarda la venta. Si algo falla, no se guarda nada.
-import { codigoBonito, COL_TARJETAS, METODO_TARJETA, normalizarTarjeta, problemaTarjeta, type TarjetaRegalo } from '../tarjetas/modelo';
+import { codigoBonito, COL_TARJETAS, nuevoCodigo, METODO_TARJETA, normalizarTarjeta, problemaTarjeta, type TarjetaRegalo } from '../tarjetas/modelo';
 import { anotarMovTarjeta } from '../tarjetas/acciones';
+import { problemaVentaEspecial, textoTarjeta } from './ventaEspecial';
 import { nuevoAviso } from '../pagina/avisos';
 import { avisarCompra } from '../compras/avisoCompra';
 import { escribirEnResumen, partesResumenTx, quitarFantasmasDelResumen } from '../pagina/resumenCatalogo';
@@ -27,6 +28,7 @@ import {
   type LineaCarrito,
   type LineaGarantia,
   type LineaApartado,
+  type LineaEspecial,
   type PagoRegistrado,
   type TipoServicio,
   type Totales
@@ -74,6 +76,8 @@ export interface LineaVendida {
   precioCambiado?: PrecioCambiado;
   /** Pieza de apartado liquidada en esta venta (no cuenta aquí para Plan MW: cuenta su pieza). */
   apartado?: LineaApartado;
+  /** Depósito de saldo a favor o tarjeta de regalo vendida (sin producto ni existencias). */
+  especial?: LineaEspecial;
 }
 
 export interface VentaRegistrada {
@@ -117,6 +121,10 @@ export interface VentaRegistrada {
   apartados?: { ventanaId: string; usuarioNombre: string; piezas: string[]; depositoAplicado: number; depositoACredito: number }[];
   /** Las piezas de apartado se entregaron al cobrar ("Se lleva las piezas ahora"). */
   apartadosEntregados?: boolean;
+  /** Tarjetas de regalo vendidas en este ticket (códigos; la regla del portal lo revisa). */
+  tarjetasVendidas?: string[];
+  /** Depósito de saldo a favor hecho en caja con este ticket. */
+  depositoSaldo?: number;
 }
 
 const pesos = (n: number) => `$${n.toLocaleString('es-MX', Number.isInteger(n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -156,7 +164,8 @@ export function lineasVendidas(carrito: LineaCarrito[], cliente: ClienteVenta, p
       ...(l.noComisionable ? { noComisionable: true } : {}),
       ...(l.descuentoManual && !l.garantia ? { descuentoManual: l.descuentoManual } : {}),
       ...(l.precioCambiado && !l.garantia ? { precioCambiado: l.precioCambiado } : {}),
-      ...(l.apartado ? { apartado: l.apartado } : {})
+      ...(l.apartado ? { apartado: l.apartado } : {}),
+      ...(l.especial ? { especial: l.especial } : {})
     };
   });
 }
@@ -254,6 +263,11 @@ export async function registrarVenta(
   } else if (pagoDeposito > 0) return { ok: false, error: 'El depósito de apartado solo se usa al liquidar piezas de ese apartado.' };
   const lineasGarantia = carrito.filter(l => l.garantia);
   const promos = datos.promociones?.resultado.total ? datos.promociones.resultado : undefined;
+  // Depósito de saldo a favor o tarjeta de regalo: su propio ticket, pagado con dinero.
+  const problemaEspecial = problemaVentaEspecial({ carrito, pagos, cliente, rol: perfil.rol, cambioId: datos.cambioId, excedente, conPromos: !!promos });
+  if (problemaEspecial) return { ok: false, error: problemaEspecial };
+  const especial = carrito.find(l => l.especial)?.especial ?? null;
+  const depositoSaldo = especial?.tipo === 'deposito_saldo' ? Math.round(carrito[0].precioEtiqueta * 100) / 100 : 0;
   const lineas = lineasVendidas(carrito, cliente, promos);
   const totales = calcularTotales(carrito, cliente, promos);
   const turnoId = idTurno(fechaDia, caja);
@@ -327,6 +341,15 @@ export async function registrarVenta(
       }
       const refCreditos = idsVentanas.length ? doc(db, ...DOC_CREDITOS) : null;
       if (refCreditos) await tx.get(refCreditos);
+      // Tarjeta de regalo que se vende: un código que no exista todavía.
+      let codigoNuevo = '';
+      if (especial?.tipo === 'tarjeta_regalo') {
+        for (let i = 0; i < 5 && !codigoNuevo; i++) {
+          const c = nuevoCodigo();
+          if (!(await tx.get(doc(db, COL_TARJETAS, c))).exists()) codigoNuevo = c;
+        }
+        if (!codigoNuevo) throw new ErrorVenta('No se pudo generar el código de la tarjeta. Inténtalo otra vez.');
+      }
 
       // 2) Validaciones con datos del servidor.
       if (promos) {
@@ -379,13 +402,17 @@ export async function registrarVenta(
       const saldoAntes = Number(saldoSnap?.exists() ? saldoSnap.data().saldo : 0) || 0;
       if (Math.round(usoSaldo * 100) > Math.round(saldoAntes * 100)) throw new ErrorVenta('Su saldo a favor cambió mientras cobrabas. Vuelve a abrir el cobro.');
       const aSaldoCambio = Math.round((valorDelCambio - usoCambio) * 100) / 100;
-      const aSaldo = Math.round((aSaldoCambio + excedente) * 100) / 100;
+      const aSaldo = Math.round((aSaldoCambio + excedente + depositoSaldo) * 100) / 100;
       const saldoFinal = Math.round((saldoAntes - usoSaldo + aSaldo) * 100) / 100;
 
       // 3) Escrituras.
       const numero = Number(recibos.exists() ? recibos.data().siguiente : 1) || 1;
       const orden = Number(ordenes.exists() ? ordenes.data().siguiente : 1) || 1;
       const folio = formatoRecibo(fechaDia, numero);
+      // La tarjeta vendida sale en el ticket con su código.
+      const lineasV = codigoNuevo && especial?.tipo === 'tarjeta_regalo'
+        ? lineas.map(l => (l.especial ? { ...l, descripcion: textoTarjeta(codigoNuevo), nombre: textoTarjeta(codigoNuevo), especial: { ...especial, codigo: codigoNuevo } } : l))
+        : lineas;
       const v: VentaRegistrada = {
         id: folio,
         folio,
@@ -395,7 +422,7 @@ export async function registrarVenta(
         fechaDia,
         fechaLocal: new Date().toISOString(),
         cliente,
-        lineas,
+        lineas: lineasV,
         totales,
         pagos,
         recibido: datos.recibido,
@@ -416,7 +443,9 @@ export async function registrarVenta(
             return { ventanaId: id, usuarioNombre: ventanasAntes.get(id)?.usuarioNombre ?? '', piezas: lineasApartado.filter(l => l.apartado!.ventanaId === id).map(l => l.apartado!.piezaId), depositoAplicado: d?.aplicado ?? 0, depositoACredito: d?.aCredito ?? 0 };
           }),
           apartadosEntregados: datos.seLlevaApartados !== false
-        } : {})
+        } : {}),
+        ...(codigoNuevo ? { tarjetasVendidas: [codigoNuevo] } : {}),
+        ...(depositoSaldo > 0 ? { depositoSaldo } : {})
       };
       r.cambios.forEach((variantes, id) => {
         const cambio = { variantes, disponible: variantes.some(x => (Number(x.stock) || 0) > 0) };
@@ -537,6 +566,18 @@ export async function registrarVenta(
         if (usoSaldo > 0) mov('uso', 'uso', usoSaldo);
         if (aSaldoCambio > 0) mov('abono', 'abono', aSaldoCambio, 'cambio_fisico');
         if (excedente > 0) mov('excedente', 'abono', excedente, 'excedente');
+        if (depositoSaldo > 0) mov('deposito', 'abono', depositoSaldo, 'deposito_caja');
+      }
+      // Tarjeta de regalo vendida: se crea aquí mismo, ligada a este ticket
+      // (la regla del portal revisa que el ticket la traiga en tarjetasVendidas).
+      if (codigoNuevo && especial?.tipo === 'tarjeta_regalo') {
+        const monto = carrito[0].precioEtiqueta;
+        tx.set(doc(db, COL_TARJETAS, codigoNuevo), {
+          codigo: codigoNuevo, para: especial.para, personaId: personaId ?? null, saldoInicial: monto, saldo: monto,
+          venceEl: especial.venceEl ?? null, activa: true, folioVenta: folio,
+          creadaEn: v.fechaLocal, creadaPor: perfil.nombre, actualizadoEn: v.fechaLocal
+        });
+        anotarMovTarjeta(tx, db, { codigo: codigoNuevo, tipo: 'carga', monto, folio, nota: `Vendida en caja, ticket ${folio}`, fecha: v.fechaLocal, por: perfil.nombre }, `carga__${folio}`);
       }
       // Un solo cambio por garantía aunque se lleve varias piezas.
       const porFolio = new Map<string, typeof lineasGarantia>();

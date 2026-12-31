@@ -30,6 +30,9 @@ export function soloComentarios(v: VentaRegistrada): string | null {
   if (v.estado !== 'completada') return 'La venta está cancelada.';
   // Liquidó piezas de un apartado: sus renglones y pagos no se editan (solo los comentarios).
   if (v.apartados?.length) return 'Este ticket liquidó piezas de un apartado: solo se pueden editar los comentarios.';
+  // Depósito de saldo a favor o tarjeta de regalo: su renglón y su pago no se cambian (para corregir, se cancela).
+  const esp = v.lineas.find(l => l.especial)?.especial;
+  if (esp) return `Este ticket es ${esp.tipo === 'deposito_saldo' ? 'un depósito de saldo a favor' : 'la venta de una tarjeta de regalo'}: solo se pueden editar los comentarios. Para corregirlo, cancélalo y hazlo de nuevo.`;
   return null;
 }
 
