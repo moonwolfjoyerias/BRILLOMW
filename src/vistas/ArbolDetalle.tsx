@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react';
 import { rangoSiguiente } from '../arbol/planmw';
 import { AccionesModal, MarcoModal } from './Modal';
 import { excelComisiones, excelEquipo } from '../arbol/excel';
+import { BotonPaseRango, RangoConPase } from './PaseRango';
+import type { Guardar } from './ArbolEditar';
+import type { PerfilUsuario } from '../sesion/perfil';
 import {
   comisionesDelMes,
   esMesMensual,
@@ -84,7 +87,7 @@ function LineaAuditoria({ l, i, miembros, mk, topeLinea, mensual = false }: { l:
 }
 
 /** Auditoría de rango en pantalla completa (dentro de Plan MW, con "Regresar"). */
-export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miembro[]; id: string; mk: string; onCerrar: () => void }) {
+export function AuditoriaRango({ miembros, id, mk, onCerrar, perfil, guardar }: { miembros: Miembro[]; id: string; mk: string; onCerrar: () => void; perfil?: PerfilUsuario; guardar?: Guardar }) {
   useEffect(() => { window.scrollTo({ top: 0 }); document.querySelector('.contenido')?.scrollTo({ top: 0 }); }, [id]);
   const lider = miembros.find(m => m.id === id);
   if (!lider) return null;
@@ -104,8 +107,8 @@ export function AuditoriaRango({ miembros, id, mk, onCerrar }: { miembros: Miemb
       </div>
 
       <div className="auditoria-resumen">
-        <div className="auditoria-rango"><span className="muted small">Rango recalificado este mes</span><strong>{info.rango.label}</strong><span className="muted small">{info.mensual ? (info.consolidaEn ? 'alcanza la producción en el mes' : 'no alcanza la producción en el mes') : info.consolidaEn ? `consolida en P${info.consolidaEn}` : 'no consolida'} · histórico: {historico.label}</span></div>
-        <div className="auditoria-rango"><span className="muted small">Comisión de {etiquetaMes(mk)} (neto sin IVA)</span><strong>{mxn(vig.total)}</strong><span className="muted small">Rango vigente: {vig.rangoInfo.rango.label}{vig.esManual ? ' (manual)' : ` (recalificado en ${etiquetaMes(mesAnterior(mk))})`}{vig.sinAcompanamiento ? ` · No hizo acompañamiento: ${vig.sinAcompanamiento.motivo}` : ''}</span></div>
+        <div className="auditoria-rango"><span className="muted small">Rango recalificado este mes</span><strong><RangoConPase info={info} /></strong><span className="muted small">{info.mensual ? (info.consolidaEn ? 'alcanza la producción en el mes' : 'no alcanza la producción en el mes') : info.consolidaEn ? `consolida en P${info.consolidaEn}` : 'no consolida'} · histórico: {historico.label}</span>{info.pase && <span className="small bloque">Calculado: {info.pase.calculado.label} · Pase de {info.pase.por}: {info.pase.motivo}</span>}{perfil && <span className="acciones izquierda sin-margen"><BotonPaseRango miembros={miembros} liderId={id} mk={mk} perfil={perfil} guardar={guardar} /></span>}</div>
+        <div className="auditoria-rango"><span className="muted small">Comisión de {etiquetaMes(mk)} (neto sin IVA)</span><strong>{mxn(vig.total)}</strong><span className="muted small">Rango vigente: <RangoConPase info={vig.rangoInfo} />{vig.esManual ? ' (manual)' : ` (recalificado en ${etiquetaMes(mesAnterior(mk))})`}{vig.sinAcompanamiento ? ` · No hizo acompañamiento: ${vig.sinAcompanamiento.motivo}` : ''}</span></div>
       </div>
 
       {info.mensual ? (
@@ -249,7 +252,7 @@ export function ComisionesLider({ miembros, id, mk, onCerrar }: { miembros: Miem
   return (
     <MarcoModal titulo={`Comisiones de ${d.lider.fullName} — ${etiquetaMes(mk)}`} onCerrar={onCerrar}>
       <div className="arbol-datos">
-        <Dato t="Rango vigente">{d.rangoInfo.rango.label}{d.esManual ? ' (capturado a mano)' : ''}</Dato>
+        <Dato t="Rango vigente"><RangoConPase info={d.rangoInfo} />{d.esManual ? ' (capturado a mano)' : ''}</Dato>
         <Dato t={d.esManual ? 'Rango base' : 'Logrado en'}>{d.esManual ? 'Manual' : etiquetaMes(d.mesBase)}</Dato>
         <Dato t="Personas en el equipo">{d.equipo.length}</Dato>
         <Dato t="Tasas">{tasasTexto(d.rangoInfo.rango.key)}</Dato>
