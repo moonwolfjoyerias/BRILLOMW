@@ -84,7 +84,7 @@ export function useCuentasPagina(): { estado: 'cargando' | 'error' } | { estado:
   const personas = usePersonasAdmin(db, false);
   const cuentas = useMemo(() => {
     if (personas.estado !== 'listo') return null;
-    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja', liderId: p.liderId }]));
+    return new Map(personas.personas.map(p => [p.id, { id: p.id, nombre: nombreCompletoPersona(p), usuario: p.usuario, activa: p.estado !== 'baja', liderId: p.liderId, tipo: p.tipo }]));
   }, [personas]);
   if (personas.estado === 'error') return { estado: 'error' };
   if (!cuentas) return { estado: 'cargando' };
@@ -120,7 +120,7 @@ export function PersonasArbol({ miembros, guardar, abrirBorrar = false, perfil }
   const cuentas = useMemo(() => (personas.estado === 'listo' ? personas.cuentas : new Map<string, CuentaPagina>()), [personas]);
   // Sin las personas ligadas a una cuenta dada de baja (solo en la lista; el árbol y sus puntos no cambian).
   const filas = useMemo(() => filasPersonasArbol(miembros, cuentas).filter(f => !f.cuenta || f.cuenta.activa), [miembros, cuentas]);
-  const paraIgualar = useMemo(() => [...cuentas.values()].map(c => ({ id: c.id, nombre: c.nombre, liderId: c.liderId ?? null, estado: c.activa ? 'activa' : 'baja' })), [cuentas]);
+  const paraIgualar = useMemo(() => [...cuentas.values()].map(c => ({ id: c.id, nombre: c.nombre, usuario: c.usuario, tipo: c.tipo, liderId: c.liderId ?? null, estado: c.activa ? 'activa' : 'baja' })), [cuentas]);
 
   if (personas.estado === 'cargando') return <p className="muted">Cargando las cuentas de la página…</p>;
   if (personas.estado === 'error') return <p className="error">No se pudieron leer las cuentas de la página.</p>;

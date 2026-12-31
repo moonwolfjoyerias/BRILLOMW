@@ -17,7 +17,7 @@ export const TEXTO_MOTIVO: Record<MotivoDiferencia, string> = {
 };
 
 /** Lo mínimo de una cuenta de la página (personas/{id}). */
-export interface CuentaParaIgualar { id: string; liderId?: string | null; estado?: string; nombre?: string }
+export interface CuentaParaIgualar { id: string; liderId?: string | null; estado?: string; nombre?: string; usuario?: string; tipo?: string }
 
 export interface Diferencia {
   miembro: Miembro;
@@ -111,19 +111,22 @@ export interface ResultadoIgualar {
  * las personas marcadas, con reasignarLider. Recalcula la diferencia de cada
  * una con esa lista: si ya coincide, ya no es movible o haría un ciclo, se salta.
  */
-export function igualarArbol(lista: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null, ids: string[]): ResultadoIgualar {
+export function igualarArbol(lista: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null, ids: string[], ediciones?: Ediciones): ResultadoIgualar {
   const r: ResultadoIgualar = { movidas: [], saltadas: [] };
   const difs = new Map(diferenciasArbolCuentas(lista, personas, liderPorOmisionId).diferencias.map(d => [d.miembro.id, d]));
   for (const id of ids) {
     const d = difs.get(id);
     const m = lista.find(x => x.id === id);
+    const editada = !!ediciones?.has(id);
     if (!m) { r.saltadas.push({ nombre: id, motivo: 'ya no está en el árbol' }); continue; }
-    if (!d) { r.saltadas.push({ nombre: m.fullName, motivo: 'ya coincide con su cuenta' }); continue; }
-    if (!d.movible) { r.saltadas.push({ nombre: m.fullName, motivo: TEXTO_MOTIVO[d.motivo] }); continue; }
+    if (!d && !editada) { r.saltadas.push({ nombre: m.fullName, motivo: 'ya coincide con su cuenta' }); continue; }
+    if (d && !editada && !d.movible) { r.saltadas.push({ nombre: m.fullName, motivo: TEXTO_MOTIVO[d.motivo] }); continue; }
+    // Editada: va con la líder que eligió Admin (reasignarLider revisa que exista y que no haya ciclo).
+    const destino = editada ? ediciones!.get(id) ?? null : d!.liderQueDebe?.id ?? null;
     const antes = m.leaderId ?? null;
-    if (antes === (d.liderQueDebe?.id ?? null)) { r.saltadas.push({ nombre: m.fullName, motivo: 'ya coincide con su cuenta' }); continue; }
+    if (antes === destino) { if (!editada) r.saltadas.push({ nombre: m.fullName, motivo: 'ya coincide con su cuenta' }); continue; }
     // reasignarLider vuelve a revisar el ciclo con la lista ya cambiada por las anteriores.
-    const err = reasignarLider(lista, id, d.liderQueDebe?.id ?? null);
+    const err = reasignarLider(lista, id, destino);
     if (err) { r.saltadas.push({ nombre: m.fullName, motivo: err }); continue; }
     r.movidas.push({ id, nombre: m.fullName, antes, despues: m.leaderId ?? null });
   }
@@ -183,10 +186,10 @@ export interface EfectoLider {
  * Vista previa: con los mismos cálculos del Plan MW sobre una COPIA del árbol
  * ya igualada, qué líderes cambian de rango o de comisión en esos meses.
  */
-export function efectoIgualar(miembros: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null, ids: string[], meses: string[]): EfectoLider[] {
+export function efectoIgualar(miembros: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null, ids: string[], meses: string[], ediciones?: Ediciones): EfectoLider[] {
   if (!ids.length) return [];
   const copia = miembros.map(m => ({ ...m }));
-  igualarArbol(copia, personas, liderPorOmisionId, ids);
+  igualarArbol(copia, personas, liderPorOmisionId, ids, ediciones);
   const candidatas = new Map<string, Miembro>();
   [...lideres(miembros), ...lideres(copia)].forEach(l => candidatas.set(l.id, miembros.find(m => m.id === l.id) ?? l));
   const out: EfectoLider[] = [];
@@ -204,18 +207,98 @@ export function efectoIgualar(miembros: Miembro[], personas: CuentaParaIgualar[]
 }
 
 /** La tabla de diferencias para Excel (las mismas columnas que la ventana). */
-export function hojaDiferencias(difs: Diferencia[], nombreCuenta: (personaId: string | null) => string): Hoja {
+export function hojaDiferencias(difs: (Diferencia | FilaPlan)[], nombreCuenta: (personaId: string | null) => string): Hoja {
   return {
     nombre: 'Diferencias',
     columnas: [
       { titulo: 'Persona', ancho: 30 }, { titulo: 'Código', ancho: 14, texto: true }, { titulo: 'Líder en el árbol hoy', ancho: 30 },
       { titulo: 'Líder en su cuenta', ancho: 30 }, { titulo: 'Nivel', ancho: 8 }, { titulo: 'Equipo que se mueve con ella', ancho: 16 },
-      { titulo: 'Motivo', ancho: 36 }, { titulo: '¿Se puede mover?', ancho: 14 }
+      { titulo: 'Motivo', ancho: 36 }, { titulo: '¿Se puede mover?', ancho: 14 },
+      { titulo: 'Líder que va a quedar', ancho: 30 }, { titulo: 'Editada (sí/no)', ancho: 14 }
     ],
     filas: difs.map(d => [
       d.miembro.fullName, d.miembro.clientCode ?? '', d.liderArbolHoy?.fullName ?? 'Sin líder',
-      d.liderQueDebe?.fullName ?? nombreCuenta(d.liderCuentaId), d.nivel, d.equipo, TEXTO_MOTIVO[d.motivo], d.movible ? 'Sí' : 'No'
+      d.liderQueDebe?.fullName ?? nombreCuenta(d.liderCuentaId), d.nivel, d.equipo, TEXTO_MOTIVO[d.motivo], d.movible ? 'Sí' : 'No',
+      ('liderElegido' in d ? d.liderElegido : d.liderQueDebe)?.fullName ?? (d.movible ? 'Sin líder' : '—'),
+      'editada' in d && d.editada ? 'Sí' : 'No'
     ])
   };
 }
 
+
+// ---------- Editar la líder en la ventana ----------
+
+/** Líder elegida a mano por Admin para cada persona del árbol (miembroId → miembroId de la líder). */
+export type Ediciones = Map<string, string | null>;
+
+export interface FilaPlan extends Diferencia {
+  /** La líder que va a quedar (en el árbol y en la cuenta). */
+  liderElegido: Miembro | null;
+  editada: boolean;
+  /** Si la cuenta también cambia de líder (solo en las editadas): personas/{id}.liderId antes → después. */
+  cuentaCambia: { personaId: string; antes: string | null; despues: string | null } | null;
+  /** Por qué no se puede igualar así (ciclo, líder sin cuenta…), o null. */
+  problema: string | null;
+}
+
+const nombreLider = (m: Miembro) => `${m.fullName}${m.clientCode ? ` · ${m.clientCode}` : ''}`;
+
+/** Líderes que se pueden elegir: tipo líder, en el árbol, con su cuenta activa (y la líder por omisión). */
+export function lideresParaElegir(miembros: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null): Miembro[] {
+  const cuentas = new Map(personas.map(p => [p.id, p]));
+  return miembros
+    .filter(m => {
+      const c = m.portalPersonaId ? cuentas.get(String(m.portalPersonaId)) : undefined;
+      return !!c && !esBaja(c) && (c.tipo === 'lider' || c.id === liderPorOmisionId);
+    })
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'));
+}
+
+export const textoLiderElegible = nombreLider;
+
+/** ¿Poner `liderCuentaId` como líder de la cuenta `personaId` haría un ciclo en las cuentas? */
+function cicloEnCuentas(personas: CuentaParaIgualar[], personaId: string, liderCuentaId: string): boolean {
+  const porId = new Map(personas.map(p => [p.id, p]));
+  const vistos = new Set<string>();
+  for (let x: string | null | undefined = liderCuentaId; x && !vistos.has(x); x = porId.get(x)?.liderId) {
+    if (x === personaId) return true;
+    vistos.add(x);
+  }
+  return false;
+}
+
+/**
+ * Las diferencias con la líder que va a quedar en cada renglón: la de la
+ * cuenta (o la líder por omisión), o la que eligió Admin. Las editadas se
+ * revisan con reasignarLider sobre una copia (ciclo en el árbol) y contra
+ * las cuentas (ciclo en las cuentas, líder con cuenta).
+ */
+export function planIgualar(miembros: Miembro[], personas: CuentaParaIgualar[], liderPorOmisionId: string | null, ediciones: Ediciones = new Map()): FilaPlan[] {
+  const cuentas = new Map(personas.map(p => [p.id, p]));
+  return diferenciasArbolCuentas(miembros, personas, liderPorOmisionId).diferencias.map((d): FilaPlan => {
+    if (!ediciones.has(d.miembro.id)) return { ...d, liderElegido: d.liderQueDebe, editada: false, cuentaCambia: null, problema: d.movible ? null : TEXTO_MOTIVO[d.motivo] };
+    const destinoId = ediciones.get(d.miembro.id) ?? null;
+    const elegido = destinoId ? miembros.find(m => m.id === destinoId) ?? null : null;
+    const cuentaId = String(d.miembro.portalPersonaId ?? '');
+    const cuenta = cuentas.get(cuentaId);
+    let problema: string | null = null;
+    const liderCuenta = elegido?.portalPersonaId ? String(elegido.portalPersonaId) : null;
+    if (!elegido) problema = 'Elige a la líder que va a quedar.';
+    else if (!liderCuenta) problema = 'Esa líder no tiene cuenta: elige otra.';
+    else {
+      const copia = miembros.map(m => ({ ...m }));
+      problema = reasignarLider(copia, d.miembro.id, elegido.id);
+      if (!problema && cicloEnCuentas(personas, cuentaId, liderCuenta)) problema = 'No puede pasar a la rama de alguien que está dentro de su propio equipo.';
+    }
+    const antes = cuenta?.liderId || null;
+    const cuentaCambia = !problema && liderCuenta !== antes ? { personaId: cuentaId, antes, despues: liderCuenta } : null;
+    return { ...d, liderElegido: elegido, editada: true, cuentaCambia, problema, movible: !problema, motivo: problema && /ciclo|rama|propio|propia/i.test(problema) ? 'ciclo' : d.motivo };
+  });
+}
+
+/** "Poner a todas las marcadas con [líder]": la misma líder para todas. */
+export function ponerATodas(ediciones: Ediciones, ids: string[], liderId: string): Ediciones {
+  const x = new Map(ediciones);
+  ids.forEach(id => x.set(id, liderId));
+  return x;
+}
