@@ -6,7 +6,7 @@ import { buscarPersonaEnArbol, normalizarNombre, pisoPuntos, reasignarLider, sub
 import { INICIO_PUNTOS_BRILLO, puntosDelMesPorPersona, quincenaDe, type CompraParaPuntos } from '../compras/puntos';
 
 /** Lo que se necesita de una cuenta de la página (personas/{id}). */
-export interface CuentaPagina { id: string; nombre: string; usuario: string; activa: boolean; /** Su líder en la página (personas/{id}). */ liderId?: string | null }
+export interface CuentaPagina { id: string; nombre: string; usuario: string; activa: boolean; /** Su líder en la página (personas/{id}). */ liderId?: string | null; /** emprendedora o lider. */ tipo?: string }
 
 export interface FilaPersona {
   miembro: Miembro;

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Miembro } from './modelo';
 import { agregarCuentaAlArbol } from './modelo';
-import { deshacerIgualar, diferenciasArbolCuentas, efectoIgualar, hojaDiferencias, igualarArbol, seguirCambiosDeCuenta, type CuentaParaIgualar } from './igualarConCuentas';
+import { deshacerIgualar, diferenciasArbolCuentas, efectoIgualar, hojaDiferencias, igualarArbol, lideresParaElegir, planIgualar, ponerATodas, seguirCambiosDeCuenta, type CuentaParaIgualar, type Ediciones } from './igualarConCuentas';
 
 const m = (id: string, leaderId: string | null, cuenta: string | null, extra: Partial<Miembro> = {}): Miembro =>
   ({ id, fullName: `${id} Demo`, leaderId, ...(cuenta ? { portalPersonaId: cuenta } : {}), pointsHistory: { '2026-12': { p1: 600, p2: 600 } }, ...extra });
@@ -91,7 +91,10 @@ describe('igualar', () => {
     expect(e[0].porOmision).toBe(true);
     const h = hojaDiferencias(dif().diferencias, id => (id === 'c-fuera' ? 'Fuera Demo (no está en el árbol)' : '—'));
     expect(h.columnas.map(c => c.titulo).slice(0, 6)).toEqual(['Persona', 'Código', 'Líder en el árbol hoy', 'Líder en su cuenta', 'Nivel', 'Equipo que se mueve con ella']);
-    expect(h.filas.find(f => f[0] === 'DIA Demo')).toEqual(['DIA Demo', '', 'Sin líder', 'Fuera Demo (no está en el árbol)', 1, 0, 'Su líder no está en el árbol', 'No']);
+    expect(h.filas.find(f => f[0] === 'DIA Demo')).toEqual(['DIA Demo', '', 'Sin líder', 'Fuera Demo (no está en el árbol)', 1, 0, 'Su líder no está en el árbol', 'No', '—', 'No']);
+    expect(h.columnas.slice(-2).map(c => c.titulo)).toEqual(['Líder que va a quedar', 'Editada (sí/no)']);
+    const ed = hojaDiferencias(planIgualar(arbol(), cuentas.map(c => (c.id === 'c-luz' ? { ...c, tipo: 'lider' } : c)), 'c-omi', new Map([['DIA', 'LUZ']])), () => '—');
+    expect(ed.filas.find(f => f[0] === 'DIA Demo')!.slice(-2)).toEqual(['LUZ Demo', 'Sí']);
   });
 });
 
@@ -111,5 +114,45 @@ describe('de aquí en adelante', () => {
     expect(b.lider?.id).toBe('LUZ');
     // Sin líder por omisión: como antes, sin líder.
     expect(agregarCuentaAlArbol(l, { id: 'c-tres', nombre: 'Tres Demo', usuario: 'MW-DEMO-7', liderPersonaId: 'c-fuera', fecha: '2026-12-31' }).lider).toBeNull();
+  });
+});
+
+describe('editar la líder que va a quedar', () => {
+  const conTipo: CuentaParaIgualar[] = cuentas.map(c => (['c-omi', 'c-luz', 'c-ana'].includes(c.id) ? { ...c, tipo: 'lider' } : c));
+  it('sin editar, todo igual que hoy', () => {
+    const plan = planIgualar(arbol(), conTipo, 'c-omi');
+    expect(plan.map(d => [d.miembro.id, d.liderElegido?.id ?? null, d.editada, d.cuentaCambia])).toEqual(
+      dif().diferencias.map(d => [d.miembro.id, d.liderQueDebe?.id ?? null, false, null]));
+    expect(lideresParaElegir(arbol(), conTipo, 'c-omi').map(m => m.id)).toEqual(['ANA', 'LUZ', 'OMI']);
+  });
+  it('editar la líder cambia la vista previa y la cuenta que cambia', () => {
+    const l = arbol();
+    for (const x of [l[0], l[1], l[2]]) { x.manualRank = { '2026-12': 'plata' }; x.pointsHistory = { '2026-12': { p1: 2000, p2: 2000 } }; }
+    const ed: Ediciones = new Map([['BEA', 'ANA']]);
+    const fila = planIgualar(l, conTipo, 'c-omi', ed).find(d => d.miembro.id === 'BEA')!;
+    expect([fila.editada, fila.liderElegido?.id, fila.movible, fila.cuentaCambia]).toEqual([true, 'ANA', true, { personaId: 'c-bea', antes: 'c-omi', despues: 'c-ana' }]);
+    const sin = efectoIgualar(l, conTipo, 'c-omi', ['BEA'], ['2026-12']);
+    const con = efectoIgualar(l, conTipo, 'c-omi', ['BEA'], ['2026-12'], ed);
+    expect(JSON.stringify(con)).not.toBe(JSON.stringify(sin));
+    expect(con.some(e => e.lider.id === 'ANA')).toBe(true);
+  });
+  it('con ciclo no se puede marcar', () => {
+    // ANA (con HUG en su equipo) no puede quedar bajo HUG.
+    const ed: Ediciones = new Map([['ANA', 'HUG']]);
+    const fila = planIgualar(arbol(), conTipo, 'c-omi', ed).find(d => d.miembro.id === 'ANA')!;
+    expect([fila.movible, fila.motivo]).toEqual([false, 'ciclo']);
+    expect(fila.problema).toBeTruthy();
+  });
+  it('"su líder no está en el árbol" se puede marcar si eliges una líder válida', () => {
+    const fila = planIgualar(arbol(), conTipo, 'c-omi', new Map([['DIA', 'LUZ']])).find(d => d.miembro.id === 'DIA')!;
+    expect([fila.movible, fila.problema, fila.cuentaCambia?.despues]).toEqual([true, null, 'c-luz']);
+    const l = arbol();
+    const r = igualarArbol(l, conTipo, 'c-omi', ['DIA'], new Map([['DIA', 'LUZ']]));
+    expect(r.movidas.map(m => [m.id, m.despues])).toEqual([['DIA', 'LUZ']]);
+  });
+  it('"Poner a todas las marcadas"', () => {
+    const ed = ponerATodas(new Map(), ['ANA', 'CAR'], 'LUZ');
+    const plan = planIgualar(arbol(), conTipo, 'c-omi', ed);
+    expect(plan.filter(d => d.editada).map(d => [d.miembro.id, d.liderElegido?.id])).toEqual([['ANA', 'LUZ'], ['CAR', 'LUZ']]);
   });
 });
