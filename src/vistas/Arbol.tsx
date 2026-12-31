@@ -40,6 +40,7 @@ type Comision = NonNullable<ReturnType<typeof comisionesDelMes>>;
 import { AuditoriaRango, ComisionesLider, mxn, pts, ResumenLineas } from './ArbolDetalle';
 import { EditarArbol, ElegirPersona, type Guardar } from './ArbolEditar';
 import { PagoComprobante, RangosYLogros } from './PlanMWArbol';
+import { RangoConPase } from './PaseRango';
 import { PlanConstanciaVista } from './PlanConstancia';
 import { useComisiones } from '../comisiones/acciones';
 import { clavePago, infoSubPeriodo, periodoPorPagar, type PeriodoPago } from '../comisiones/modelo';
@@ -119,7 +120,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
 
   // Auditoría de rango: pantalla completa (con "Regresar"), no ventana.
   if (ventana?.tipo === 'auditoria') {
-    return <section className="arbol plan-mw"><AuditoriaRango miembros={miembros} id={ventana.id} mk={mk} onCerrar={() => setVentana(null)} /></section>;
+    return <section className="arbol plan-mw"><AuditoriaRango miembros={miembros} id={ventana.id} mk={mk} perfil={perfil} guardar={guardar} onCerrar={() => setVentana(null)} /></section>;
   }
 
   return (
@@ -140,7 +141,7 @@ export function PlanMW({ perfil }: { perfil: PerfilUsuario }) {
       )}
       {pestana === 'arbol' && <VistaArbol miembros={miembros} mk={mk} abrir={setVentana} irABorrar={() => { setAbrirBorrar(true); setPestana('personas'); }} />}
       {pestana === 'comisiones' && <Comisiones miembros={miembros} mk={mk} sub={sub} setSub={setSub} guardar={guardar} abrir={setVentana} perfil={perfil} />}
-      {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
+      {pestana === 'rangos' && <RangosYLogros miembros={miembros} mk={mk} perfil={perfil} guardar={guardar} abrirAuditoria={id => setVentana({ tipo: 'auditoria', id })} />}
       {pestana === 'reportes' && <Reportes miembros={miembros} />}
       {pestana === 'editar' && <EditarArbol miembros={miembros} mk={mk} guardar={guardar} />}
       {pestana === 'personas' && <><PersonasArbol key={abrirBorrar ? 'borrar' : 'lista'} miembros={miembros} guardar={guardar} abrirBorrar={abrirBorrar} /><RecalcularResumenes perfil={perfil} miembros={miembros} /></>}
@@ -297,7 +298,7 @@ function FichaPersona({ miembros, m, nombre, usuario, liderVista, mk, abrir, ver
           {usuario || 'Sin usuario'}{m.clientCode && m.clientCode !== usuario ? ` · Membresía ${m.clientCode}` : ''} · Ticket {m.ticketNumber || '—'} · Líder: {liderVista ?? 'ninguno'}
           {m.joinedAt && ` · Se integró ${m.joinedAt}`}
         </div>
-        <div className="small">{esMesMensual(mk) ? <>Puntos del mes <b>{pts(p.p1 + p.p2)}</b></> : <>P1 <b>{pts(p.p1)}</b> · P2 <b>{pts(p.p2)}</b> · Total <b>{pts(p.p1 + p.p2)}</b></>} · Equipo: <b>{equipo}</b>{c && equipo > 0 ? <> · Rango vigente: <b>{c.rangoInfo.rango.label}</b> · Comisión: <b>{mxn(c.total)}</b></> : null}</div>
+        <div className="small">{esMesMensual(mk) ? <>Puntos del mes <b>{pts(p.p1 + p.p2)}</b></> : <>P1 <b>{pts(p.p1)}</b> · P2 <b>{pts(p.p2)}</b> · Total <b>{pts(p.p1 + p.p2)}</b></>} · Equipo: <b>{equipo}</b>{c && equipo > 0 ? <> · Rango vigente: <b><RangoConPase info={c.rangoInfo} /></b> · Comisión: <b>{mxn(c.total)}</b></> : null}</div>
       </div>
       <div className="acciones izquierda">
         <button className="btn mini" onClick={() => abrir({ tipo: 'lineas', id: m.id })}>Resumen por línea</button>

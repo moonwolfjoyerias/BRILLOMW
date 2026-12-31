@@ -4,8 +4,12 @@
 // cada persona del árbol con su cuenta de la página.
 import {
   buscarPersonaEnArbol,
+  comisionesDelMes,
+  fijarPaseRango,
   lideres,
   mesAnterior,
+  mesSiguiente,
+  RANGO_POR_KEY,
   ORDEN_RANGO,
   RANGOS,
   rangoDelMes,
@@ -136,4 +140,54 @@ export function personasPorMiembro<P extends PersonaParaVinculo>(miembros: Miemb
     if (r && !mapa.has(r.miembro.id)) mapa.set(r.miembro.id, p);
   }
   return mapa;
+}
+
+// ---------- Pase de rango (Admin) ----------
+
+export interface VistaPreviaPase {
+  /** Lo que da el cálculo real (sin pase). */
+  calculado: Rango;
+  /** Lo que le faltó para el rango del pase (requisitos no cumplidos). */
+  falto: Requisito[];
+  conPase: Rango;
+  /** Mes cuyas comisiones cambian (el siguiente). */
+  mesComision: string;
+  comisionAntes: number;
+  comisionDespues: number;
+  /** Rango cuyo bono de primera vez se paga con el pase (null = no aplica). */
+  bono: Rango | null;
+}
+
+/** Rangos que se pueden dar de pase: solo mayores al calculado. */
+export function rangosParaPase(miembros: Miembro[], liderId: string, mk: string): Rango[] {
+  const calc = rangoDelMes(sinPase(miembros, liderId, mk), liderId, mk).rango;
+  return ascendente.filter(r => ORDEN_RANGO[r.key] > ORDEN_RANGO[calc.key]);
+}
+
+/** Copia del árbol sin el pase de ese mes (para ver lo calculado de verdad). */
+function sinPase(miembros: Miembro[], liderId: string, mk: string): Miembro[] {
+  const l = miembros.find(m => m.id === liderId);
+  if (!l?.pasesRango?.[mk]) return miembros;
+  const copia = miembros.map(m => (m.id === liderId ? { ...m } : m));
+  fijarPaseRango(copia, liderId, mk, null);
+  return copia;
+}
+
+/** Qué cambia con el pase (antes de guardarlo): rango, comisión del mes siguiente y bono. */
+export function vistaPreviaPase(miembros: Miembro[], liderId: string, mk: string, rango: RangoKey): VistaPreviaPase {
+  const antes = sinPase(miembros, liderId, mk);
+  const info = rangoDelMes(antes, liderId, mk);
+  const despues = antes.map(m => (m.id === liderId ? { ...m } : m));
+  fijarPaseRango(despues, liderId, mk, { rango, motivo: 'vista previa', por: '', en: '' });
+  const mesComision = mesSiguiente(mk);
+  const r = RANGO_POR_KEY[rango];
+  return {
+    calculado: info.rango,
+    falto: ORDEN_RANGO[rango] > ORDEN_RANGO[info.rango.key] ? requisitosPara(info, info.evaluaciones.find(e => e.rango.key === rango)?.rango ?? r).filter(q => !q.ok) : [],
+    conPase: rangoDelMes(despues, liderId, mk).rango,
+    mesComision,
+    comisionAntes: comisionesDelMes(antes, liderId, mesComision)?.total ?? 0,
+    comisionDespues: comisionesDelMes(despues, liderId, mesComision)?.total ?? 0,
+    bono: ascensoPrimeraVez(despues, liderId, mk)
+  };
 }

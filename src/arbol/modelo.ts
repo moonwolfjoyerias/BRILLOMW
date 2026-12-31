@@ -16,6 +16,12 @@ export interface Miembro {
   firstPurchaseAt?: string | null;
   pointsHistory?: Record<string, PuntosMes>;
   manualRank?: Record<string, RangoKey>;
+  /**
+   * Pase de rango de Administración, por el mes en que le faltó (AAAA-MM):
+   * ese mes cuenta como si hubiera logrado `rango` (si es mayor al calculado).
+   * No cambia puntos, compras ni el árbol. Solo Admin lo ve; no va al resumen del portal.
+   */
+  pasesRango?: Record<string, PaseRango>;
   commissionPaid?: Record<string, boolean>;
   commissionTracking?: Record<string, string>;
   /** Plan 2027 (meses mensuales): Admin marcó "No hizo acompañamiento" → comisión $0 ese mes. */
@@ -30,6 +36,8 @@ export interface Miembro {
 }
 
 export interface MarcaAcompanamiento { motivo: string; por: string; en: string }
+
+export interface PaseRango { rango: RangoKey; motivo: string; por: string; en: string }
 
 export type RangoKey = 'sinRango' | 'plata' | 'oro' | 'diamante' | 'corona';
 
@@ -332,6 +340,11 @@ export interface InfoRango {
   mensual: boolean;
   /** Compra propia del mes (P1 + P2). */
   compraMes: number;
+  /**
+   * Pase de rango de Admin que se aplicó este mes (rango = el del pase). Las
+   * evaluaciones y los números son los reales, para ver qué le faltó.
+   */
+  pase?: { motivo: string; por: string; en: string; calculado: Rango } | null;
 }
 
 export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): InfoRango {
@@ -400,6 +413,12 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
     return { rango: r, validaP1, validaMes, consolidaEn, soloUnPeriodo, valorCompra, okProduccion, okActivas, okCalificadas, okCompra, califica: okProduccion && okActivas && okCalificadas && okCompra };
   });
   const ganadora = evaluaciones.find(e => e.califica) ?? null;
+  const calculado = ganadora ? ganadora.rango : SIN_RANGO;
+  // Pase de rango de Admin: solo si es MAYOR al calculado.
+  const p = paseDelMes(lider, mk);
+  const conPase = p && ORDEN_RANGO[p.rango] > ORDEN_RANGO[calculado.key]
+    ? reglas.rangos.find(r => r.key === p.rango) ?? RANGO_POR_KEY[p.rango]
+    : null;
 
   return {
     lines,
@@ -419,10 +438,17 @@ export function rangoDelMes(miembros: Miembro[], liderId: string, mk: string): I
     lineaMasFuerte: lines[0] ?? null,
     evaluaciones,
     consolidaEn: ganadora ? ganadora.consolidaEn : null,
-    rango: ganadora ? ganadora.rango : SIN_RANGO,
+    rango: conPase ?? calculado,
     mensual: reglas.mensual,
-    compraMes: propia.p1 + propia.p2
+    compraMes: propia.p1 + propia.p2,
+    ...(conPase && p ? { pase: { motivo: p.motivo, por: p.por, en: p.en, calculado } } : {})
   };
+}
+
+/** El pase de rango guardado para ese mes (válido: rango conocido y con motivo), o null. */
+export function paseDelMes(m: Miembro | undefined, mk: string): PaseRango | null {
+  const p = m?.pasesRango?.[mk];
+  return p && RANGO_POR_KEY[p.rango] && p.rango !== 'sinRango' && String(p.motivo ?? '').trim() ? p : null;
 }
 
 export const rangoManual = (m: Miembro | undefined, mk: string): RangoKey | null => {
@@ -436,6 +462,7 @@ export function rangoHistorico(miembros: Miembro[], liderId: string, hasta: stri
   if (!lider) return SIN_RANGO;
   const meses = new Set(mesesConPuntos(miembros));
   if (lider.manualRank) Object.keys(lider.manualRank).forEach(k => meses.add(k));
+  if (lider.pasesRango) Object.keys(lider.pasesRango).forEach(k => meses.add(k));
   let mejor = SIN_RANGO;
   for (const mk of meses) {
     if (mk > hasta) continue;
@@ -750,6 +777,21 @@ export function fijarRangoManual(miembros: Miembro[], id: string, mk: string, k:
   p.manualRank = { ...(p.manualRank ?? {}) };
   if (k) p.manualRank[mk] = k;
   else delete p.manualRank[mk];
+  return null;
+}
+
+/** Da (pase) o quita (null) el pase de rango de una líder en el mes en que le faltó. */
+export function fijarPaseRango(miembros: Miembro[], id: string, mk: string, pase: PaseRango | null): string | null {
+  const p = miembros.find(m => m.id === id);
+  if (!p) return 'Esa persona ya no existe en el árbol.';
+  if (pase) {
+    if (!RANGO_POR_KEY[pase.rango] || pase.rango === 'sinRango') return 'Elige el rango del pase.';
+    if (!pase.motivo.trim()) return 'Escribe el motivo del pase: es obligatorio.';
+  }
+  p.pasesRango = { ...(p.pasesRango ?? {}) };
+  if (pase) p.pasesRango[mk] = { rango: pase.rango, motivo: pase.motivo.trim(), por: pase.por, en: pase.en };
+  else delete p.pasesRango[mk];
+  if (!Object.keys(p.pasesRango).length) delete p.pasesRango;
   return null;
 }
 

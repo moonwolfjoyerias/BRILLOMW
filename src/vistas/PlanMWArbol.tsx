@@ -25,12 +25,14 @@ import { confirmarAscenso } from '../planmw/acciones';
 import { rangoLabel } from '../personas/modelo';
 import { mesTiendaHoy } from '../compras/sincronizar';
 import { mxn, pts } from './ArbolDetalle';
+import { BotonPaseRango, RangoConPase } from './PaseRango';
+import type { Guardar } from './ArbolEditar';
 
 const fecha = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 // ------------------------------------------------------------ Rangos y logros
 
-export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria }: { miembros: Miembro[]; mk: string; perfil: PerfilUsuario; abrirAuditoria: (id: string) => void }) {
+export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria, guardar }: { miembros: Miembro[]; mk: string; perfil: PerfilUsuario; abrirAuditoria: (id: string) => void; guardar?: Guardar }) {
   const [verTodas, setVerTodas] = useState(false);
   const per = usePersonasAdmin(db, false);
   const { enviando, error, enviar } = useEnvio();
@@ -96,7 +98,7 @@ export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria }: { miembr
             <li key={p.lider.id} className={`proximo-rango${p.listo ? ' listo' : ''}`}>
               <div className="pr-cabeza">
                 <strong>{p.lider.fullName}</strong>
-                <span className="muted small">{p.actual.label} → <b>{p.siguiente.label}</b></span>
+                <span className="muted small"><RangoConPase info={p.info} /> → <b>{p.siguiente.label}</b></span>
               </div>
               <div className="barra-progreso" aria-label={`${p.progresoPct}% hacia ${p.siguiente.label}`}><div style={{ width: `${p.progresoPct}%` }} /></div>
               <span className="small">{p.listo ? `Ya cumple todo para ${p.siguiente.label}.` : `${p.progresoPct}% hacia ${p.siguiente.label}`}</span>
@@ -109,7 +111,7 @@ export function RangosYLogros({ miembros, mk, perfil, abrirAuditoria }: { miembr
                   </li>
                 ))}
               </ul>
-              <div className="acciones izquierda sin-margen"><button className="btn mini" onClick={() => abrirAuditoria(p.lider.id)}>Auditoría de rango</button></div>
+              <div className="acciones izquierda sin-margen"><button className="btn mini" onClick={() => abrirAuditoria(p.lider.id)}>Auditoría de rango</button><BotonPaseRango miembros={miembros} liderId={p.lider.id} mk={mk} perfil={perfil} guardar={guardar} /></div>
             </li>
           ))}
         </ul>
@@ -140,7 +142,7 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
     : null;
   return (
     <MarcoModal titulo="Pago y comprobante" onCerrar={onCerrar} clase="modal-amplio">
-      <p className="muted">{c.lider.fullName} · {etiquetaMes(mk)} · Rango aplicado: <b>{c.rangoInfo.rango.label}</b>{c.esManual ? ' (manual)' : ` (logrado en ${etiquetaMes(c.mesBase)})`}</p>
+      <p className="muted">{c.lider.fullName} · {etiquetaMes(mk)} · Rango aplicado: <b><RangoConPase info={c.rangoInfo} /></b>{c.esManual ? ' (manual)' : ` (logrado en ${etiquetaMes(c.mesBase)})`}</p>
       {cargando && <p className="muted small">Cargando datos de la página…</p>}
       {per.estado === 'listo' && !persona && (
         <p className="nota-apartado">Esta persona del árbol no está vinculada con su cuenta de la página: vincúlala en la pestaña "Personas del árbol" para ver sus datos bancarios, registrar el pago y avisarle.</p>
@@ -169,7 +171,7 @@ export function PagoComprobante({ miembros, liderId, mk, perfil, onCerrar }: { m
         <Comprobante
           lider={c.lider}
           cuenta={persona?.usuario || c.lider.clientCode || '—'}
-          rango={`${c.rangoInfo.rango.label}${c.esManual ? ' (manual)' : ''}`}
+          rango={`${c.rangoInfo.rango.label}${c.esManual ? ' (manual)' : c.rangoInfo.pase ? ' (pase de Admin)' : ''}`}
           mk={mk}
           periodos={c.mensual ? [['mes', c.mes!]] : imprimir === 'mes' ? [['p1', c.periodo1], ['p2', c.periodo2]] : [[imprimir, imprimir === 'p1' ? c.periodo1 : c.periodo2]]}
           sinAcompanamiento={c.sinAcompanamiento?.motivo ?? null}
