@@ -88,9 +88,36 @@ describe.skipIf(!correr)('árbol igual a las cuentas (emulador, reglas del porta
     expect(aud.some(t => t.includes('Árbol igualado con cuentas: 2 movidas'))).toBe(true);
 
     const u = await deshacerIgualado(db, r.respaldoId, ADMIN, 'claude_prueba', conexiones());
-    expect(u).toEqual({ ok: true, regresadas: 2 });
+    expect(u).toEqual({ ok: true, regresadas: 2, cuentas: 0 });
     expect(await leerArbol(db)).toEqual(antes);
     expect(await deshacerIgualado(db, r.respaldoId, ADMIN, 'claude_prueba', conexiones())).toEqual({ ok: false, error: 'Ese cambio ya se deshizo.' });
+  });
+
+  it('igualar una EDITADA cambia árbol y cuenta (con auditoría por persona); deshacer regresa los dos', async () => {
+    const db = como(ADMIN.uid);
+    const antes = await leerArbol(db);
+    const cuentasAntes = (await getDoc(doc(db, 'personas', 'c-bea'))).data()!.liderId;
+    expect(cuentasAntes).toBe('c-omi');
+    // BEA: su cuenta dice OMI, Admin elige ANA.
+    const r = await igualarConRespaldo({
+      db, miembros: antes, personas: CUENTAS, liderPorOmisionId: 'c-omi', ids: ['BEA'], perfil: ADMIN, equipo: 'claude_prueba', conexiones: conexiones(),
+      ediciones: new Map([['BEA', 'ANA']]),
+      cuentas: [{ personaId: 'c-bea', antes: 'c-omi', despues: 'c-ana', nombre: 'Bea Demo', antesNombre: 'Omi Demo', despuesNombre: 'Ana Demo' }]
+    });
+    expect(r.ok, !r.ok ? r.error : '').toBe(true);
+    if (!r.ok) return;
+    expect(r.cuentas).toBe(1);
+    expect((await leerArbol(db)).find(m => m.id === 'BEA')!.leaderId).toBe('ANA');
+    expect((await getDoc(doc(db, 'personas', 'c-bea'))).data()!.liderId).toBe('c-ana');
+    const aud = (await getDocs(collection(db, 'auditoria'))).docs.map(d => String(d.data().descripcion ?? ''));
+    expect(aud.some(t => t.includes('Líder cambiada al igualar árbol: Bea Demo: Omi Demo → Ana Demo'))).toBe(true);
+    const resp = (await getDoc(doc(db, COL_RESPALDOS_ARBOL, r.respaldoId))).data()!;
+    expect(resp.cuentas).toEqual([expect.objectContaining({ personaId: 'c-bea', antes: 'c-omi', despues: 'c-ana' })]);
+
+    const u = await deshacerIgualado(db, r.respaldoId, ADMIN, 'claude_prueba', conexiones());
+    expect(u).toEqual({ ok: true, regresadas: 1, cuentas: 1 });
+    expect(await leerArbol(db)).toEqual(antes);
+    expect((await getDoc(doc(db, 'personas', 'c-bea'))).data()!.liderId).toBe('c-omi');
   });
 
   it('cambiar la líder en Emprendedoras cambia los dos lados (y sin líder → líder por omisión)', async () => {

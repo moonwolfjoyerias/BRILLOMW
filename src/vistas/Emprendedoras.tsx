@@ -16,6 +16,9 @@ import { SaldoAFavorModal } from './SaldoAFavor';
 import { imprimirTicket, anchoGuardado } from '../venta/imprimir';
 import { db } from '../firebase';
 import { descargarXlsx } from '../exportar/xlsx';
+import { hojaPersonas, nombreArchivoPersonas, sinComprasDesde, textoUltimaCompra, ultimaCompraPorPersona } from '../personas/excelPersonas';
+import { conOrigen, nuevoRegistroActividad } from '../pagina/actividad';
+import { doc, setDoc } from '../datos/firestore';
 import { equipoActual } from '../plataforma';
 import type { PerfilUsuario } from '../sesion/perfil';
 import { AccionesModal, MarcoModal, useEnvio } from './Modal';
@@ -126,9 +129,18 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   // Las dadas de baja no se ven; solo Admin puede mostrarlas para encontrarlas.
   const [verBajas, setVerBajas] = useState(false);
   const [paraImprimir, setParaImprimir] = useState<ReactNode>(null);
-  const [activaDesde, setActivaDesde] = useState('');
+  const [activaDesde, setActivaDesdeBase] = useState('');
+  // "Sin compras desde…": lo contrario de "Activas desde…" (no pueden estar los dos).
+  const [sinDesde, setSinDesdeBase] = useState('');
+  const setActivaDesde = (v: string) => { setActivaDesdeBase(v); if (v) setSinDesdeBase(''); };
+  const setSinDesde = (v: string) => { setSinDesdeBase(v); if (v) setActivaDesdeBase(''); };
+  const fechaDesde = activaDesde || sinDesde;
   const [mostrarFechaManual, setMostrarFechaManual] = useState(false);
+  const [mostrarSinManual, setMostrarSinManual] = useState(false);
   const fechaActivaRef = useRef<HTMLInputElement>(null);
+  const fechaSinRef = useRef<HTMLInputElement>(null);
+  const libroCompras = useComprasBrillo(db);
+  const ultimaCompra = useMemo(() => (libroCompras instanceof ComprasBrillo ? ultimaCompraPorPersona(libroCompras.docs.values() as Iterable<{ personaId?: string; estado?: string; fechaCuenta?: string | null }>) : new Map<string, string>()), [libroCompras]);
   const [resumenDesde, setResumenDesde] = useState<Map<string, ResumenCompraDesde>>(new Map());
   const [cargandoDesde, setCargandoDesde] = useState(false);
   const [errorDesde, setErrorDesde] = useState<string | null>(null);
@@ -143,14 +155,14 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
     return () => clearTimeout(t);
   }, [paraImprimir]);
   useEffect(() => {
-    if (!activaDesde) {
+    if (!fechaDesde) {
       setResumenDesde(new Map());
       setCargandoDesde(false);
       setErrorDesde(null);
       return;
     }
     let vigente = true;
-    const { desde, hasta } = rangoFechaMexico(activaDesde);
+    const { desde, hasta } = rangoFechaMexico(fechaDesde);
     setResumenDesde(new Map());
     setCargandoDesde(true);
     setErrorDesde(null);
@@ -170,7 +182,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
       setCargandoDesde(false);
     });
     return () => { vigente = false; };
-  }, [activaDesde]);
+  }, [fechaDesde]);
 
   if (datos.estado === 'cargando') return <p className="muted">Cargando emprendedoras y líderes…</p>;
   if (datos.estado === 'error') return <p className="error">No se pudieron cargar las emprendedoras y líderes. Revisa la conexión.</p>;
@@ -180,12 +192,43 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
   const personasFiltradas = filtrarPersonas(personasVisibles(personas, verBajas, perfil.rol), { ...f, rango: '' })
     .filter(p => !f.rango || (p.tipo === 'lider' && (rangos.get(p.id) ?? 'sin_rango') === f.rango))
     .filter(p => !conSaldo || (saldos[p.id] ?? 0) > 0);
-  const lista = personasFiltradas.filter(p => !activaDesde || resumenDesde.has(p.id));
+  const lista = activaDesde ? personasFiltradas.filter(p => resumenDesde.has(p.id)) : sinDesde ? (cargandoDesde ? [] : sinComprasDesde(personasFiltradas, resumenDesde)) : personasFiltradas;
   if (orden === 'invertido' && totalesInv) lista.sort((a, b) => (totalesInv.totales.get(b.id)?.total ?? 0) - (totalesInv.totales.get(a.id)?.total ?? 0));
   const totalDesde = lista.reduce((total, p) => total + (resumenDesde.get(p.id)?.monto ?? 0), 0);
   const elegida = seleccion ? personas.find(p => p.id === seleccion) : undefined;
   const set = (k: keyof FiltrosPersonas, v: string) => setF(x => ({ ...x, [k]: v }));
   const lideres = sinBajas(personas).filter(p => p.tipo === 'lider').sort((a, b) => nombreCompletoPersona(a).localeCompare(nombreCompletoPersona(b), 'es'));
+  const abrirCalendarioSin = () => {
+    const input = fechaSinRef.current;
+    if (input && typeof input.showPicker === 'function') {
+      try { input.showPicker(); return; } catch { /* sin selector: campo visible */ }
+    }
+    setMostrarSinManual(true);
+  };
+  // Los filtros usados, en texto (encabezado y nombre del Excel).
+  const filtrosUsados = [
+    f.texto && `Búsqueda "${f.texto}"`,
+    f.tipo && (f.tipo === 'lider' ? 'Líderes' : 'Emprendedoras'),
+    f.estado && (ESTADOS_CUENTA_PERSONA[f.estado] ?? f.estado),
+    f.categoria && (CATEGORIAS_PERSONA[f.categoria] ?? f.categoria),
+    f.liderId && `Líder ${nombreCompletoPersona(personas.find(x => x.id === f.liderId) ?? { nombre: '', apellidos: '' } as PersonaAdmin)}`,
+    f.rango && `Rango ${RANGOS_MW.find(r => r.key === f.rango)?.label ?? f.rango}`,
+    activaDesde && `Activas desde ${activaDesde}`,
+    sinDesde && `Sin compras desde ${sinDesde}`,
+    conSaldo && 'Con saldo a favor',
+    conBajas && 'Con dadas de baja',
+    orden === 'invertido' && 'Por total invertido'
+  ].filter((x): x is string => !!x);
+  const descargarExcel = () => {
+    const hoy = fechaMexico();
+    descargarXlsx(hojaPersonas({
+      lista, personas, rangos, saldos, ultimaCompra, filtros: filtrosUsados, hoy,
+      totales: totalesInv ? new Map([...totalesInv.totales].map(([id, t]) => [id, t.total])) : null,
+      desde: fechaDesde ? { fecha: fechaDesde, resumen: resumenDesde } : null
+    }), nombreArchivoPersonas(filtrosUsados, hoy));
+    const reg = nuevoRegistroActividad(perfil, 'emprendedoras', 'descargar_excel_personas', conOrigen(`Descargó Excel de Emprendedoras y Líderes (${lista.length} personas, filtros: ${filtrosUsados.join(', ') || 'ninguno'})`, equipoActual()), equipoActual());
+    void setDoc(doc(db, 'auditoria', reg.id), reg).catch(() => {});
+  };
   const abrirCalendarioActivo = () => {
     const input = fechaActivaRef.current;
     if (input && typeof input.showPicker === 'function') {
@@ -256,6 +299,24 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
             <button type="button" aria-label="Quitar filtro de compras desde" onClick={() => setActivaDesde('')}>×</button>
           </span>
         )}
+        <div className="filtro-activa-desde-control">
+          <button type="button" className="btn" onClick={abrirCalendarioSin}>Sin compras desde…</button>
+          <input
+            ref={fechaSinRef}
+            type="date"
+            className={`filtro-activa-desde-input${mostrarSinManual ? ' visible' : ''}`}
+            aria-label="Sin compras desde"
+            value={sinDesde}
+            max={fechaMexico()}
+            onChange={e => { setSinDesde(e.target.value); setMostrarSinManual(false); }}
+          />
+        </div>
+        {sinDesde && (
+          <span className="chip neutro con-boton">
+            Sin compras desde {fechaCortaMexico(sinDesde)}
+            <button type="button" aria-label="Quitar filtro de sin compras desde" onClick={() => setSinDesde('')}>×</button>
+          </span>
+        )}
         <label className="check"><input type="checkbox" checked={conSaldo} onChange={e => setConSaldo(e.target.checked)} /> Con saldo a favor</label>
         {perfil.rol === 'admin' && (
           <label className="check"><input type="checkbox" checked={verBajas} onChange={e => { setVerBajas(e.target.checked); if (!e.target.checked && f.estado === 'baja') set('estado', ''); }} /> Ver dadas de baja</label>
@@ -293,7 +354,21 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
           {activaDesde < '2026-12-01' && <p className="muted small">Antes de diciembre 2026 las compras venían de Aronium y pueden no estar completas aquí.</p>}
           {errorDesde && <p className="error small" role="alert">{errorDesde}</p>}
         </>
+      ) : sinDesde ? (
+        <>
+          <div className="resumen-activa-desde">
+            <p className="muted small">{cargandoDesde ? 'Buscando compras…' : `${lista.length === 1 ? '1 emprendedora o líder' : `${lista.length} emprendedoras y líderes`} sin compras desde ${fechaCortaMexico(sinDesde)}`}</p>
+          </div>
+          {sinDesde < '2026-12-01' && <p className="muted small">Antes de diciembre 2026 las compras venían de Aronium y pueden no estar completas aquí.</p>}
+          {errorDesde && <p className="error small" role="alert">{errorDesde}</p>}
+        </>
       ) : <p className="muted small">{lista.length} persona{lista.length === 1 ? '' : 's'}</p>}
+      {perfil.rol === 'admin' && (
+        <div className="acciones izquierda sin-margen descargar-personas">
+          <button type="button" className="btn" disabled={cargandoDesde || !lista.length} onClick={descargarExcel}>Descargar Excel</button>
+          <span className="muted small">La lista tal como se ve ({lista.length} persona{lista.length === 1 ? '' : 's'}).</span>
+        </div>
+      )}
       <div ref={columnasRef} className={elegida ? 'personas-columnas con-detalle' : 'personas-columnas'}>
         <div className="lista-personas">
           {!lista.length ? (
@@ -311,6 +386,7 @@ export function Emprendedoras({ perfil }: { perfil: PerfilUsuario }) {
                       <span className="etiquetas"><Insignias p={p} rango={rangos.get(p.id) ?? 'sin_rango'} /></span>
                       <span className="muted small">{p.usuario}{lider ? ` · Líder: ${nombreCompletoPersona(lider)}` : ' · Sin líder asignada'}</span>
                       <span className="small total-invertido-fila">Total invertido: <strong>{textoTotal(totalesInv?.totales.get(p.id), !totalesInv)}</strong></span>
+                      {sinDesde && !cargandoDesde && <span className="muted small ultima-compra">{textoUltimaCompra(ultimaCompra.get(p.id))}</span>}
                       {activaDesde && comprasDesde && (
                         <span className="muted small">
                           {comprasDesde.compras} compras · {MXN_SALDO.format(comprasDesde.monto)} · Última {fechaCortaMexico(comprasDesde.ultimaCompra)}

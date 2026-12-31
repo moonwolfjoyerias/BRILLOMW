@@ -3175,3 +3175,15 @@ input.sa-nombre { width: 100%; padding: 8px 10px; border: 1px solid var(--mw-bor
   .seguir-flecha { animation: none; }
   .seguir-barra > span { transition: none; }
 }
+/* Diferencias con las cuentas: elegir la líder que va a quedar. */
+.elegir-lider { width: 100%; min-width: 180px; min-height: 40px; }
+.fila-editada td { background: var(--mw-lilac-soft, #efe7fb); }
+.poner-a-todas .elegir-lider { min-width: 220px; }
+.poner-a-todas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 12px; }
+.poner-a-todas .acciones { flex: 1 1 320px; flex-wrap: nowrap; }
+.btn-texto.enlace-mw { color: var(--mw-purple, #5E1A8A); text-decoration: underline; text-underline-offset: 2px; min-height: 32px; }
+/* Emprendedoras en celular: dos columnas; los botones de fecha y las casillas no se enciman. */
+@media (max-width: 560px) {
+  .filtros-personas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filtros-personas > input[type=search], .filtros-personas > .check, .filtros-personas > .chip { grid-column: 1 / -1; }
+}

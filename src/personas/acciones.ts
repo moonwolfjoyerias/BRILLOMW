@@ -65,7 +65,7 @@ export interface CambioPersonas {
 }
 
 /** Aplica el cambio sobre la versión actual del servidor y regresa un error en texto, o null. */
-export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, perfil: PerfilUsuario, equipo: string, opciones: { conexiones?: Conexiones } = {}): Promise<string | null> {
+export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, perfil: PerfilUsuario, equipo: string, opciones: { conexiones?: Conexiones; /** Quien llama mueve el árbol por su cuenta (igualar árbol con cuentas). */ sinSeguirArbol?: boolean } = {}): Promise<string | null> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Sin conexión a internet. Para guardar se necesita conexión.';
   // Cuentas cuya líder cambió: su persona del árbol del Plan MW la sigue (manda la cuenta).
   let cambiosLider: { personaId: string; liderId: string | null }[] = [];
@@ -138,6 +138,7 @@ export async function guardarPersonas(db: Firestore, cambio: CambioPersonas, per
   }
   // En la misma acción: el árbol queda igual a la cuenta. Solo avisa si no se pudo escribir
   // (lo que no se puede mover queda en "Ver diferencias con las cuentas").
+  if (opciones.sinSeguirArbol) return null;
   const aviso = await seguirCuentasEnArbol(db, cambiosLider, perfil, equipo, opciones.conexiones);
   return aviso && aviso.startsWith('Se guardó la cuenta, pero') ? aviso : null;
 }
